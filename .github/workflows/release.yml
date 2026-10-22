@@ -1,0 +1,93 @@
+name: Release
+
+# Tag a version and this builds the packages, verifies them, and attaches them
+# to a GitHub Release. Nothing is hand-uploaded, so a release always matches the
+# tag it came from.
+#
+#   ./check.sh                                   # must pass first
+#   # bump VERSION in build_ext.py and add a CHANGELOG entry
+#   git commit -am "release 2.2.0"
+#   git tag v2.2.0 && git push && git push --tags
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (for a manual run)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify before releasing
+        run: |
+          python3 jsinv.py --selftest
+          node jsinv-ext/selftest.js
+          cp jsinv-ext/rules.js /tmp/rules-before.js
+          python3 gen_js_rules.py
+          diff -q /tmp/rules-before.js jsinv-ext/rules.js \
+            || { echo "::error::rules.js is stale"; exit 1; }
+
+      - name: Build packages
+        run: python3 build_ext.py
+
+      - name: Tag must match the version in build_ext.py
+        # Otherwise the release name and the extension's own version disagree,
+        # which is miserable to debug from a bug report months later.
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          BUILT=$(python3 -c "import re;print(re.search(r'VERSION = \"([^\"]+)\"', open('build_ext.py').read()).group(1))")
+          echo "tag=$TAG build_ext.py=$BUILT"
+          if [ -n "$TAG" ] && [ "$TAG" != "$BUILT" ]; then
+            echo "::error::tag $TAG does not match VERSION $BUILT in build_ext.py"
+            exit 1
+          fi
+
+      - name: Package the CLI separately
+        # The CLI is useful without the extension; ship it as its own archive.
+        run: |
+          mkdir -p dist/jsinv-cli
+          cp jsinv.py jsinv_core.py jsinv_burp.py jsinv-collect.js \
+             gen_js_rules.py build_windows.bat README.md LICENSE dist/jsinv-cli/
+          (cd dist && zip -rq jsinv-cli.zip jsinv-cli)
+
+      - name: Create the release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/jsinv-chromium.zip
+            dist/jsinv-firefox.xpi
+            dist/jsinv-firefox-classic.xpi
+            dist/jsinv-cli.zip
+          body: |
+            ## Install
+
+            | File | Browser | How |
+            |---|---|---|
+            | `jsinv-chromium.zip` | Chrome, Edge, Brave | unzip, then `chrome://extensions` → Developer mode → Load unpacked |
+            | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on |
+            | `jsinv-firefox-classic.xpi` | Firefox | only if the normal build's background never starts |
+            | `jsinv-cli.zip` | — | `python3 jsinv.py --selftest` to verify, then see the README |
+
+            A Firefox temporary add-on does not survive a restart. To keep it,
+            sign the `.xpi` through AMO, or use a build where signature
+            enforcement can be disabled.
+
+            Vulnerability databases are not bundled. The README has the one-line
+            downloads for retire.js and OSV.

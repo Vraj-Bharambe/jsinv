@@ -1,0 +1,26 @@
+# Build output - regenerate with: python3 build_ext.py
+dist/
+build/
+*.xpi
+*.zip
+
+# Vulnerability databases are third-party data, downloaded by the user.
+# Never commit them: they are large, they go stale, and redistributing someone
+# else's feed is not ours to do.
+jsrepository*.json
+osv-npm/
+osv*.zip
+snyk.json
+
+# Scan output - may contain client data. Keeping this here is a safety net.
+inv.md
+inv.csv
+inv.json
+*-crawl.log
+collected.json
+*.har
+
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store

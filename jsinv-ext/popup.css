@@ -1,0 +1,382 @@
+/* popup.css - instrument panel for vulnerability triage.
+ *
+ * Severity is the organising principle: rows are led and sorted by it, and the
+ * triage bar at the top answers "is this page bad" before any reading happens.
+ * Colour is never load-bearing on its own - every severity carries its own word,
+ * so the panel survives a colourblind reader and a greyscale screenshot in a report.
+ *
+ * Monospace is used only where character alignment is the actual task (version
+ * numbers, CVE ids, file paths); the surrounding chrome is system UI so the popup
+ * reads as part of the browser rather than as a web page.
+ */
+
+:root {
+  --bg: #171b21;
+  --surface: #1e242c;
+  --surface-hi: #252d37;
+  --line: #2c3540;
+  --text: #dce3ea;
+  --muted: #8795a3;
+  --accent: #6aa9ff;
+
+  --crit: #ff5c7a;
+  --high: #ff9d4d;
+  --med: #f2d367;
+  --low: #7fc4d6;
+  --clean: #6ee7a8;
+
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f7f8fa;
+    --surface: #ffffff;
+    --surface-hi: #eef1f5;
+    --line: #d9dee6;
+    --text: #1c2430;
+    --muted: #5c6a7a;
+    --accent: #1f5fd0;
+    --crit: #c2183c;
+    --high: #b25a00;
+    --med: #8a6d00;
+    --low: #27697c;
+    --clean: #1a7a4d;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  width: 760px;
+  max-height: 600px;
+  font-family: var(--ui);
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+body { display: flex; flex-direction: column; max-height: 600px; }
+
+/* ---------------------------------------------------------------- header */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.target { min-width: 0; }
+
+.origin {
+  display: block;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+
+.substatus {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+
+.bar-actions { display: flex; gap: 6px; flex: none; }
+
+.icon-btn {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--surface-hi);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.icon-btn:hover { border-color: var(--accent); }
+.icon-btn:disabled { opacity: .5; cursor: default; }
+.icon-btn:focus-visible, .toggle:focus-visible, .link-btn:focus-visible,
+.row-head:focus-visible, #filter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------------------------------------------------------------- triage bar */
+.triage {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.triage-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--surface-hi);
+}
+
+.triage-bar span { display: block; height: 100%; }
+.triage-bar .seg-critical { background: var(--crit); }
+.triage-bar .seg-high { background: var(--high); }
+.triage-bar .seg-medium { background: var(--med); }
+.triage-bar .seg-low { background: var(--low); }
+.triage-bar .seg-clean { background: var(--clean); opacity: .45; }
+
+.triage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.triage-legend b {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: baseline;
+}
+
+.dot-critical { background: var(--crit); }
+.dot-high { background: var(--high); }
+.dot-medium { background: var(--med); }
+.dot-low { background: var(--low); }
+.dot-clean { background: var(--clean); }
+
+/* ---------------------------------------------------------------- controls */
+.controls {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+#filter {
+  flex: 1;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 9px;
+}
+
+#filter::placeholder { color: var(--muted); }
+
+.toggles { display: flex; flex: none; }
+
+.toggle {
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 6px 11px;
+  cursor: pointer;
+}
+
+.toggle:first-child { border-radius: 5px 0 0 5px; }
+.toggle:last-child { border-radius: 0 5px 5px 0; }
+.toggle + .toggle { border-left: none; }
+.toggle.is-active { color: var(--text); background: var(--surface-hi); }
+
+/* ---------------------------------------------------------------- list */
+.list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 120px;
+}
+
+.row { border-bottom: 1px solid var(--line); }
+
+.row-head {
+  display: grid;
+  grid-template-columns: 76px 1fr 96px 1fr 58px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 12px;
+  background: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-head:hover { background: var(--surface); }
+.row.is-open .row-head { background: var(--surface); }
+
+/* Severity leads the row: it is the primary key in a triage tool. */
+.sev {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+
+.sev-critical { color: var(--crit); }
+.sev-high { color: var(--high); }
+.sev-medium { color: var(--med); }
+.sev-low { color: var(--low); }
+.sev-none { color: var(--muted); font-weight: 400; }
+
+.name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ver {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ver-none { color: var(--muted); }
+
+.cves {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conf {
+  font-size: 11px;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- detail */
+.detail {
+  padding: 2px 12px 12px 88px;
+  font-size: 12px;
+  background: var(--surface);
+}
+
+.detail h4 {
+  margin: 10px 0 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.vuln {
+  padding: 6px 0 6px 10px;
+  border-left: 2px solid var(--line);
+  margin-bottom: 6px;
+}
+
+.vuln.sv-critical { border-left-color: var(--crit); }
+.vuln.sv-high { border-left-color: var(--high); }
+.vuln.sv-medium { border-left-color: var(--med); }
+.vuln.sv-low { border-left-color: var(--low); }
+
+.vuln-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.vuln-id { font-family: var(--mono); font-size: 11.5px; font-weight: 600; }
+.vuln-src { color: var(--muted); font-size: 11px; }
+.vuln-sum { color: var(--text); margin-top: 2px; line-height: 1.45; }
+.vuln-fix { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+.vuln-fix code { font-family: var(--mono); color: var(--clean); }
+
+.loc {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  padding: 3px 0;
+  word-break: break-all;
+  line-height: 1.5;
+}
+
+.loc b { color: var(--text); font-weight: 500; }
+.loc .ev { display: block; color: var(--muted); opacity: .85; }
+
+.meta { color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+.meta code { font-family: var(--mono); color: var(--text); }
+
+/* ---------------------------------------------------------------- states */
+.state {
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.state strong { display: block; color: var(--text); margin-bottom: 4px; font-weight: 600; }
+.state code { font-family: var(--mono); font-size: 11.5px; }
+
+.log {
+  font-family: var(--mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+  padding: 10px 12px;
+  color: var(--muted);
+  line-height: 1.55;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* ---------------------------------------------------------------- footer */
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  flex: none;
+}
+
+.dbstate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.foot-actions { display: flex; gap: 2px; flex: none; }
+
+.link-btn {
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 3px 6px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.link-btn:hover { background: var(--surface-hi); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .row-head, .icon-btn, .link-btn { transition: background-color .12s ease; }
+}
