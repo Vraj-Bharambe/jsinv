@@ -138,8 +138,22 @@ export function runSelftest() {
 }
 
 // Node entry point. In the browser this module is imported, not executed.
+//
+// The usual `import.meta.url === \`file://${process.argv[1]}\`` idiom is POSIX-only:
+// on Windows import.meta.url is file:///C:/... while argv[1] is C:\\..., so the
+// comparison never matches, this block never runs, and the self-test exits 0
+// having tested nothing. pathToFileURL normalises both sides on every platform.
 const isNode = typeof process !== "undefined" && process.versions && process.versions.node;
-if (isNode && import.meta.url === `file://${process.argv[1]}`) {
+let isMain = false;
+if (isNode) {
+  try {
+    const { pathToFileURL } = await import("node:url");
+    isMain = import.meta.url === pathToFileURL(process.argv[1]).href;
+  } catch {
+    isMain = false;
+  }
+}
+if (isMain) {
   const { passed, failed, lines } = runSelftest();
   console.log("\n" + "=".repeat(78));
   console.log(` DETECTION SELF-TEST - JavaScript engine (core ${CORE_VERSION})`);

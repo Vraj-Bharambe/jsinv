@@ -64,9 +64,10 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
 Step "1. Detection engine (Python)"
 $pyOut = & $py jsinv.py --selftest 2>&1
 $pyCode = $LASTEXITCODE
-if ($pyCode -eq 0) {
-    $last = $pyOut | Where-Object { "$_".Trim() -ne "" } | Select-Object -Last 1
-    Ok "$last"
+$pyText = $pyOut -join "`n"
+$pyMatch = [regex]::Match($pyText, '(?m)^(\d+) passed.*$')
+if ($pyCode -eq 0 -and $pyMatch.Success) {
+    Ok $pyMatch.Value
 } else {
     Bad "python self-test"
     ShowTail $pyOut 20
@@ -100,19 +101,21 @@ if ($genCode -ne 0) {
 Step "3. Detection engine (JavaScript) - must match Python exactly"
 $jsOut = & node "jsinv-ext\selftest.js" 2>&1
 $jsCode = $LASTEXITCODE
-if ($jsCode -eq 0) {
-    $last = $jsOut | Where-Object { "$_".Trim() -ne "" } | Select-Object -Last 1
-    Ok "$last"
+$jsText = $jsOut -join "`n"
+$jsMatch = [regex]::Match($jsText, '(?m)^(\d+) passed.*$')
+if ($jsCode -eq 0 -and $jsMatch.Success) {
+    Ok $jsMatch.Value
+} elseif ($jsCode -eq 0) {
+    # Exit 0 is not enough: a cross-platform entry-point bug once made this run
+    # nothing at all and still succeed.
+    Bad "javascript self-test produced no summary - it exited 0 without running"
+    ShowTail $jsOut 10
 } else {
     Bad "javascript self-test"
     ShowTail $jsOut 30
 }
 
 Step "4. Both engines agree on the same number of checks"
-$pyText = $pyOut -join "`n"
-$jsText = $jsOut -join "`n"
-$pyMatch = [regex]::Match($pyText, '(?m)^(\d+) passed')
-$jsMatch = [regex]::Match($jsText, '(?m)^(\d+) passed')
 $pyN = $pyMatch.Groups[1].Value
 $jsN = $jsMatch.Groups[1].Value
 if ($pyN -ne "" -and $pyN -eq $jsN) {
