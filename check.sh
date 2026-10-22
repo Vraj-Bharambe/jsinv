@@ -78,20 +78,23 @@ fi
 rm -rf __pycache__ 2>/dev/null || true
 
 step "7. JavaScript parses"
-JS_BAD=0
-for f in jsinv-ext/*.js jsinv-collect.js; do
-  node --input-type=module --eval "$(printf 'import %s from "node:util";' u 2>/dev/null)" >/dev/null 2>&1 || true
-  if ! node --experimental-vm-modules -e "
-    const fs=require('fs'),vm=require('vm');
-    try { new vm.SourceTextModule(fs.readFileSync('$f','utf8'),{identifier:'$f'}); }
-    catch(e){ console.error('$f: '+e.message); process.exit(1); }" 2>>/tmp/jsinv-jsparse.log; then
-    JS_BAD=1
-  fi
-done
-if [ "$JS_BAD" = "0" ]; then ok "all javascript parses"; else bad "javascript parse"; cat /tmp/jsinv-jsparse.log; fi
+if node tests/parse-check.mjs > /tmp/jsinv-jsparse.log 2>&1; then
+  ok "$(tail -1 /tmp/jsinv-jsparse.log)"
+else
+  bad "javascript parse"; cat /tmp/jsinv-jsparse.log
+fi
+
+step "8. PowerShell runner (check.ps1) has no parse-fatal constructs"
+# check.ps1 cannot be executed here, so it is the one file where a syntax error
+# ships unnoticed. It did once. This is a narrow linter, not a parser.
+if python3 tests/ps_lint.py > /tmp/jsinv-pslint.log 2>&1; then
+  ok "$(head -1 /tmp/jsinv-pslint.log | sed 's/^ *ok *//')"
+else
+  bad "check.ps1"; cat /tmp/jsinv-pslint.log
+fi
 
 if [ "$QUICK" = "0" ]; then
-  step "8. Browser end-to-end (Chromium)"
+  step "9. Browser end-to-end (Chromium)"
   if node -e "require('playwright')" 2>/dev/null || node -e "require('$HOME/.npm-global/lib/node_modules/playwright')" 2>/dev/null; then
     if command -v xvfb-run > /dev/null; then
       if xvfb-run -a node tests/e2e.mjs > /tmp/jsinv-e2e.log 2>&1; then
