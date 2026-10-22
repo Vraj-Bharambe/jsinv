@@ -173,7 +173,7 @@ export const SEVERITY_SELFTEST = %s;
     outdir = os.path.dirname(OUT)
     if not os.path.isdir(outdir):
         os.makedirs(outdir)
-    with io.open(OUT, "w", encoding="utf-8") as f:
+    with io.open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
 
     print("wrote %s" % OUT)

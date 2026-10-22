@@ -698,7 +698,7 @@ def write_outputs(rows, sc, args):
                    "components": core.rows_to_json(rows),
                    "files": [{"url": a[0], "kind": a[1], "bytes": a[2], "sha1": a[3]}
                              for a in sc.assets]}
-        with io.open(args.json, "w", encoding="utf-8") as f:
+        with io.open(args.json, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(payload, indent=2, default=str))
         print("[*] JSON     -> %s" % args.json)
     if args.csv:
@@ -713,7 +713,7 @@ def write_outputs(rows, sc, args):
         meta = [("Target", target),
                 ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
                 ("Files analysed", str(len(sc.assets)))]
-        with io.open(args.md, "w", encoding="utf-8") as f:
+        with io.open(args.md, "w", encoding="utf-8", newline="\n") as f:
             f.write(core.render_markdown(rows, meta, args.max_locations,
                                          not args.no_appendix, args.full_paths))
         print("[*] Markdown -> %s" % args.md)
