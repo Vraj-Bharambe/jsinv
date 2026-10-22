@@ -1,0 +1,51 @@
+// bridge.js - ISOLATED-world content script.
+//
+// MAIN-world scripts share the page's globals (which is the point of collector.js)
+// but have no api.runtime access. This relays their findings to the service
+// worker, and relays rescan requests back.
+//
+// Only messages from this window carrying our marker are accepted, so page script
+// cannot use this channel to reach the extension.
+
+(() => {
+  "use strict";
+  if (window.__jsinvBridgeLoaded) return;
+  window.__jsinvBridgeLoaded = true;
+
+  // Content scripts cannot be ES modules, so the platform.js shim is inlined
+  // here. Firefox's `browser` is promise-based; Chromium only has `chrome`.
+  const api = globalThis.browser ?? globalThis.chrome;
+
+  // Report this document the moment it starts loading. Content scripts are injected
+  // by the browser regardless of service-worker state, so this is the one signal that
+  // survives an MV3 cold start - and sending it WAKES the worker. Without it, the
+  // first hops of a redirect chain (an SSO or consent interstitial carrying its own
+  // libraries) can be missed entirely because webRequest listeners were not yet live.
+  try {
+    api.runtime.sendMessage({ type: "pageSeen", url: location.href });
+  } catch { /* worker starting; the collector sweep will report again */ }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window) return;
+    const msg = ev.data;
+    if (!msg || msg.__jsinv !== true) return;
+    if (msg.kind === "runtime") {
+      try {
+        api.runtime.sendMessage({ type: "runtime", data: msg.data });
+      } catch { /* service worker restarting; the next sweep will retry */ }
+    } else if (msg.kind === "error") {
+      try {
+        api.runtime.sendMessage({ type: "collectorError", error: msg.error });
+      } catch { /* ignore */ }
+    }
+  });
+
+  // Popup -> page: ask the MAIN-world collector to sweep again.
+  api.runtime.onMessage.addListener((msg, _sender, respond) => {
+    if (msg && msg.type === "rescanPage") {
+      window.postMessage({ __jsinv: true, kind: "rescan" }, "*");
+      respond({ ok: true });
+    }
+    return false;
+  });
+})();

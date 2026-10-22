@@ -1,0 +1,1634 @@
+# -*- coding: utf-8 -*-
+"""
+jsinv_core.py - shared detection engine for the JS component inventory tooling.
+
+THIS FILE IS THE SINGLE SOURCE OF TRUTH.
+
+It is imported unchanged by:
+  - jsinv.py        (CLI, CPython 3.x)
+  - jsinv_burp.py   (Burp Suite extension, Jython 2.7)
+
+So it must stay Python 2.7 AND 3.x compatible:
+  no f-strings, no dataclasses, no type hints, no keyword-only args,
+  no nonlocal, io.open() instead of open(encoding=).
+
+Why this file exists: in the previous design the detector tables were copied
+into the extension by hand and silently drifted (49 signatures vs 65), so the
+extension found far less than the CLI on the same target. One module, imported
+by both, makes that class of bug impossible.
+
+Design rules learned the hard way, do not regress them:
+  R1  Recall beats precision. A false positive is eyeballed in seconds; a false
+      negative silently ships an unreported vulnerable library. When tightening
+      a pattern, add a self-test case proving the true positive still matches.
+  R2  Not every component carries a version. Production builds tree-shake
+      version strings (Lit is the canonical case). Report the component with an
+      empty version rather than nothing at all - that is what Wappalyzer does.
+  R3  Static scanning cannot see runtime state. Versions that only exist as live
+      object properties come from the browser collector (jsinv-collect.js).
+  R4  Nothing fails silently. Every entry point returns counts the caller can
+      surface to the user.
+  R5  Every bug ever fixed gets a SELFTEST case below. Run run_selftest() after
+      any change, in both the CLI (--selftest) and the extension (Self-test).
+"""
+
+import io
+import json
+import re
+
+__version__ = "2.0.0"
+
+# --------------------------------------------------------------------------- py2/3
+try:
+    STRING_TYPES = (str, unicode)          # noqa: F821
+except NameError:
+    STRING_TYPES = (str,)
+
+
+def _u(s):
+    """Best-effort text, never raises on odd bytes."""
+    if isinstance(s, bytes):
+        try:
+            return s.decode("utf-8", "replace")
+        except Exception:
+            return s.decode("latin-1", "replace")
+    return s
+
+
+# =========================================================================== tables
+GENERIC_NAME_BLOCKLIST = set("""
+the this copyright license licensed version released all use see http https note based
+original modified source and for with from under author build compiled generated includes
+portions adapted derived contributors updated date built part powered using copyright(c)
+redistribution permission software provided warranty rights reserved inc llc ltd foundation
+""".split())
+
+# (component, regex with ONE version capture group). Matched case-insensitively.
+# Patterns are ordered loosely by specificity; the first match per signature wins.
+SIGNATURES = [
+    # --- jQuery family -----------------------------------------------------
+    ("jQuery",              r'\bjQuery\.fn\.jquery\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("jQuery",              r'/\*!?\s*jQuery\s+v([0-9][\w.\-]*)'),
+    ("jQuery",              r'\bjquery\s*:\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("jQuery UI",           r'jQuery UI\s*[-@]?\s*v?([0-9][\w.\-]*)'),
+    ("jQuery UI",           r'\$\.ui\s*=\s*\{\s*version\s*:\s*["\']([0-9][\w.\-]*)'),
+    ("jQuery Migrate",      r'jQuery Migrate\s*[-@]?\s*v?([0-9][\w.\-]*)'),
+    ("jQuery Validate",     r'jQuery Validation Plugin\s*[-v]*\s*([0-9][\w.\-]*)'),
+    ("jQuery File Upload",  r'jQuery File Upload Plugin[\s\S]{0,40}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    # --- frameworks --------------------------------------------------------
+    ("Bootstrap",           r'Bootstrap\s+v([0-9][\w.\-]*)'),
+    ("AngularJS",           r'full\s*:\s*["\']([0-9]+\.[0-9]+\.[0-9]+[\w.\-]*)["\'][^}]{0,80}(?:major|codeName)'),
+    ("AngularJS",           r'AngularJS\s+v([0-9][\w.\-]*)'),
+    ("Angular",             r'\bng-version=["\']([0-9][\w.\-]*)'),
+    ("Angular",             r'@angular/core["\'][^}]{0,120}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
+    ("React",               r'@license\s+React\s+v?([0-9][\w.\-]*)'),
+    ("React",               r'reactVersion\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    ("React DOM",           r'react-dom["\'][^}]{0,80}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
+    ("Vue.js",              r'Vue\.js\s+v([0-9][\w.\-]*)'),
+    ("Vue.js",              r'\bversion\s*[:=]\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\'][^;]{0,120}?__VUE'),
+    ("Preact",              r'preact@([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Svelte",              r'svelte/internal["\'][\s\S]{0,120}?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Nuxt",                r'__NUXT__[^;]{0,60}?version\s*:\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Polymer",             r'POLYMER_VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("lit-html",            r'lit-html/(?:development/)?lit-html\.js[\s\S]{0,200}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Ember.js",            r'Ember\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Backbone.js",         r'Backbone\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Knockout",            r'\bko\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Dojo",                r'dojo\.version\s*=\s*\{[^}]{0,120}?major\s*:\s*([0-9]+)'),
+    ("Ext JS",              r'Ext\.versions[\s\S]{0,120}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
+    ("Prototype.js",        r'Prototype\s*=\s*\{\s*Version\s*:\s*["\']([0-9][\w.\-]*)["\']'),
+    ("MooTools",            r'MooTools\s*=\s*\{[^}]{0,80}version\s*:\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Alpine.js",           r'Alpine[\s\S]{0,80}?version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("htmx",                r'htmx[\s\S]{0,80}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    # --- utility libraries -------------------------------------------------
+    # NOTE: `VERSION` is matched case-insensitively but must not be a property
+    # access on a LONG identifier - that is how `CKEDITOR.version` was once
+    # misread as Lodash. Short minified receivers (q.VERSION) are allowed.
+    ("Lodash",              r'lodash[^\n]{0,400}?(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Lodash",              r'@license\s+Lodash\s+v?([0-9][\w.\-]*)'),
+    ("Underscore.js",       r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\'][^\n]{0,300}?underscore'),
+    ("Moment.js",           r'hooks\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Moment.js",           r'moment\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Axios",               r'axios/([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Axios",               r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*[:=]\s*["\']([0-9][\w.\-]*)["\'][^\n]{0,200}?axios'),
+    ("core-js",             r'core-js[@/]([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Babel polyfill",      r'@babel/polyfill[\s\S]{0,120}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("RequireJS",           r'\brequirejs\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Modernizr",           r'Modernizr[\s\S]{0,120}?_version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Handlebars.js",       r'Handlebars\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    # --- UI / widgets ------------------------------------------------------
+    ("DataTables",          r'DataTables\s+([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("DataTables",          r'sVersion\s*:\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Select2",             r'Select2\s+([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Swiper",              r'Swiper\s+([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Slick Carousel",      r'\bSlick\s+v?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Owl Carousel",        r'Owl Carousel\s+v?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("toastr",              r'\btoastr\s*[-@]?\s*v([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Bootstrap Datepicker", r'bootstrap-datepicker\s+v?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Font Awesome",        r'Font\s*Awesome\s+(?:Free|Pro)?\s*([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Hammer.js",           r'Hammer\.JS\s*[-@]?\s*v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)'),
+    ("Hammer.js",           r'Hammer\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Hammer.js",           r'\bHammer\b[^\n]{0,300}?(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Popper.js",           r'popper\.js[\s\S]{0,120}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    # --- editors / media ---------------------------------------------------
+    ("CKEditor",            r'CKEDITOR\.version\s*=\s*["\']([0-9][\w.\- ]*)["\']'),
+    ("CKEditor 5",          r'ckeditor5[\s\S]{0,200}?["\']version["\']\s*:\s*["\']([0-9][\w.\-]*)["\']'),
+    ("TinyMCE",             r'majorVersion\s*:\s*["\']([0-9]+)["\']\s*,\s*minorVersion\s*:\s*["\']([\w.]+)["\']'),
+    ("Quill",               r'Quill[\s\S]{0,80}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Video.js",            r'videojs\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("PDF.js",              r'pdfjsVersion\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("MathJax",             r'MathJax[\s\S]{0,80}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    # --- charts / maps / 3d -------------------------------------------------
+    ("D3.js",               r'/\*!?\s*d3[\s\S]{0,40}?v([0-9][\w.\-]*)'),
+    ("D3.js",               r'\bversion\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\'][\s\S]{0,120}?d3\.'),
+    ("Chart.js",            r'Chart\.js\s+v?([0-9][\w.\-]*)'),
+    ("Highcharts",          r'Highcharts[\s\S]{0,60}?v([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("ApexCharts",          r'ApexCharts[\s\S]{0,60}?v?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Leaflet",             r'/\*\s*@preserve[\s\S]{0,60}?Leaflet\s+([0-9][\w.\-]*)'),
+    ("Leaflet",             r'\bversion\s*[:=]\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\'][\s\S]{0,80}?Leaflet'),
+    ("three.js",            r'REVISION\s*=\s*["\']([0-9]{2,3}[a-z]?)["\']'),
+    # --- security / crypto / sdks ------------------------------------------
+    ("DOMPurify",           r'DOMPurify\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("DOMPurify",           r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\'][^\n]{0,200}?DOMPurify'),
+    ("crypto-js",           r'CryptoJS[\s\S]{0,120}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    ("jsrsasign",           r'jsrsasign[\s\S]{0,80}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("sm-crypto",           r'sm-crypto[\s\S]{0,80}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Sentry Browser SDK",  r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?SDK_VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Socket.IO client",    r'socket\.io-client[\s\S]{0,200}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
+]
+
+# Internal brands that survive minification. R2: these identify a component with
+# confidence but usually carry NO version, because production builds strip the
+# version registration. Reported at medium confidence so they survive the common
+# --min-confidence medium filter.
+MARKERS = [
+    ("lit-html",               r'_\$litType\$|_\$litDirective\$|_\$litStatic\$|<!--\?lit\$'),
+    ("lit-element",            r'_\$litElement\$|litElementPolyfillSupport|litElementHydrateSupport'),
+    ("@lit/reactive-element",  r'reactiveElementPolyfillSupport|litPropertyMetadata'),
+    ("Lit SSR",                r'<!--lit-part|<!--/lit-part'),
+    ("Stencil",                r'__stencil_|stencil-hydrate|__stencil_getAssetPath'),
+    ("Preact",                 r'__PREACT_DEVTOOLS__|preact/hooks'),
+    ("SolidJS",                r'_\$createComponent|solid-js/web'),
+    ("Svelte",                 r'__svelte_meta|\$\$invalidate'),
+    ("styled-components",      r'__styled-components__|sc-component-id'),
+    ("Emotion",                r'__EMOTION_|data-emotion'),
+    ("Web Components polyfill", r'webcomponents-(?:bundle|loader|ce|sd)'),
+    ("Alpine.js",              r'__x_|Alpine\.start\('),
+    ("Firebase",               r'firebaseio\.com|firebase-app\.js|__FIREBASE_DEFAULTS__'),
+    ("Stripe.js",              r'js\.stripe\.com'),
+    ("reCAPTCHA",              r'google\.com/recaptcha'),
+    ("Cloudflare Turnstile",   r'challenges\.cloudflare\.com/turnstile'),
+]
+
+# Weakest tier: the technology is present, no version, often inferable anyway.
+PRESENCE = [
+    ("webpack (bundler)",  r'webpackChunk|__webpack_require__|webpackJsonp'),
+    ("Vite (bundler)",     r'/@vite/client|__vite__|vite/modulepreload-polyfill'),
+    ("Next.js",            r'__NEXT_DATA__|/_next/static/'),
+    ("Nuxt",               r'__NUXT__|/_nuxt/'),
+    ("Angular",            r'ng-version=|platformBrowserDynamic'),
+    ("React",              r'__REACT_DEVTOOLS_GLOBAL_HOOK__|react-dom\.production'),
+    ("Vue.js",             r'__VUE_DEVTOOLS_GLOBAL_HOOK__|__VUE__'),
+    ("jQuery",             r'jQuery\.fn|\$\.fn\.jquery'),
+    ("Sentry",             r'sentry-cdn|@sentry/browser'),
+    ("WordPress",          r'/wp-content/|/wp-includes/'),
+    ("Drupal",             r'Drupal\.settings|/sites/default/files/'),
+    ("SharePoint",         r'_spPageContextInfo|/_layouts/15/'),
+    ("ASP.NET WebForms",   r'__VIEWSTATE|__doPostBack'),
+]
+
+HEADER_SIGS = {
+    "server": "Server", "x-powered-by": "X-Powered-By",
+    "x-aspnet-version": "ASP.NET", "x-aspnetmvc-version": "ASP.NET MVC",
+    "x-generator": "X-Generator", "x-drupal-cache": "Drupal",
+    "x-shopify-stage": "Shopify", "x-nextjs-cache": "Next.js",
+    "x-litespeed-cache": "LiteSpeed",
+}
+
+# Banner text and signature names disagree on spelling; fold onto one row.
+CANONICAL = {
+    "hammer": "Hammer.js", "hammerjs": "Hammer.js", "slick": "Slick Carousel",
+    "jquery": "jQuery", "jquery ui": "jQuery UI", "jquery migrate": "jQuery Migrate",
+    "lodash": "Lodash", "underscore": "Underscore.js", "moment": "Moment.js",
+    "handlebars": "Handlebars.js", "backbone": "Backbone.js", "ember": "Ember.js",
+    "dompurify": "DOMPurify", "bootstrap": "Bootstrap", "angularjs": "AngularJS",
+    "vue": "Vue.js", "d3": "D3.js", "three": "three.js", "react": "React",
+    "react-dom": "React DOM", "ckeditor": "CKEditor", "tinymce": "TinyMCE",
+    "select2": "Select2", "swiper": "Swiper", "leaflet": "Leaflet",
+    "datatables": "DataTables", "modernizr": "Modernizr", "knockout": "Knockout",
+    "lithtml": "lit-html", "litelement": "lit-element", "polymer": "Polymer",
+    "preact": "Preact", "stencil": "Stencil", "solid-js": "SolidJS",
+    "prototype": "Prototype.js", "mootools": "MooTools", "requirejs": "RequireJS",
+    "chart": "Chart.js", "video": "Video.js", "popper": "Popper.js",
+}
+
+REGISTRY_NAMES = {
+    "litHtml": "lit-html", "litElement": "lit-element",
+    "reactiveElement": "@lit/reactive-element",
+}
+
+CONFIDENCE_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+# =========================================================================== regexes
+RE_PKG_JSON = re.compile(
+    r'\{[^{}]{0,200}?"name"\s*:\s*"(@?[\w.\-/]{1,80})"[^{}]{0,400}?"version"\s*:\s*"([0-9][\w.\-+]{0,40})"', re.S)
+RE_PKG_JSON_REV = re.compile(
+    r'\{[^{}]{0,200}?"version"\s*:\s*"([0-9][\w.\-+]{0,40})"[^{}]{0,400}?"name"\s*:\s*"(@?[\w.\-/]{1,80})"', re.S)
+RE_BANNER = re.compile(
+    r'(?:/\*!?\**|\*|//|@license|@preserve)\s*(?:@license\s+)?'
+    r'([A-Za-z][A-Za-z0-9 ._\-]{1,40}?)(?:\.js)?\s+[-@ ]?\s*v(?:ersion)?[\s.:]*'
+    r'([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][\w.]{1,20})?)', re.I)
+RE_BANNER_BARE = re.compile(
+    r'(?:/\*[!*]|^[ \t]*\*|//!?)[ \t]*'
+    r'([A-Z][A-Za-z0-9._\-]{1,30}(?:[ \t][A-Z][A-Za-z0-9._\-]{1,20}){0,3})'
+    r'[ \t]+v?([0-9]{1,3}\.[0-9]+\.[0-9]+(?:[-+][\w.]{1,20})?)\b', re.M)
+# Runtime version registries, e.g. (globalThis.litHtmlVersions ??= []).push("2.8.0").
+# Must not span statements: an earlier version reached across `apiVersions ...` into
+# an unrelated `cacheVersions.push("20240101")` and invented a component.
+RE_REGISTRY = re.compile(
+    r'(?:globalThis|window|self|[\w$]{1,3})\s*[.\[]\s*["\']?([A-Za-z_$][\w$]{1,40}?)Versions'
+    r'["\']?[^;\n]{0,300}?\.push\(\s*["\']([0-9]+\.[0-9]+(?:\.[0-9]+)?[\w.\-]*)["\']')
+RE_GLOBAL_VERSION = re.compile(
+    r'\b([A-Z][A-Za-z0-9_]{2,24})\.(?:version|VERSION)\s*=\s*["\']([0-9][\w.\-]*)["\']')
+RE_NPM_AT = re.compile(
+    r'(?:^|[\s"\'/(])((?:@[\w.\-]+/)?[\w.\-]{2,40})@([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][\w.]{1,20})?)\b')
+RE_NODE_MODULES = re.compile(r'node_modules[\\/]+((?:@[\w.\-]+[\\/]+)?[\w.\-]+)')
+RE_CDNJS = re.compile(r'/ajax/libs/([\w.\-]+)/([0-9][\w.\-]*)/', re.I)
+RE_FILENAME_VER = re.compile(
+    r'/([A-Za-z][\w.\-]{1,40}?)[-._]v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:\.min)?(?:\.m?js|\.css)(?:$|\?)', re.I)
+RE_QS_VER = re.compile(r'[?&](?:ver|version|v)=([0-9][\w.\-]{1,30})')
+RE_SOURCEMAP = re.compile(r'//[#@]\s*sourceMappingURL\s*=\s*(\S+)')
+RE_META_GEN = re.compile(
+    r'<meta[^>]*name\s*=\s*["\']generator["\'][^>]*content\s*=\s*["\']([^"\']+)', re.I)
+RE_NG_VERSION = re.compile(r'\bng-version\s*=\s*["\']([0-9][^"\']*)', re.I)
+VER_SUFFIX_JUNK = re.compile(
+    r'[.\-_](?:min|slim|dev|prod|esm|umd|cjs|js|css|map|pack|bundle|module)$', re.I)
+
+SIG_COMPILED = [(n, re.compile(p, re.I)) for n, p in SIGNATURES]
+MARKER_COMPILED = [(n, re.compile(p)) for n, p in MARKERS]
+PRESENCE_COMPILED = [(n, re.compile(p)) for n, p in PRESENCE]
+
+
+def load_extra_signatures(path):
+    """Merge a user signature pack. Returns (added, error_or_None).
+
+    Format: {"signatures": [["Name", "regex with (version) group"], ...],
+             "markers":    [["Name", "regex"], ...]}
+    """
+    try:
+        f = io.open(path, "r", encoding="utf-8", errors="replace")
+        try:
+            data = json.load(f)
+        finally:
+            f.close()
+    except Exception as exc:
+        return 0, str(exc)
+    added = 0
+    for name, pat in data.get("signatures") or []:
+        try:
+            SIG_COMPILED.append((name, re.compile(pat, re.I)))
+            added += 1
+        except Exception:
+            pass
+    for name, pat in data.get("markers") or []:
+        try:
+            MARKER_COMPILED.append((name, re.compile(pat)))
+            added += 1
+        except Exception:
+            pass
+    return added, None
+
+
+# =========================================================================== helpers
+def canon(name):
+    n = (name or "").strip()
+    for key in (n.lower(), n.lower().replace(".js", "").strip(),
+                n.lower().replace(".js", "").replace("-", " ").strip()):
+        if key in CANONICAL:
+            return CANONICAL[key]
+    return n
+
+
+def registry_name(raw):
+    if raw in REGISTRY_NAMES:
+        return REGISTRY_NAMES[raw]
+    return re.sub(r'(?!^)(?=[A-Z])', '-', raw).lower()
+
+
+def clean_version(v):
+    """Strip build-flavour suffixes greedy patterns pick up: 3.4.1.min -> 3.4.1."""
+    v = (v or "").strip().strip(".-_ ")
+    prev = None
+    while prev != v:
+        prev = v
+        v = VER_SUFFIX_JUNK.sub("", v).strip(".-_")
+    return v
+
+
+def ver_key(v):
+    out = []
+    for p in re.split(r'[.\-+_]', str(v or "")):
+        if p.isdigit():
+            out.append((0, int(p), ""))
+        elif p:
+            out.append((1, 0, p.lower()))
+    return out
+
+
+def ver_lt(a, b):
+    return ver_key(a) < ver_key(b)
+
+
+def ver_ge(a, b):
+    return ver_key(a) >= ver_key(b)
+
+
+def line_col(text, pos):
+    line = text.count("\n", 0, pos) + 1
+    return line, pos - text.rfind("\n", 0, pos)
+
+
+def snippet(text, pos, width=110):
+    s = text[max(0, pos - 30):pos + width].replace("\n", " ").replace("\r", " ")
+    return re.sub(r'\s{2,}', ' ', s).strip()[:180]
+
+
+def finding(component, version, path, line, col, evidence, method, confidence):
+    return {"component": canon(component), "version": clean_version(version),
+            "file": path, "line": line, "col": col, "evidence": evidence,
+            "method": method, "confidence": confidence, "vulns": []}
+
+
+# =========================================================================== detect
+DEFAULT_SCAN_LIMIT = 4000000
+
+
+def detect(text, path, do_presence=True, scan_limit=None):
+    """All static detectors over one blob of text. Returns a list of finding dicts."""
+    if not text:
+        return []
+    text = _u(text)
+    cap = scan_limit or DEFAULT_SCAN_LIMIT
+    if len(text) > cap:
+        text = text[:cap]
+    out = []
+
+    def add(name, ver, pos, method, conf):
+        ln, col = line_col(text, pos)
+        out.append(finding(name, ver, path, ln, col, snippet(text, pos), method, conf))
+
+    # 1. library signatures
+    for name, rx in SIG_COMPILED:
+        m = rx.search(text)
+        if m:
+            groups = [g for g in m.groups() if g]
+            ver = ".".join(groups) if len(groups) > 1 else (groups[0] if groups else "")
+            add(name, ver, m.start(), "signature", "high" if ver else "medium")
+
+    # 2. embedded package.json fragments, both key orders
+    for m in RE_PKG_JSON.finditer(text):
+        add(m.group(1), m.group(2), m.start(), "package.json", "high")
+    for m in RE_PKG_JSON_REV.finditer(text):
+        add(m.group(2), m.group(1), m.start(), "package.json", "high")
+
+    # 3. runtime version registries (Lit and anything using the same idiom)
+    for m in RE_REGISTRY.finditer(text):
+        add(registry_name(m.group(1)), m.group(2), m.start(), "global-registry", "high")
+
+    # 4. version assigned onto a named global (Polymer.version, Quill.version...)
+    for m in RE_GLOBAL_VERSION.finditer(text):
+        name = m.group(1)
+        if name.lower() in GENERIC_NAME_BLOCKLIST or (name.isupper() and len(name) > 12):
+            continue
+        add(name, m.group(2), m.start(), "global-version", "high")
+
+    # 5. license banners, "Name v1.2.3"
+    for m in RE_BANNER.finditer(text):
+        name = m.group(1).strip(" -*/:")
+        first = name.split()[0].lower() if name.split() else ""
+        if len(name) >= 2 and first not in GENERIC_NAME_BLOCKLIST and re.match(r'^[A-Za-z]', name):
+            add(name, m.group(2), m.start(), "banner", "medium")
+
+    # 6. bare banners, "Slick 1.8.1" with no v prefix
+    for m in RE_BANNER_BARE.finditer(text):
+        name = m.group(1).strip(" -*/:")
+        ver = m.group(2)
+        first = name.split()[0].lower() if name.split() else ""
+        try:
+            major = int(ver.split(".")[0])
+        except ValueError:
+            continue
+        if first not in GENERIC_NAME_BLOCKLIST and len(name) >= 2 and major <= 999:
+            add(name, ver, m.start(), "banner", "medium")
+
+    # 7. pkg@version tokens (CDN paths, sourcemap paths, comments)
+    for m in RE_NPM_AT.finditer(text):
+        name = m.group(1)
+        if (name.lower() in GENERIC_NAME_BLOCKLIST
+                or name.lower().startswith(("http", "www"))
+                or ("@" in name and not name.startswith("@"))):
+            continue
+        add(name, m.group(2), m.start(), "pkg@version", "medium")
+
+    # 8. internal brand markers - component identified, version usually absent (R2)
+    for name, rx in MARKER_COMPILED:
+        m = rx.search(text)
+        if m:
+            add(name, "", m.start(), "marker", "medium")
+
+    # 9. presence only
+    if do_presence:
+        for name, rx in PRESENCE_COMPILED:
+            m = rx.search(text)
+            if m:
+                add(name, "", m.start(), "presence", "low")
+    return out
+
+
+def detect_path(url):
+    """Version hints from the URL or filename itself."""
+    out = []
+    if not url:
+        return out
+    m = RE_CDNJS.search(url)
+    if m:
+        out.append(finding(m.group(1), m.group(2), url, 1, 1, url[:160], "cdn-path", "high"))
+    m = RE_FILENAME_VER.search(url)
+    if m:
+        out.append(finding(m.group(1), m.group(2), url, 1, 1, url[:160], "filename", "medium"))
+    m = RE_QS_VER.search(url)
+    if m:
+        base = url.split("?")[0].rsplit("/", 1)[-1] or url
+        out.append(finding("asset:" + base, m.group(1), url, 1, 1, url[:160], "?ver=", "low"))
+    for m in RE_NODE_MODULES.finditer(url):
+        pkg = m.group(1).replace("\\", "/")
+        out.append(finding(pkg, "", url, 1, 1, url[:160], "url:node_modules", "medium"))
+    for m in RE_NPM_AT.finditer(url):
+        if any(h in url for h in ("unpkg.com", "jsdelivr.net", "esm.sh", "skypack", "jspm")):
+            out.append(finding(m.group(1), m.group(2), url, 1, 1, url[:160], "cdn-pkg@ver", "high"))
+    return out
+
+
+def detect_headers(url, headers):
+    """headers: dict of lowercased name -> value."""
+    out = []
+    for hk, label in HEADER_SIGS.items():
+        if hk in (headers or {}):
+            val = str(headers[hk])[:120]
+            m = re.search(r'([0-9]+(?:\.[0-9]+){1,3})', val)
+            out.append(finding("%s: %s" % (label, val.split("/")[0][:40]),
+                               m.group(1) if m else "", url, 1, 1,
+                               "%s: %s" % (hk, val), "header", "medium"))
+    return out
+
+
+def detect_html_extras(body, url):
+    """meta generator and ng-version, which only appear in HTML."""
+    out = []
+    if not body:
+        return out
+    for m in RE_META_GEN.finditer(body):
+        val = m.group(1)
+        mv = re.search(r'([0-9]+(?:\.[0-9]+){0,3})', val)
+        ln, col = line_col(body, m.start())
+        out.append(finding(val.split()[0], mv.group(1) if mv else "", url, ln, col,
+                           val[:120], "meta-generator", "high"))
+    for m in RE_NG_VERSION.finditer(body):
+        ln, col = line_col(body, m.start())
+        out.append(finding("Angular", m.group(1), url, ln, col,
+                           "ng-version attribute", "html-attr", "high"))
+    return out
+
+
+# Client-side redirects. An HTTP client follows 3xx for you, but a login or SSO
+# flow commonly hops through a meta-refresh or a JS assignment, and those pages
+# carry their own scripts. Each hop is a page that must be fingerprinted in its
+# own right - landing on the final page only is how whole libraries get missed.
+RE_META_REFRESH = re.compile(
+    r'<meta[^>]+http-equiv\s*=\s*["\']?refresh["\']?[^>]*content\s*=\s*'
+    r'["\']?\s*[0-9.]*\s*;?\s*url\s*=\s*([^"\'>\s]+)', re.I)
+RE_META_REFRESH_REV = re.compile(
+    r'<meta[^>]+content\s*=\s*["\']?\s*[0-9.]*\s*;?\s*url\s*=\s*([^"\'>\s]+)[^>]*'
+    r'http-equiv\s*=\s*["\']?refresh', re.I)
+RE_JS_REDIRECT = re.compile(
+    r'(?:window|top|self|parent|document)?\.?location'
+    r'(?:\.href|\.pathname)?\s*=\s*["\']([^"\']{1,500})["\']', re.I)
+RE_JS_REDIRECT_CALL = re.compile(
+    r'location\s*\.\s*(?:replace|assign)\s*\(\s*["\']([^"\']{1,500})["\']', re.I)
+
+
+def extract_redirects(body):
+    """Redirect targets declared inside an HTML/JS body (meta refresh, JS location).
+
+    Returns a set of raw, possibly relative, URL strings. The caller resolves them
+    against the page URL and decides whether to follow.
+    """
+    out = set()
+    if not body:
+        return out
+    for rx in (RE_META_REFRESH, RE_META_REFRESH_REV, RE_JS_REDIRECT, RE_JS_REDIRECT_CALL):
+        for m in rx.finditer(body):
+            t = (m.group(1) or "").strip()
+            # skip assignments that are not navigations
+            if not t or t.startswith(("#", "javascript:", "data:", "mailto:")):
+                continue
+            if t in ("/", ""):
+                continue
+            out.add(t)
+    return out
+
+
+def detect_sourcemap(body, map_url, max_sources=4000):
+    """Sourcemaps are the best static inventory source.
+
+    Returns (findings, [(source_name, source_text), ...]) - the caller runs detect()
+    over each returned source so line numbers point into the original file.
+    """
+    out, extra = [], []
+    try:
+        sm = json.loads(body)
+    except Exception:
+        return out, extra
+    if not isinstance(sm, dict):
+        return out, extra
+    sources = sm.get("sources") or []
+    contents = sm.get("sourcesContent") or []
+    pkgs = {}
+    for s in sources[:max_sources]:
+        s = str(s)
+        for m in RE_NODE_MODULES.finditer(s):
+            pkgs.setdefault(m.group(1).replace("\\", "/"), s)
+        mv = RE_NPM_AT.search(s)
+        if mv:
+            out.append(finding(mv.group(1), mv.group(2), map_url, 1, 1, s[:160],
+                               "map:source-path", "high"))
+    for pkg in pkgs:
+        out.append(finding(pkg, "", map_url, 1, 1, pkgs[pkg][:160],
+                           "map:node_modules", "medium"))
+    for i, c in enumerate(contents[:max_sources]):
+        if c:
+            name = str(sources[i]) if i < len(sources) else "%s#%d" % (map_url, i)
+            extra.append((name, c))
+    return out, extra
+
+
+def detect_browser_json(data, label=None):
+    """Runtime components captured by jsinv-collect.js in the browser (R3).
+
+    Returns (findings, resource_urls).
+    """
+    findings, urls = [], []
+    if not isinstance(data, dict):
+        return findings, urls
+    page = label or data.get("url") or "browser"
+    for c in data.get("components") or []:
+        try:
+            name = (c.get("name") or "").strip()
+        except AttributeError:
+            continue
+        if not name:
+            continue
+        ver = clean_version(c.get("version") or "")
+        findings.append(finding(name, ver, "%s [browser runtime]" % page, 1, 1,
+                                c.get("source") or "runtime read", "runtime",
+                                "high" if ver else "medium"))
+    for u in data.get("scripts") or []:
+        if isinstance(u, STRING_TYPES) and str(u).startswith("http"):
+            urls.append(str(u))
+    return findings, urls
+
+
+# =========================================================================== retire
+# ===================================================================== severity
+# Different databases spell severity differently: retire.js uses low/medium/high,
+# the GitHub Advisory Database (via OSV) uses LOW/MODERATE/HIGH/CRITICAL, Snyk uses
+# low/medium/high/critical, and some records carry only a CVSS vector or score.
+# Everything is normalised to one scale so a row can be sorted and reported.
+SEVERITY_ORDER = ["critical", "high", "medium", "low", "info", ""]
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5}
+SEVERITY_LABEL = {"critical": "Critical", "high": "High", "medium": "Medium",
+                  "low": "Low", "info": "Info", "": "-"}
+_SEV_ALIASES = {
+    "critical": "critical", "crit": "critical",
+    "high": "high", "important": "high", "severe": "high",
+    "medium": "medium", "moderate": "medium", "mod": "medium",
+    "low": "low", "minor": "low",
+    "info": "info", "informational": "info", "none": "info", "negligible": "info",
+}
+RE_CVSS_SCORE = re.compile(r'\b([0-9]|10)(?:\.[0-9])?\b')
+
+
+def severity_from_cvss(score):
+    """CVSS v3 qualitative bands."""
+    try:
+        s = float(score)
+    except (TypeError, ValueError):
+        return ""
+    if s >= 9.0:
+        return "critical"
+    if s >= 7.0:
+        return "high"
+    if s >= 4.0:
+        return "medium"
+    if s > 0:
+        return "low"
+    return "info"
+
+
+def normalize_severity(value, cvss_score=None, cvss_vector=None):
+    """Return one of: critical, high, medium, low, info, '' (unknown)."""
+    v = (value or "")
+    if not isinstance(v, STRING_TYPES):
+        v = str(v)
+    v = v.strip().lower()
+    if v in _SEV_ALIASES:
+        return _SEV_ALIASES[v]
+    if cvss_score is not None:
+        sev = severity_from_cvss(cvss_score)
+        if sev:
+            return sev
+    # a bare numeric severity, e.g. "7.5"
+    try:
+        return severity_from_cvss(float(v))
+    except (TypeError, ValueError):
+        pass
+    if cvss_vector:
+        # no score given, only a vector: cannot compute properly, leave unknown
+        return ""
+    return ""
+
+
+def severity_rank(value):
+    return SEVERITY_RANK.get(normalize_severity(value), 5)
+
+
+def severity_label(value):
+    return SEVERITY_LABEL.get(normalize_severity(value), "-")
+
+
+def max_severity(vulns):
+    """Highest severity across a list of vuln dicts."""
+    best = ""
+    for v in vulns or []:
+        if severity_rank(v.get("severity")) < severity_rank(best):
+            best = normalize_severity(v.get("severity"))
+    return best
+
+
+def make_vuln(severity, cve, summary, below="", at_or_above="", info="",
+              source="", vuln_id="", cvss_score=None, cvss_vector=""):
+    return {"severity": normalize_severity(severity, cvss_score, cvss_vector),
+            "severity_label": severity_label(normalize_severity(severity, cvss_score, cvss_vector)),
+            "cve": cve or "", "summary": (summary or "")[:300], "below": below or "",
+            "atOrAbove": at_or_above or "", "info": info or "", "source": source or "",
+            "id": vuln_id or "", "cvss_score": cvss_score, "cvss_vector": cvss_vector or ""}
+
+
+# Display name -> npm package name. OSV and Snyk are keyed by package name, so a
+# lookup needs the real npm identifier, not the pretty name shown in the report.
+NPM_NAMES = {
+    "jquery": "jquery", "jquery ui": "jquery-ui", "jquery migrate": "jquery-migrate",
+    "lodash": "lodash", "underscore.js": "underscore", "moment.js": "moment",
+    "hammer.js": "hammerjs", "dompurify": "dompurify", "bootstrap": "bootstrap",
+    "angularjs": "angular", "angular": "@angular/core", "react": "react",
+    "react dom": "react-dom", "vue.js": "vue", "preact": "preact",
+    "backbone.js": "backbone", "handlebars.js": "handlebars", "ember.js": "ember-source",
+    "knockout": "knockout", "d3.js": "d3", "chart.js": "chart.js",
+    "highcharts": "highcharts", "apexcharts": "apexcharts", "leaflet": "leaflet",
+    "three.js": "three", "axios": "axios", "core-js": "core-js",
+    "select2": "select2", "swiper": "swiper", "slick carousel": "slick-carousel",
+    "owl carousel": "owl.carousel", "toastr": "toastr", "datatables": "datatables.net",
+    "ckeditor": "ckeditor4", "ckeditor 5": "ckeditor5", "tinymce": "tinymce",
+    "quill": "quill", "video.js": "video.js", "pdf.js": "pdfjs-dist",
+    "mathjax": "mathjax", "lit-html": "lit-html", "lit-element": "lit-element",
+    "@lit/reactive-element": "@lit/reactive-element", "polymer": "@polymer/polymer",
+    "socket.io client": "socket.io-client", "crypto-js": "crypto-js",
+    "jsrsasign": "jsrsasign", "sm-crypto": "sm-crypto", "popper.js": "popper.js",
+    "modernizr": "modernizr", "requirejs": "requirejs", "prototype.js": "prototypejs",
+    "mootools": "mootools", "sentry browser sdk": "@sentry/browser",
+    "font awesome": "font-awesome", "next.js": "next", "nuxt": "nuxt",
+    "svelte": "svelte", "solidjs": "solid-js", "stencil": "@stencil/core",
+    "styled-components": "styled-components", "emotion": "@emotion/react",
+    "alpine.js": "alpinejs", "htmx": "htmx.org", "jquery validate": "jquery-validation",
+    "jquery file upload": "blueimp-file-upload", "bootstrap datepicker": "bootstrap-datepicker",
+}
+
+
+def npm_name(component):
+    """Best-guess npm package name for a display component name."""
+    c = (component or "").strip()
+    low = c.lower()
+    if low in NPM_NAMES:
+        return NPM_NAMES[low]
+    if c.startswith("@"):            # already a scoped package
+        return c
+    # already looks like an npm id (lowercase, hyphens, no spaces)
+    if re.match(r'^[a-z0-9][\w.\-]*$', c):
+        return c
+    return low.replace(" ", "-").replace(".js", "")
+
+
+class RetireDB(object):
+    """retire.js signature repository: extra signatures plus CVE mapping."""
+
+    VER_TOKEN = u"§§version§§"
+
+    def __init__(self, path):
+        f = io.open(path, "r", encoding="utf-8", errors="replace")
+        try:
+            raw = json.load(f)
+        finally:
+            f.close()
+        self.path = path
+        self.data = dict((k, v) for k, v in raw.items() if not k.startswith("-"))
+        self.filecontent, self.filename, self.uri = [], [], []
+        self.hashes, self.index = {}, {}
+        for name in self.data:
+            entry = self.data[name]
+            for v in self._variants(name):
+                self.index.setdefault(v, name)
+            ex = entry.get("extractors", {}) or {}
+            for pat in ex.get("filecontent", []) or []:
+                c = self._compile(pat)
+                if c:
+                    self.filecontent.append((name, c))
+            for pat in ex.get("filename", []) or []:
+                c = self._compile(pat)
+                if c:
+                    self.filename.append((name, c))
+            for pat in ex.get("uri", []) or []:
+                c = self._compile(pat)
+                if c:
+                    self.uri.append((name, c))
+            for h in (ex.get("hashes", {}) or {}):
+                self.hashes[h.lower()] = (name, ex["hashes"][h])
+
+    @staticmethod
+    def _variants(name):
+        n = name.strip().lower()
+        out = set([n])
+        for cand in (n.replace(".js", ""), n.replace(" ", "-"), n.replace(" ", ""),
+                     n.replace("-", ""), n.replace("_", "-")):
+            if cand:
+                out.add(cand)
+        return out
+
+    def _compile(self, pat):
+        try:
+            return re.compile(pat.replace(self.VER_TOKEN, u"([0-9][0-9a-z_.\\-]+)"), re.I)
+        except Exception:
+            return None
+
+    def resolve(self, name):
+        """Map a display name (Lodash, jQuery Migrate) onto a retire.js key."""
+        if name in self.data:
+            return name
+        for v in self._variants(name):
+            if v in self.index:
+                return self.index[v]
+        return None
+
+    def vulns_for(self, name, version):
+        key = self.resolve(name)
+        entry = self.data.get(key) if key else None
+        if not entry or not version:
+            return []
+        out = []
+        for v in entry.get("vulnerabilities", []) or []:
+            below, above = v.get("below"), v.get("atOrAbove")
+            if below and not ver_lt(version, below):
+                continue
+            if above and not ver_ge(version, above):
+                continue
+            ident = v.get("identifiers", {}) or {}
+            out.append(make_vuln(v.get("severity"), ", ".join(ident.get("CVE") or []),
+                                 ident.get("summary") or ident.get("bug") or "",
+                                 below=below or "", at_or_above=above or "",
+                                 info=(v.get("info") or [""])[0], source="retire",
+                                 vuln_id=(ident.get("githubID") or "")))
+        return out
+
+    def scan(self, url, body, sha1=None):
+        out = []
+        if sha1 and sha1.lower() in self.hashes:
+            name, ver = self.hashes[sha1.lower()]
+            out.append(finding(name, ver, url, 1, 1, "sha1=" + sha1, "retire:hash", "high"))
+        if body:
+            for name, rx in self.filecontent:
+                m = rx.search(body)
+                if m:
+                    ver = m.group(1) if m.groups() else ""
+                    ln, col = line_col(body, m.start())
+                    out.append(finding(name, ver, url, ln, col, snippet(body, m.start()),
+                                       "retire:content", "high" if ver else "medium"))
+        base = (url or "").split("?")[0].rsplit("/", 1)[-1]
+        for name, rx in self.filename:
+            m = rx.search(base)
+            if m:
+                ver = m.group(1) if m.groups() else ""
+                out.append(finding(name, ver, url, 1, 1, base, "retire:filename",
+                                   "high" if ver else "low"))
+        for name, rx in self.uri:
+            m = rx.search(url or "")
+            if m:
+                ver = m.group(1) if m.groups() else ""
+                out.append(finding(name, ver, url, 1, 1, (url or "")[:160], "retire:uri",
+                                   "high" if ver else "low"))
+        return out
+
+
+def attach_vulns(findings, retire):
+    if not retire:
+        return findings
+    for f in findings:
+        if f["version"] and not f["vulns"]:
+            f["vulns"] = retire.vulns_for(f["component"], f["version"])
+    return findings
+
+
+# ================================================================== OSV / Snyk
+class OsvDB(object):
+    """OSV.dev data (Google Open Source Vulnerabilities; aggregates GHSA).
+
+    Free, no authentication, and bulk-downloadable, which matters on an engagement
+    where the testing host has no outbound access:
+
+        curl -sO https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
+        unzip -q all.zip -d osv-npm/
+
+    Then point --osv-dir at osv-npm/ (or pass the .zip directly).
+
+    Severity comes from database_specific.severity (GHSA: LOW/MODERATE/HIGH/
+    CRITICAL) or from a CVSS_V3 score, normalised to our scale either way.
+    """
+
+    def __init__(self, path=None):
+        self.by_package = {}
+        self.count = 0
+        self.path = path
+        if path:
+            self.load(path)
+
+    # -- loading ---------------------------------------------------------
+    def load(self, path):
+        if os_path_isdir(path):
+            self._load_dir(path)
+        elif str(path).lower().endswith(".zip"):
+            self._load_zip(path)
+        else:
+            self._load_file(path)
+        return self.count
+
+    def _load_dir(self, path):
+        import os as _os
+        for root, _dirs, files in _os.walk(path):
+            for fn in files:
+                if fn.lower().endswith(".json"):
+                    self._load_file(_os.path.join(root, fn))
+
+    def _load_zip(self, path):
+        import zipfile
+        zf = zipfile.ZipFile(path)
+        try:
+            for name in zf.namelist():
+                if not name.lower().endswith(".json"):
+                    continue
+                try:
+                    self.add_record(json.loads(_u(zf.read(name))))
+                except Exception:
+                    continue
+        finally:
+            zf.close()
+
+    def _load_file(self, path):
+        try:
+            f = io.open(path, "r", encoding="utf-8", errors="replace")
+            try:
+                data = json.load(f)
+            finally:
+                f.close()
+        except Exception:
+            return
+        # a single record, a list of records, or {"vulns": [...]} from the API
+        if isinstance(data, dict) and "vulns" in data:
+            data = data["vulns"]
+        if isinstance(data, list):
+            for rec in data:
+                self.add_record(rec)
+        else:
+            self.add_record(data)
+
+    def add_record(self, rec):
+        if not isinstance(rec, dict) or not rec.get("id"):
+            return
+        for aff in rec.get("affected") or []:
+            pkg = (aff.get("package") or {})
+            name = pkg.get("name")
+            eco = (pkg.get("ecosystem") or "").lower()
+            if not name or (eco and eco != "npm"):
+                continue
+            self.by_package.setdefault(name.lower(), []).append((rec, aff))
+            self.count += 1
+
+    # -- matching --------------------------------------------------------
+    @staticmethod
+    def _affects(aff, version):
+        """True if `version` falls inside this affected range."""
+        versions = aff.get("versions") or []
+        if versions and version in versions:
+            return True
+        ranges = aff.get("ranges") or []
+        if not ranges:
+            return bool(versions) and version in versions
+        for rng in ranges:
+            if (rng.get("type") or "").upper() not in ("SEMVER", "ECOSYSTEM", ""):
+                continue
+            introduced, fixed, last_affected = None, None, None
+            for ev in rng.get("events") or []:
+                if "introduced" in ev:
+                    introduced = ev["introduced"]
+                if "fixed" in ev:
+                    fixed = ev["fixed"]
+                if "last_affected" in ev:
+                    last_affected = ev["last_affected"]
+            if introduced in (None, "0") or ver_ge(version, introduced):
+                if fixed and ver_ge(version, fixed):
+                    continue
+                if last_affected and ver_key(version) > ver_key(last_affected):
+                    continue
+                return True
+        return False
+
+    @staticmethod
+    def _severity(rec):
+        dbs = rec.get("database_specific") or {}
+        sev = dbs.get("severity")
+        score = None
+        vector = ""
+        for s in rec.get("severity") or []:
+            if (s.get("type") or "").upper().startswith("CVSS"):
+                vector = s.get("score") or ""
+                m = re.search(r'/?(?:CVSS:[\d.]+/)?.*', vector or "")
+                break
+        # a numeric score may live in database_specific on some feeds
+        for key in ("cvss_score", "score"):
+            if isinstance(dbs.get(key), (int, float)):
+                score = dbs[key]
+                break
+        return normalize_severity(sev, score, vector), score, vector
+
+    @staticmethod
+    def _fixed_version(aff):
+        for rng in aff.get("ranges") or []:
+            for ev in rng.get("events") or []:
+                if "fixed" in ev:
+                    return ev["fixed"]
+        return ""
+
+    def vulns_for(self, component, version):
+        if not version:
+            return []
+        name = npm_name(component).lower()
+        out, seen = [], set()
+        for rec, aff in self.by_package.get(name, []):
+            if rec["id"] in seen or not self._affects(aff, version):
+                continue
+            seen.add(rec["id"])
+            sev, score, vector = self._severity(rec)
+            cves = [a for a in (rec.get("aliases") or []) if str(a).startswith("CVE-")]
+            out.append(make_vuln(sev, ", ".join(cves) or "",
+                                 rec.get("summary") or rec.get("details") or "",
+                                 below=self._fixed_version(aff), info="",
+                                 source="osv", vuln_id=rec["id"],
+                                 cvss_score=score, cvss_vector=vector))
+        return out
+
+
+class SnykDB(object):
+    """Snyk vulnerability data.
+
+    Snyk's database is proprietary and is NOT publicly downloadable, so nothing is
+    bundled here. Two supported routes, both using your own Snyk access:
+
+      1. An export you generate yourself, e.g. `snyk test --json > snyk.json`
+         (also accepts the `vulnerabilities: [...]` shape from Snyk's API).
+      2. A simple hand-maintained map:
+         {"lodash": [{"severity": "high", "id": "SNYK-JS-LODASH-567746",
+                      "title": "Prototype Pollution", "fixedIn": ["4.17.19"],
+                      "identifiers": {"CVE": ["CVE-2020-8203"]}}]}
+
+    Live API lookups need a token and are performed by the caller, not here.
+    """
+
+    def __init__(self, path=None):
+        self.by_package = {}
+        self.count = 0
+        if path:
+            self.load(path)
+
+    def load(self, path):
+        f = io.open(path, "r", encoding="utf-8", errors="replace")
+        try:
+            data = json.load(f)
+        finally:
+            f.close()
+        self.ingest(data)
+        return self.count
+
+    def ingest(self, data):
+        records = []
+        if isinstance(data, dict):
+            if isinstance(data.get("vulnerabilities"), list):
+                records = data["vulnerabilities"]
+            elif isinstance(data.get("issues"), dict):
+                records = (data["issues"].get("vulnerabilities") or [])
+            else:
+                # plain {package: [vulns]} mapping
+                for pkg in data:
+                    if isinstance(data[pkg], list):
+                        for v in data[pkg]:
+                            self._add(pkg, v)
+                return self.count
+        elif isinstance(data, list):
+            records = data
+        for v in records:
+            pkg = v.get("packageName") or v.get("package") or v.get("moduleName") or ""
+            if pkg:
+                self._add(pkg, v)
+        return self.count
+
+    def _add(self, pkg, v):
+        self.by_package.setdefault(str(pkg).lower(), []).append(v)
+        self.count += 1
+
+    @staticmethod
+    def _version_affected(v, version):
+        """Snyk records carry semver ranges; support the common simple forms."""
+        rng = v.get("semver") or {}
+        specs = rng.get("vulnerable") if isinstance(rng, dict) else None
+        if isinstance(specs, STRING_TYPES):
+            specs = [specs]
+        if not specs:
+            # fall back to fixedIn: vulnerable if below the lowest fixed version
+            fixed = v.get("fixedIn") or []
+            if fixed:
+                return any(ver_lt(version, f) for f in fixed)
+            return True
+        for spec in specs:
+            spec = str(spec).strip()
+            ok = True
+            for part in re.split(r'\s+', spec):
+                m = re.match(r'^(<=|>=|<|>|=)?\s*v?([0-9][\w.\-+]*)$', part)
+                if not m:
+                    ok = False
+                    break
+                op, ref = m.group(1) or "=", m.group(2)
+                if op == "<" and not ver_lt(version, ref):
+                    ok = False
+                elif op == "<=" and ver_key(version) > ver_key(ref):
+                    ok = False
+                elif op == ">" and not ver_key(version) > ver_key(ref):
+                    ok = False
+                elif op == ">=" and not ver_ge(version, ref):
+                    ok = False
+                elif op == "=" and ver_key(version) != ver_key(ref):
+                    ok = False
+                if not ok:
+                    break
+            if ok:
+                return True
+        return False
+
+    def vulns_for(self, component, version):
+        if not version:
+            return []
+        name = npm_name(component).lower()
+        out = []
+        for v in self.by_package.get(name, []):
+            if not self._version_affected(v, version):
+                continue
+            ident = v.get("identifiers") or {}
+            cves = ident.get("CVE") or []
+            fixed = v.get("fixedIn") or []
+            out.append(make_vuln(v.get("severity"), ", ".join(cves),
+                                 v.get("title") or v.get("description") or "",
+                                 below=(sorted(fixed, key=ver_key)[0] if fixed else ""),
+                                 info=(v.get("url") or ""), source="snyk",
+                                 vuln_id=v.get("id") or "",
+                                 cvss_score=v.get("cvssScore")))
+        return out
+
+
+def os_path_isdir(path):
+    try:
+        import os as _os
+        return _os.path.isdir(path)
+    except Exception:
+        return False
+
+
+class VulnStore(object):
+    """Merges several vulnerability databases behind one lookup.
+
+    Sources are queried in order and results merged, de-duplicated by CVE (falling
+    back to the advisory id). When two sources disagree on severity the higher one
+    wins, because under-reporting severity in a pentest report is the worse error.
+    """
+
+    def __init__(self):
+        self.sources = []        # list of (label, object with vulns_for)
+
+    def add(self, label, db):
+        if db is not None:
+            self.sources.append((label, db))
+        return self
+
+    def __len__(self):
+        return len(self.sources)
+
+    def labels(self):
+        return [label for label, _ in self.sources]
+
+    def vulns_for(self, component, version):
+        merged = {}
+        for label, db in self.sources:
+            try:
+                found = db.vulns_for(component, version) or []
+            except Exception:
+                continue
+            for v in found:
+                v = dict(v)
+                v["source"] = v.get("source") or label
+                key = (v.get("cve") or "").upper() or ("id:" + (v.get("id") or v.get("summary", "")[:40]))
+                prev = merged.get(key)
+                if prev is None:
+                    merged[key] = v
+                    continue
+                # keep the higher severity and the richer record
+                if severity_rank(v["severity"]) < severity_rank(prev["severity"]):
+                    prev["severity"] = v["severity"]
+                    prev["severity_label"] = severity_label(v["severity"])
+                if not prev.get("below") and v.get("below"):
+                    prev["below"] = v["below"]
+                if not prev.get("summary") and v.get("summary"):
+                    prev["summary"] = v["summary"]
+                srcs = set((prev.get("source") or "").split("+")) | set([v["source"]])
+                prev["source"] = "+".join(sorted(s for s in srcs if s))
+        out = list(merged.values())
+        out.sort(key=lambda v: (severity_rank(v["severity"]), v.get("cve") or ""))
+        return out
+
+
+# =========================================================================== rollup
+def consolidate(findings, collapse=True):
+    """Group into one row per (component, version), best location first."""
+    groups = {}
+    for f in findings:
+        name = canon(f["component"])
+        key = (name.lower(), f["version"])
+        g = groups.get(key)
+        if g is None:
+            g = {"component": name, "version": f["version"], "confidence": f["confidence"],
+                 "methods": set(), "locations": [], "vulns": [], "origins": set()}
+            groups[key] = g
+        g["methods"].add(f["method"])
+        g["origins"].add(f.get("origin", "static"))
+        if CONFIDENCE_ORDER[f["confidence"]] < CONFIDENCE_ORDER[g["confidence"]]:
+            g["confidence"] = f["confidence"]
+        if len(g["locations"]) < 300:
+            g["locations"].append({"file": f["file"], "line": f["line"], "col": f["col"],
+                                   "evidence": f["evidence"], "method": f["method"]})
+        for v in f["vulns"]:
+            if v not in g["vulns"]:
+                g["vulns"].append(v)
+
+    rank = {"runtime": 0, "package.json": 0, "retire:hash": 0, "global-registry": 1,
+            "signature": 1, "retire:content": 1, "global-version": 1,
+            "map:source-path": 2, "cdn-path": 2, "banner": 3}
+    rows = list(groups.values())
+    versioned = set()
+    for g in rows:
+        g["locations"].sort(key=lambda l: rank.get(l["method"], 5))
+        if g["version"]:
+            versioned.add(g["component"].lower())
+            versioned.add(g["component"].lower().replace(".js", "").replace(" ", ""))
+    kept = []
+    for g in rows:
+        if collapse and not g["version"]:
+            base = g["component"].lower()
+            if base in versioned or base.replace(".js", "").replace(" ", "") in versioned:
+                continue
+        kept.append(g)
+    kept.sort(key=lambda g: (g["component"].lower(), ver_key(g["version"] or "0")))
+    return kept
+
+
+def filter_rows(rows, min_confidence="low", only_versioned=False):
+    out = []
+    for r in rows:
+        if CONFIDENCE_ORDER[r["confidence"]] > CONFIDENCE_ORDER[min_confidence]:
+            continue
+        if only_versioned and not r["version"]:
+            continue
+        out.append(r)
+    return out
+
+
+# =========================================================================== render
+def clean_cell(s, limit=60):
+    """One line, no table-breaking characters, hard length cap."""
+    s = re.sub(r'[\r\n\t]+', ' ', _u(s) if s else "")
+    s = s.replace("|", "/").replace("`", "'")
+    s = re.sub(r'\s{2,}', ' ', s).strip()
+    if len(s) > limit:
+        s = s[:max(4, limit - 3)] + "..."
+    return s
+
+
+def short_location(loc, full=False):
+    f = str(loc.get("file", ""))
+    ln, col = loc.get("line", 0) or 0, loc.get("col", 0) or 0
+    pos = ":%d:%d" % (ln, col) if (ln > 1 or col > 1) else ""
+    if full:
+        return f + pos
+    if " -> " in f:
+        src = f.split(" -> ", 1)[1].split("://")[-1].lstrip("/.")
+        parts = [p for p in src.split("/") if p and p != "."]
+        return "map:" + "/".join(parts[-3:] if len(parts) > 3 else parts) + pos
+    if "[browser runtime]" in f:
+        return "browser runtime"
+    if "[inline script" in f:
+        base = f.split(" [inline")[0].split("?")[0].rstrip("/").split("/")[-1] or f
+        return base + " (inline)" + pos
+    return (f.split("?")[0].rstrip("/").split("/")[-1] or f) + pos
+
+
+def render_table(rows, width=120, full_paths=False):
+    """Fixed-width table, exactly one line per component, never wraps."""
+    if not rows:
+        return "\n[!] No components identified."
+    c_mark, c_comp, c_ver, c_conf, c_hits, c_via = 2, 28, 15, 4, 4, 16
+    c_loc = max(22, width - (c_mark + c_comp + c_ver + c_conf + c_hits + c_via + 7))
+    fmt = "%-*s %-*s %-*s %-*s %*s %-*s %-*s"
+    lines = ["", "=" * width,
+             " COMPONENT INVENTORY - %d component/version pairs" % len(rows),
+             "=" * width,
+             fmt % (c_mark, "", c_comp, "COMPONENT", c_ver, "VERSION", c_conf, "CONF",
+                    c_hits, "HITS", c_via, "DETECTED VIA", c_loc, "LOCATION"),
+             "-" * width]
+    for r in rows:
+        lines.append(fmt % (
+            c_mark, "!!" if r["vulns"] else "",
+            c_comp, clean_cell(r["component"], c_comp),
+            c_ver, clean_cell(r["version"] or "-", c_ver),
+            c_conf, r["confidence"][:4],
+            c_hits, len(r["locations"]),
+            c_via, clean_cell(sorted(r["methods"])[0], c_via),
+            c_loc, clean_cell(short_location(r["locations"][0], full_paths), c_loc)))
+    lines.append("-" * width)
+
+    vuln = [r for r in rows if r["vulns"]]
+    if vuln:
+        lines += ["", "=" * width,
+                  " KNOWN-VULNERABLE VERSIONS - %d component(s)" % len(vuln),
+                  "=" * width]
+        for r in vuln:
+            lines.append("")
+            lines.append(" %s %s" % (r["component"], r["version"]))
+            lines.append("   file : %s" % clean_cell(short_location(r["locations"][0], True), width - 12))
+            for v in r["vulns"]:
+                lines.append("   vuln : [%-6s] %-16s %s" % (
+                    severity_label(v["severity"]), v["cve"] or "-",
+                    clean_cell(v["summary"], max(20, width - 40))))
+        lines.append("-" * width)
+    return "\n".join(lines)
+
+
+def render_markdown(rows, meta, max_locations=5, appendix=True, full_paths=False):
+    """meta: ordered list of (label, value) pairs for the header block."""
+    vuln = [r for r in rows if r["vulns"]]
+    out = ["# Client-side component inventory", "", "| | |", "|---|---|"]
+    for label, value in meta:
+        out.append("| %s | %s |" % (label, clean_cell(value, 160)))
+    out += ["| Components identified | %d |" % len(rows),
+            "| Known-vulnerable | %d |" % len(vuln), "",
+            "## 1. Component inventory", "",
+            "| # | Component | Version | Confidence | Detected via | Hits | Location |",
+            "|---:|---|---|---|---|---:|---|"]
+    for i, r in enumerate(rows):
+        out.append("| %d | %s%s | `%s` | %s | %s | %d | `%s` |" % (
+            i + 1, clean_cell(r["component"], 48), " **!**" if r["vulns"] else "",
+            clean_cell(r["version"] or "-", 24), r["confidence"],
+            clean_cell(", ".join(sorted(r["methods"])), 36), len(r["locations"]),
+            clean_cell(short_location(r["locations"][0], full_paths), 70)))
+    out += ["", "*Rows marked **!** have known vulnerabilities (section 2). Confidence: "
+            "high = exact match (runtime read, package.json, hash or library version "
+            "constant); medium = banner, brand marker or path; low = presence only. An "
+            "empty version means the component was identified but ships no version "
+            "string - normal for production builds.*", ""]
+    if vuln:
+        out += ["## 2. Components with known vulnerabilities", "",
+                "| Component | Version | Severity | CVE | Summary | Fixed in | File |",
+                "|---|---|---|---|---|---|---|"]
+        for r in vuln:
+            for v in r["vulns"]:
+                out.append("| %s | `%s` | %s | %s | %s | %s | `%s` |" % (
+                    clean_cell(r["component"], 40), clean_cell(r["version"], 24),
+                    severity_label(v["severity"]), clean_cell(v["cve"] or "-", 40),
+                    clean_cell(v["summary"] or "-", 130), v["below"] or "-",
+                    clean_cell(short_location(r["locations"][0], True), 90)))
+        out.append("")
+    if appendix:
+        out += ["## %d. Evidence" % (3 if vuln else 2), ""]
+        for r in rows:
+            out.append("### %s %s" % (r["component"], r["version"] or "(version unknown)"))
+            out.append("")
+            for loc in r["locations"][:max_locations]:
+                out.append("- `%s`" % clean_cell(short_location(loc, True), 200))
+                out.append("  - method: %s" % loc["method"])
+                if loc["evidence"]:
+                    out.append("  - evidence: `%s`" % clean_cell(loc["evidence"], 160))
+            extra = len(r["locations"]) - max_locations
+            if extra > 0:
+                out.append("- _... and %d more location(s); see the JSON or CSV output_" % extra)
+            out.append("")
+    return "\n".join(out)
+
+
+def csv_rows(rows):
+    """Header row plus one row per location. Caller writes them out."""
+    yield ["component", "version", "confidence", "detected_via", "discovered_by",
+           "hits", "file", "line", "col", "evidence", "cves", "severity",
+           "max_severity", "fixed_in", "vuln_sources"]
+    for r in rows:
+        cves = "; ".join(v["cve"] for v in r["vulns"] if v["cve"])
+        sev = "; ".join(severity_label(x) for x in
+                        sorted(set(v["severity"] for v in r["vulns"] if v["severity"]),
+                               key=severity_rank))
+        top = severity_label(max_severity(r["vulns"])) if r["vulns"] else ""
+        srcs = "; ".join(sorted(set(v.get("source", "") for v in r["vulns"] if v.get("source"))))
+        fixed = "; ".join(sorted(set(v["below"] for v in r["vulns"] if v["below"])))
+        for loc in r["locations"]:
+            yield [r["component"], r["version"], r["confidence"], loc["method"],
+                   ", ".join(sorted(r.get("origins") or ["static"])), len(r["locations"]),
+                   short_location(loc, True), loc["line"], loc["col"],
+                   clean_cell(loc["evidence"], 300), cves, sev, top, fixed, srcs]
+
+
+def rows_to_json(rows):
+    out = []
+    for r in rows:
+        out.append({"component": r["component"], "version": r["version"],
+                    "confidence": r["confidence"], "methods": sorted(r["methods"]),
+                    "discovered_by": sorted(r.get("origins") or ["static"]),
+                    "hit_count": len(r["locations"]), "locations": r["locations"],
+                    "max_severity": severity_label(max_severity(r["vulns"])),
+                    "vulnerabilities": r["vulns"]})
+    return out
+
+
+# =========================================================================== selftest
+# R5: every bug ever fixed in this tooling has a case here. Both the CLI
+# (--selftest) and the Burp extension (Self-test button) run this exact list,
+# which is also the parity proof between them.
+#
+# Each case: (label, text_or_url, mode, expected [(component, version), ...], forbidden)
+#   mode "text" -> detect(), mode "url" -> detect_path()
+#   version "" means "component found, version legitimately absent"
+SELFTEST = [
+    ("jquery banner", '/*! jQuery v3.4.1 | (c) JS Foundation */', "text",
+     [("jQuery", "3.4.1")], []),
+    ("jquery property", 'jQuery.fn.jquery="1.12.4";', "text",
+     [("jQuery", "1.12.4")], []),
+    # regression: banner-only library vanished when comments were stripped
+    ("hammer banner", '/*! Hammer.JS - v2.0.8 - 2016-04-23 */', "text",
+     [("Hammer.js", "2.0.8")], []),
+    ("hammer minified", 'var Hammer=function(){var t;return q.VERSION="2.0.8",q}();', "text",
+     [("Hammer.js", "2.0.8")], []),
+    # regression: case-sensitive VERSION broke lowercase builds
+    ("lodash lowercase", "lodash stuff; var version='4.17.15';", "text",
+     [("Lodash", "4.17.15")], []),
+    ("lodash minified", 'lodash stuff; q.VERSION="4.17.15";', "text",
+     [("Lodash", "4.17.15")], []),
+    # regression: CKEDITOR.version was misread as Lodash
+    ("no cross-library bleed", 'require("lodash");CKEDITOR.version="4.5.11";', "text",
+     [("CKEditor", "4.5.11")], [("Lodash", "4.5.11")]),
+    # regression: Lit dev build - version only in a runtime registry push
+    ("lit dev registry", '(globalThis.litHtmlVersions??=[]).push("2.8.0");', "text",
+     [("lit-html", "2.8.0")], []),
+    ("lit transpiled registry",
+     '((t=globalThis.litHtmlVersions)!==null&&t!==void 0?t:globalThis.litHtmlVersions=[]).push("2.7.5");',
+     "text", [("lit-html", "2.7.5")], []),
+    ("lit 1.x window registry",
+     '(window.litHtmlVersions||(window.litHtmlVersions=[])).push("1.4.1");', "text",
+     [("lit-html", "1.4.1")], []),
+    ("lit-element registry", '(globalThis.litElementVersions??=[]).push("3.3.3");', "text",
+     [("lit-element", "3.3.3")], []),
+    ("reactive-element registry",
+     '(globalThis.reactiveElementVersions??=[]).push("1.6.3");', "text",
+     [("@lit/reactive-element", "1.6.3")], []),
+    # regression: Lit PRODUCTION build - version tree-shaken out entirely (R2)
+    ("lit production markers",
+     'const h=(t,i)=>({_$litType$:1,strings:t});r._$litElement$=!0;'
+     'const e=t.reactiveElementPolyfillSupport;', "text",
+     [("lit-html", ""), ("lit-element", ""), ("@lit/reactive-element", "")], []),
+    # regression: registry regex spanned statements and invented a component
+    ("no statement bleed",
+     'e.apiVersions&&e.apiVersions.push("v2");\nself.cacheVersions.push("20240101");', "text",
+     [], [("api", "20240101"), ("cache", "20240101")]),
+    # regression: reversed package.json key order was missed
+    ("package.json forward", '{"name":"@corp/sdk","version":"1.4.2"}', "text",
+     [("@corp/sdk", "1.4.2")], []),
+    ("package.json reversed", '{"version":"1.4.2","name":"@corp/sdk"}', "text",
+     [("@corp/sdk", "1.4.2")], []),
+    # regression: bare-version banners (no "v") were missed
+    ("bare banner", "/*!\n * Slick 1.8.1\n */", "text",
+     [("Slick Carousel", "1.8.1")], []),
+    ("no date false positive", "/*! built 2016.04.23 by someone */", "text",
+     [], [("built", "2016.04.23")]),
+    ("no copyright false positive", "/*\n * Copyright 2019 1.2.3 Foundation\n */", "text",
+     [], [("Copyright", "1.2.3")]),
+    # regression: proximity signatures bled across lines into an unrelated version
+    ("no cross-line bleed",
+     '/*! jQuery v1.12.4 */\nHammer.VERSION="2.0.7";\nvar version=\'4.17.15\';//lodash', "text",
+     [("jQuery", "1.12.4"), ("Hammer.js", "2.0.7")], [("Hammer.js", "4.17.15")]),
+    ("global version", 'Polymer.version="3.4.1";', "text", [("Polymer", "3.4.1")], []),
+    ("angular attr", '<body ng-version="15.2.9">', "text", [("Angular", "15.2.9")], []),
+    ("moment", 'hooks.version="2.24.0";', "text", [("Moment.js", "2.24.0")], []),
+    ("dompurify", 'DOMPurify.version="2.0.7";', "text", [("DOMPurify", "2.0.7")], []),
+    ("handlebars", 'Handlebars.VERSION="4.0.11";', "text", [("Handlebars.js", "4.0.11")], []),
+    ("bootstrap banner", '/*! Bootstrap v4.3.1 (https://getbootstrap.com/) */', "text",
+     [("Bootstrap", "4.3.1")], []),
+    # url-mode cases
+    ("cdnjs path", "https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min.js", "url",
+     [("jQuery", "3.4.1")], []),
+    # regression: greedy version class swallowed ".min"
+    ("filename version", "https://t.tld/vendor/hammer-2.0.8.min.js", "url",
+     [("Hammer.js", "2.0.8")], []),
+    ("unpkg pkg@ver", "https://unpkg.com/lit-html@2.8.0/lit-html.js", "url",
+     [("lit-html", "2.8.0")], []),
+    ("unbundled node_modules", "https://t.tld/node_modules/lit-html/lit-html.js", "url",
+     [("lit-html", "")], []),
+    ("query ver", "https://t.tld/assets/app.css?ver=2.3.1", "url",
+     [("asset:app.css", "2.3.1")], []),
+]
+
+# Redirect extraction cases: (label, body, expected targets).
+# An empty expected list means "must find nothing" - a false-positive guard.
+REDIRECT_SELFTEST = [
+    ("meta refresh",
+     '<meta http-equiv="refresh" content="0; url=/portal/home">', ["/portal/home"]),
+    ("meta refresh no quotes",
+     '<meta http-equiv=refresh content=0;url=/app/dashboard>', ["/app/dashboard"]),
+    ("meta refresh reversed",
+     '<meta content="3; url=https://sso.idp.com/login" http-equiv="refresh">',
+     ["https://sso.idp.com/login"]),
+    ("js location assign",
+     'window.location = "/auth/callback?code=1";', ["/auth/callback?code=1"]),
+    ("js location.href",
+     'if(!t){document.location.href="https://app.tld/v2/start";}',
+     ["https://app.tld/v2/start"]),
+    ("js location.replace",
+     'location.replace("/session/expired");', ["/session/expired"]),
+    ("js top.location",
+     'top.location="/sso/begin";', ["/sso/begin"]),
+    ("no redirect in plain js",
+     'var x={a:1};console.log(x);', []),
+]
+
+
+# Severity normalisation and version-range matching across databases.
+SEVERITY_SELFTEST = [
+    ("retire low/med/high", "high", "High"),
+    ("GHSA MODERATE", "MODERATE", "Medium"),
+    ("GHSA CRITICAL", "CRITICAL", "Critical"),
+    ("snyk critical", "critical", "Critical"),
+    ("cvss 9.1 numeric", "9.1", "Critical"),
+    ("cvss 7.5 numeric", "7.5", "High"),
+    ("cvss 5.3 numeric", "5.3", "Medium"),
+    ("cvss 3.1 numeric", "3.1", "Low"),
+    ("unknown stays blank", "", "-"),
+]
+
+# OSV range semantics: introduced/fixed events, and last_affected.
+OSV_SELFTEST = [
+    ("osv fixed range vulnerable", "4.17.15", True),
+    ("osv fixed range patched", "4.17.19", False),
+    ("osv fixed range above", "4.17.21", False),
+]
+
+
+def _osv_fixture():
+    db = OsvDB()
+    db.add_record({
+        "id": "GHSA-p6mc-m468-83gg", "aliases": ["CVE-2020-8203"],
+        "summary": "Prototype pollution in lodash",
+        "database_specific": {"severity": "HIGH"},
+        "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N"}],
+        "affected": [{"package": {"name": "lodash", "ecosystem": "npm"},
+                      "ranges": [{"type": "SEMVER", "events": [
+                          {"introduced": "0"}, {"fixed": "4.17.19"}]}]}]})
+    return db
+
+
+def _snyk_fixture():
+    db = SnykDB()
+    db.ingest({"vulnerabilities": [
+        {"packageName": "jquery", "severity": "medium", "id": "SNYK-JS-JQUERY-174006",
+         "title": "Cross-site Scripting (XSS)", "fixedIn": ["3.5.0"],
+         "identifiers": {"CVE": ["CVE-2020-11022"]},
+         "semver": {"vulnerable": [">=1.2.0 <3.5.0"]}, "cvssScore": 6.1}]})
+    return db
+
+
+def run_selftest():
+    """Returns (passed, failed, lines) - lines are human-readable results."""
+    passed = failed = 0
+    lines = []
+    for label, text, mode, expected, forbidden in SELFTEST:
+        found = detect(text, "selftest", do_presence=False) if mode == "text" else detect_path(text)
+        got = set()
+        for f in found:
+            got.add((f["component"], f["version"]))
+        problems = []
+        for exp in expected:
+            if exp not in got:
+                problems.append("missing %s %s" % (exp[0], exp[1] or "(no version)"))
+        for bad in forbidden:
+            if bad in got:
+                problems.append("false positive %s %s" % bad)
+        if problems:
+            failed += 1
+            lines.append("FAIL  %-26s %s" % (label, "; ".join(problems)))
+            lines.append("      got: %s" % (sorted(got) or "nothing"))
+        else:
+            passed += 1
+            lines.append("ok    %-26s %s" % (label, sorted(expected) or "(no match expected)"))
+
+    # redirect extraction has its own shape of assertion
+    for label, body, expected in REDIRECT_SELFTEST:
+        got = extract_redirects(body)
+        missing = [e for e in expected if e not in got]
+        unexpected = [g for g in got if expected and g not in expected]
+        if missing or (not expected and got):
+            failed += 1
+            lines.append("FAIL  %-26s missing=%s got=%s" % (label, missing, sorted(got)))
+        else:
+            passed += 1
+            lines.append("ok    %-26s %s" % (label, sorted(got) or "(none expected)"))
+
+    for label, raw, expected in SEVERITY_SELFTEST:
+        got = severity_label(raw)
+        if got != expected:
+            failed += 1
+            lines.append("FAIL  %-26s expected %s got %s" % (label, expected, got))
+        else:
+            passed += 1
+            lines.append("ok    %-26s %s" % (label, got))
+
+    osv = _osv_fixture()
+    for label, version, should_hit in OSV_SELFTEST:
+        hits = osv.vulns_for("Lodash", version)
+        if bool(hits) != should_hit:
+            failed += 1
+            lines.append("FAIL  %-26s expected hit=%s got %d" % (label, should_hit, len(hits)))
+        elif hits and (hits[0]["severity"] != "high" or "CVE-2020-8203" not in hits[0]["cve"]):
+            failed += 1
+            lines.append("FAIL  %-26s wrong record: %s" % (label, hits[0]))
+        else:
+            passed += 1
+            lines.append("ok    %-26s %s" % (label, (hits[0]["cve"] + " " +
+                                                     hits[0]["severity_label"]) if hits else "not vulnerable"))
+
+    snyk = _snyk_fixture()
+    for label, version, should_hit in (("snyk semver vulnerable", "1.12.4", True),
+                                       ("snyk semver patched", "3.5.1", False)):
+        hits = snyk.vulns_for("jQuery", version)
+        if bool(hits) != should_hit:
+            failed += 1
+            lines.append("FAIL  %-26s expected hit=%s got %d" % (label, should_hit, len(hits)))
+        else:
+            passed += 1
+            lines.append("ok    %-26s %s" % (label, (hits[0]["severity_label"] + " " +
+                                                     hits[0]["cve"]) if hits else "not vulnerable"))
+
+    store = VulnStore().add("osv", osv).add("snyk", snyk)
+    merged = store.vulns_for("Lodash", "4.17.15")
+    if len(merged) == 1 and merged[0]["severity"] == "high":
+        passed += 1
+        lines.append("ok    %-26s merged from %s" % ("multi-source merge", merged[0]["source"]))
+    else:
+        failed += 1
+        lines.append("FAIL  %-26s got %s" % ("multi-source merge", merged))
+
+    lines.append("")
+    lines.append("%d passed, %d failed, %d signatures, %d markers loaded"
+                 % (passed, failed, len(SIG_COMPILED), len(MARKER_COMPILED)))
+    return passed, failed, lines
+
+
+if __name__ == "__main__":
+    import sys
+    ok, bad, report = run_selftest()
+    print("\n".join(report))
+    sys.exit(1 if bad else 0)

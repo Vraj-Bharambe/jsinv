@@ -1,0 +1,1525 @@
+# -*- coding: utf-8 -*-
+"""
+JS Component Inventory - Burp Suite extension (Jython 2.7)
+
+Imports jsinv_core.py - the SAME detection engine the CLI uses. Keep both files
+in the same folder. Previously the detector tables were duplicated here by hand
+and silently drifted (49 signatures vs the CLI's 79), so the extension reported
+far less on the same target. That is now structurally impossible: the Self-test
+button runs the identical regression suite as `jsinv.py --selftest`.
+
+MODES
+  Passive  every JS/HTML/CSS/JSON response through Burp is fingerprinted.
+  Import   pull in everything already in Proxy history or the Site map.
+  Active   re-walk a host using your CURRENT session (freshest cookies/auth seen
+           for that host, falling back to Burp's cookie jar), and hunt the files
+           that enumerate an app's assets - service workers, asset manifests,
+           Next.js build manifests, sourcemaps, webpack chunk maps. This is how
+           you reach libraries that only load after a specific user action.
+           GET only: no state-changing requests are ever sent.
+
+OUTPUT   live table in this tab + Burp scan issues (one per vulnerable component,
+         plus an informational issue carrying the whole inventory).
+
+INSTALL
+  1. Jython standalone 2.7.3 JAR:
+     https://repo1.maven.org/maven2/org/python/jython-standalone/2.7.3/jython-standalone-2.7.3.jar
+  2. Burp -> Settings -> Extensions -> Python environment -> that JAR
+  3. Extensions -> Add -> Python -> this file (jsinv_core.py beside it)
+  4. Optional: put jsrepository-v2.json beside it for CVE mapping (auto-loaded).
+
+Only use against systems you are authorised to test.
+"""
+
+import os
+import sys
+import threading
+import time
+
+try:
+    from Queue import Queue
+except ImportError:
+    from queue import Queue
+
+# jsinv_core.py lives next to this file
+try:
+    _HERE = os.path.dirname(os.path.abspath(__file__))
+except NameError:
+    _HERE = os.getcwd()
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import jsinv_core as core          # noqa: E402
+
+try:
+    from burp import (IBurpExtender, IHttpListener, ITab, IScanIssue,
+                      IContextMenuFactory)
+    from javax.swing import (JPanel, JTable, JScrollPane, JButton, JCheckBox, JLabel,
+                             JTextField, JSplitPane, JTextArea, JFileChooser, JMenuItem,
+                             JComboBox, JTabbedPane, BoxLayout, BorderFactory,
+                             SwingUtilities)
+    from javax.swing.table import AbstractTableModel, TableRowSorter
+    from javax.swing.event import DocumentListener
+    from java.awt import BorderLayout, Dimension, Font
+    from java.util import ArrayList, Comparator
+    from java.net import URL
+    BURP = True
+except ImportError:
+    BURP = False
+
+
+# ===================================================================== discovery
+import re                                                           # noqa: E402
+
+RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_ES_IMPORT = re.compile(r'\bimport\s+(?:[\w*{}$,\s]+?\s+from\s+)?["\']([^"\']{1,400})["\']')
+RE_DYN_IMPORT = re.compile(r'\bimport\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
+RE_REQUIRE = re.compile(r'\brequire\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
+RE_IMPORTSCRIPTS = re.compile(r'\bimportScripts\s*\(\s*["\']([^"\']{1,400})["\']')
+RE_WORKER = re.compile(r'\bnew\s+(?:Shared)?Worker\s*\(\s*["\']([^"\']{1,400})["\']')
+RE_STR_ASSET = re.compile(
+    r'["\'`]([^"\'`\s<>()]{2,300}?\.(?:m?js|cjs|css|json|wasm|map)(?:\?[^"\'`\s<>()]{0,120})?)["\'`]', re.I)
+RE_PUBLIC_PATH = re.compile(r'\.p\s*=\s*["\']([^"\']{0,200})["\']')
+RE_MAP_LITERAL = re.compile(
+    r'\{((?:\s*(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*,){1,}\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*)\}')
+RE_MAP_PAIR = re.compile(
+    r'(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\'|(\d{1,6}))\s*:\s*(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\')')
+RE_NEXT_BUILDID = re.compile(r'"buildId"\s*:\s*"([\w\-]{1,60})"')
+
+MANIFEST_PATHS = [
+    "/asset-manifest.json", "/build-manifest.json", "/manifest.json",
+    "/static/asset-manifest.json", "/static/js/manifest.json", "/assets/manifest.json",
+    "/precache-manifest.js", "/sw.js", "/service-worker.js", "/serviceworker.js",
+    "/mix-manifest.json", "/rev-manifest.json", "/webpack-assets.json",
+    "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
+]
+
+try:
+    basestring
+except NameError:
+    basestring = str
+
+
+def extract_links(body, kind):
+    links = set()
+    if not body:
+        return links
+    if kind == "html":
+        for m in RE_SCRIPT_SRC.finditer(body):
+            links.add(m.group(2))
+        for m in RE_LINK_HREF.finditer(body):
+            links.add(m.group(2))
+        for m in RE_A_HREF.finditer(body):
+            links.add(m.group(2))
+    for rx in (RE_ES_IMPORT, RE_DYN_IMPORT, RE_REQUIRE, RE_IMPORTSCRIPTS, RE_WORKER):
+        for m in rx.finditer(body):
+            t = m.group(1)
+            if t.startswith((".", "/", "http:", "https:", "//")) or t.endswith((".js", ".mjs", ".css")):
+                links.add(t)
+    for m in RE_STR_ASSET.finditer(body):
+        if not m.group(1).startswith("data:"):
+            links.add(m.group(1))
+    m = core.RE_SOURCEMAP.search(body)
+    if m and not m.group(1).startswith("data:"):
+        links.add(m.group(1))
+    return links
+
+
+def extract_manifest_assets(body):
+    out = set()
+    if not body:
+        return out
+    try:
+        import json as _json
+        stack = [_json.loads(body)]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+            elif isinstance(cur, basestring) and re.search(r'\.(?:m?js|css|json|map)(?:\?|$)', cur, re.I):
+                out.add(cur)
+    except Exception:
+        pass
+    for m in re.finditer(r'["\']([^"\']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"\']{0,80})?)["\']', body):
+        out.add(m.group(1))
+    return out
+
+
+def guess_webpack_chunks(body, limit=500):
+    cands = set()
+    if not body or ("webpack" not in body and "__webpack_require__" not in body):
+        return cands
+    pubs = set(m.group(1) for m in RE_PUBLIC_PATH.finditer(body))
+    pubs.add("/")
+    maps = []
+    for m in RE_MAP_LITERAL.finditer(body):
+        pairs = {}
+        for pm in RE_MAP_PAIR.finditer(m.group(1)):
+            k = pm.group(1) or pm.group(2) or pm.group(3)
+            v = pm.group(4) or pm.group(5)
+            if k is not None and v is not None:
+                pairs[k] = v
+        if 2 <= len(pairs) <= 600:
+            maps.append(pairs)
+    for pub in list(pubs)[:4]:
+        for pairs in maps:
+            vals = list(pairs.values())
+            if not vals:
+                continue
+            hashish = sum(1 for v in vals if re.match(r'^[0-9a-f]{8,32}$', v)) > len(vals) * 0.6
+            for k in pairs:
+                v = pairs[k]
+                if hashish:
+                    cands.add(pub + "%s.%s.js" % (k, v))
+                    cands.add(pub + "static/js/%s.%s.chunk.js" % (k, v))
+                elif v.lower().endswith((".js", ".mjs")):
+                    cands.add(pub + v)
+                else:
+                    cands.add(pub + v + ".js")
+                    cands.add(pub + "js/" + v + ".js")
+        for a in maps:
+            for b in maps:
+                if a is b:
+                    continue
+                shared = set(a.keys()) & set(b.keys())
+                if len(shared) < 2:
+                    continue
+                for k in list(shared)[:200]:
+                    if re.match(r'^[0-9a-f]{8,32}$', b[k]) and not re.match(r'^[0-9a-f]{8,32}$', a[k]):
+                        cands.add(pub + "static/js/%s.%s.chunk.js" % (a[k], b[k]))
+                        cands.add(pub + "%s.%s.js" % (a[k], b[k]))
+    return set(list(cands)[:limit])
+
+
+# ===================================================================== Burp glue
+if BURP:
+
+    COLS = ["Component", "Version", "Severity", "CVEs", "Conf", "Hits",
+            "Detected via", "Found by", "Location"]
+
+    class InventoryModel(AbstractTableModel):
+        def __init__(self):
+            self.rows = []
+            self.view = []
+            self.filter_text = ""
+
+        def getRowCount(self):
+            return len(self.view)
+
+        def getColumnCount(self):
+            return len(COLS)
+
+        def getColumnName(self, i):
+            return COLS[i]
+
+        def getColumnClass(self, col):
+            from java.lang import Integer, String
+            return Integer if col == 5 else String
+
+        def getValueAt(self, row, col):
+            try:
+                r = self.rows[self.view[row]]
+            except Exception:
+                return ""
+            if col == 0:
+                return ("! " if r["vulns"] else "") + r["component"]
+            if col == 1:
+                return r["version"] or "-"
+            if col == 2:
+                if not r["vulns"]:
+                    return "-"
+                top = core.severity_label(core.max_severity(r["vulns"]))
+                n = len(r["vulns"])
+                return "%s (%d)" % (top, n) if n > 1 else top
+            if col == 3:
+                cves = sorted(set(v["cve"] for v in r["vulns"] if v["cve"]))
+                return ", ".join(cves)
+            if col == 4:
+                return r["confidence"]
+            if col == 5:
+                return len(r["locations"])
+            if col == 6:
+                return ", ".join(sorted(r["methods"]))
+            if col == 7:
+                return ", ".join(sorted(r.get("origins") or ["passive"]))
+            return core.short_location(r["locations"][0], True)
+
+        def set_filter(self, text):
+            self.filter_text = (text or "").lower()
+            self.reindex()
+
+        def reindex(self):
+            self.view = []
+            for i, r in enumerate(self.rows):
+                if not self.filter_text:
+                    self.view.append(i)
+                    continue
+                hay = (r["component"] + " " + r["version"] + " " +
+                       " ".join(r["methods"]) + " " + r["locations"][0]["file"]).lower()
+                if self.filter_text in hay:
+                    self.view.append(i)
+            self.fireTableDataChanged()
+
+        def detail(self, view_row):
+            r = self.rows[self.view[view_row]]
+            out = ["%s %s" % (r["component"], r["version"] or "(no version string in the build)"),
+                   "confidence  : %s" % r["confidence"],
+                   "detected via: %s" % ", ".join(sorted(r["methods"])),
+                   "found by    : %s" % ", ".join(sorted(r.get("origins") or ["passive"])),
+                   "", "Locations (%d):" % len(r["locations"])]
+            for loc in r["locations"][:30]:
+                out.append("  %s  [%s]" % (core.short_location(loc, True), loc["method"]))
+                if loc["evidence"]:
+                    out.append("      %s" % loc["evidence"])
+            if r["vulns"]:
+                out.append("")
+                out.append("Known vulnerabilities (max severity: %s):"
+                           % core.severity_label(core.max_severity(r["vulns"])))
+                for v in r["vulns"]:
+                    out.append("  [%-8s] %s%s" % (
+                        core.severity_label(v["severity"]), v["cve"] or v.get("id") or "no CVE",
+                        ("   via %s" % v["source"]) if v.get("source") else ""))
+                    if v["summary"]:
+                        out.append("      %s" % v["summary"])
+                    if v["below"]:
+                        out.append("      fixed in: %s" % v["below"])
+            return "\n".join(out)
+
+    class SeverityComparator(Comparator):
+        """Critical > High > Medium > Low > none. Alphabetical sorting would put
+        Critical, High, Low, Medium - which is actively misleading in a report."""
+
+        def compare(self, a, b):
+            ra = core.severity_rank(str(a).split(" (")[0])
+            rb = core.severity_rank(str(b).split(" (")[0])
+            return (ra > rb) - (ra < rb)
+
+    class FilterListener(DocumentListener):
+        def __init__(self, cb):
+            self.cb = cb
+
+        def insertUpdate(self, e):
+            self.cb()
+
+        def removeUpdate(self, e):
+            self.cb()
+
+        def changedUpdate(self, e):
+            self.cb()
+
+    class ComponentIssue(IScanIssue):
+        def __init__(self, svc, url, rr, row):
+            self._svc, self._url, self._rr, self._r = svc, url, rr, row
+
+        def getUrl(self):
+            return self._url
+
+        def getIssueName(self):
+            return "Vulnerable JavaScript library: %s %s [%s]" % (
+                self._r["component"], self._r["version"],
+                core.severity_label(core.max_severity(self._r["vulns"])))
+
+        def getIssueType(self):
+            return 0x08000000
+
+        def getSeverity(self):
+            # Burp has no Critical tier, so Critical maps to High
+            top = core.max_severity(self._r["vulns"])
+            return {"critical": "High", "high": "High", "medium": "Medium",
+                    "low": "Low", "info": "Information"}.get(top, "Low")
+
+        def getConfidence(self):
+            return "Firm" if self._r["confidence"] == "high" else "Tentative"
+
+        def getIssueBackground(self):
+            return ("A client-side library with publicly known vulnerabilities is loaded by "
+                    "the application. Version identification is based on content signatures, "
+                    "license banners, embedded package metadata, runtime version registries "
+                    "or sourcemap contents.")
+
+        def getRemediationBackground(self):
+            return ("Upgrade the component to a fixed release. Where the project is "
+                    "unmaintained and no fixed release exists, plan replacement.")
+
+        def getIssueDetail(self):
+            r = self._r
+            p = ["Detected <b>%s %s</b> (confidence: %s, detected via: %s).</p><p>"
+                 % (r["component"], r["version"], r["confidence"],
+                    ", ".join(sorted(r["methods"])))]
+            p.append("<ul>")
+            for v in r["vulns"]:
+                p.append("<li><b>%s</b> %s &ndash; %s%s%s</li>" % (
+                    core.severity_label(v["severity"]), v["cve"] or v.get("id") or "no CVE",
+                    v["summary"] or "", (" (fixed in %s)" % v["below"]) if v["below"] else "",
+                    (" [source: %s]" % v["source"]) if v.get("source") else ""))
+            p.append("</ul><p>Evidence:</p><ul>")
+            for loc in r["locations"][:5]:
+                p.append("<li><code>%s</code> &ndash; %s</li>"
+                         % (core.short_location(loc, True), loc["method"]))
+            p.append("</ul>")
+            return "".join(p)
+
+        def getRemediationDetail(self):
+            fixes = sorted(set(v["below"] for v in self._r["vulns"] if v["below"]),
+                           key=core.ver_key)
+            if fixes:
+                return "Upgrade %s to %s or later." % (self._r["component"], fixes[-1])
+            return "No fixed version is published; consider replacing this component."
+
+        def getHttpMessages(self):
+            return [self._rr] if self._rr else []
+
+        def getHttpService(self):
+            return self._svc
+
+    class InventoryIssue(IScanIssue):
+        def __init__(self, svc, url, rr, rows):
+            self._svc, self._url, self._rr, self._rows = svc, url, rr, rows
+
+        def getUrl(self):
+            return self._url
+
+        def getIssueName(self):
+            return "Client-side component inventory"
+
+        def getIssueType(self):
+            return 0x08000001
+
+        def getSeverity(self):
+            return "Information"
+
+        def getConfidence(self):
+            return "Certain"
+
+        def getIssueBackground(self):
+            return ("Inventory of JavaScript libraries and frameworks identified in "
+                    "responses from this host, with the evidence used for each.")
+
+        def getRemediationBackground(self):
+            return ("Maintain an inventory of third-party client-side components and track "
+                    "it against published advisories.")
+
+        def getIssueDetail(self):
+            p = ["<p>%d components identified.</p>" % len(self._rows),
+                 "<table><tr><th>Component</th><th>Version</th><th>Confidence</th>"
+                 "<th>Detected via</th><th>Location</th></tr>"]
+            for r in self._rows:
+                p.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                    r["component"], r["version"] or "-", r["confidence"],
+                    ", ".join(sorted(r["methods"])),
+                    core.short_location(r["locations"][0], True)))
+            p.append("</table>")
+            return "".join(p)
+
+        def getRemediationDetail(self):
+            return None
+
+        def getHttpMessages(self):
+            return [self._rr] if self._rr else []
+
+        def getHttpService(self):
+            return self._svc
+
+    class BurpExtender(IBurpExtender, IHttpListener, ITab, IContextMenuFactory):
+
+        EXT_NAME = "JS Component Inventory"
+        INTERESTING = (".js", ".mjs", ".cjs", ".map", ".css", ".json", ".html", ".htm")
+        SKIP = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2",
+                ".ttf", ".eot", ".mp4", ".webm", ".pdf", ".zip")
+        MAX_REDIRECTS = 10
+
+        # ------------------------------------------------------------ setup
+        def registerExtenderCallbacks(self, callbacks):
+            self._cb = callbacks
+            self._helpers = callbacks.getHelpers()
+            callbacks.setExtensionName(self.EXT_NAME)
+            self._stdout = callbacks.getStdout()
+
+            self.retire = None            # kept for the auto-load message
+            self.vulndb = core.VulnStore()
+            self.model = InventoryModel()
+            self.index = {}
+            self.seen_urls = set()
+            self.issued = set()
+            self.lock = threading.Lock()
+            self.queue = Queue()
+            self.stop_flag = threading.Event()
+            self.active_running = False
+            self.active_done = 0
+            self.active_found = 0
+            self.session_headers = {}
+            self.last_rr = {}
+            self.redirects = []
+            self._pending_log = []
+
+            self._build_ui()
+            self._autoload_retire()
+            callbacks.registerHttpListener(self)
+            callbacks.registerContextMenuFactory(self)
+            callbacks.addSuiteTab(self)
+
+            worker = threading.Thread(target=self._passive_worker)
+            worker.setDaemon(True)
+            worker.start()
+
+            self.log("[*] %s loaded (core %s, %d signatures, %d markers)"
+                     % (self.EXT_NAME, core.__version__, len(core.SIG_COMPILED),
+                        len(core.MARKER_COMPILED)))
+            self.log("    Passive fingerprinting is ON for all proxied traffic.")
+            self.log("    'Import Proxy History' analyses what Burp already captured.")
+            self.log("    'Active Scan' re-walks a host with your live session and hunts")
+            self.log("    manifests, service workers, sourcemaps and lazy chunks (GET only).")
+            self.log("    'Self-test' proves this extension detects exactly what the CLI does.")
+
+        def _autoload_extra(self, d):
+            """Pick up OSV and Snyk data sitting beside the retire DB."""
+            try:
+                for name in ("osv-npm", "osv_npm", "osv"):
+                    path = os.path.join(d, name)
+                    if os.path.isdir(path) or os.path.isfile(path + ".zip"):
+                        target = path if os.path.isdir(path) else path + ".zip"
+                        db = core.OsvDB(target)
+                        if db.count:
+                            self.vulndb.add("osv", db)
+                            self.log("[*] OSV data loaded: %s (%d package records)"
+                                     % (target, db.count))
+                        break
+                for name in ("snyk.json", "snyk-export.json", "snyk-db.json"):
+                    path = os.path.join(d, name)
+                    if os.path.isfile(path):
+                        db = core.SnykDB(path)
+                        if db.count:
+                            self.vulndb.add("snyk", db)
+                            self.log("[*] Snyk data loaded: %s (%d records)"
+                                     % (path, db.count))
+                        break
+            except Exception as exc:
+                self.log("[!] extra vuln DB load: %s" % exc)
+
+        def log(self, msg):
+            line = "%s  %s" % (time.strftime("%H:%M:%S"), msg)
+            try:
+                self._stdout.write((line + "\n").encode("utf-8"))
+                self._stdout.flush()
+            except Exception:
+                pass
+            try:
+                SwingUtilities.invokeLater(lambda: self._append_log(line))
+            except Exception:
+                pass
+
+        def _append_log(self, line):
+            try:
+                self.logpane.append(line + "\n")
+                self.logpane.setCaretPosition(self.logpane.getDocument().getLength())
+            except Exception:
+                pass
+
+        def _autoload_retire(self):
+            names = ("jsrepository-v2.json", "jsrepository.json", "jsrepository-v3.json")
+            dirs = [_HERE]
+            try:
+                dirs.append(os.getcwd())
+                dirs.append(os.path.expanduser("~"))
+            except Exception:
+                pass
+            for d in dirs:
+                for n in names:
+                    try:
+                        p = os.path.join(d, n)
+                        if os.path.isfile(p):
+                            self.retire = core.RetireDB(p)
+                            self.vulndb.add("retire", self.retire)
+                            self.log("[*] retire.js DB auto-loaded: %s (%d entries)"
+                                     % (p, len(self.retire.data)))
+                            self._autoload_extra(d)
+                            return
+                    except Exception as exc:
+                        self.log("[!] retire DB at %s: %s" % (d, exc))
+            self.log("[*] no retire.js DB found - CVE mapping is OFF. Put "
+                     "jsrepository-v2.json beside this script, or use Load retire.js DB.")
+
+        # ------------------------------------------------------------ UI
+        def _build_ui(self):
+            self.panel = JPanel(BorderLayout())
+            controls = JPanel()
+            controls.setLayout(BoxLayout(controls, BoxLayout.Y_AXIS))
+
+            r1 = JPanel()
+            r1.setLayout(BoxLayout(r1, BoxLayout.X_AXIS))
+            r1.setBorder(BorderFactory.createEmptyBorder(6, 6, 2, 6))
+            self.cb_passive = JCheckBox("Passive", True)
+            # Default OFF on purpose: with it ON and Burp's Target>Scope empty,
+            # isInScope() is false for everything and imports silently discard
+            # the entire history. That looked like "the button does nothing".
+            self.cb_scope = JCheckBox("In-scope only", False)
+            self.cb_maps = JCheckBox("Fetch .map", True)
+            self.cb_issues = JCheckBox("Auto-raise issues", True)
+            self.cb_debug = JCheckBox("Debug log", False)
+            for c in (self.cb_passive, self.cb_scope, self.cb_maps, self.cb_issues,
+                      self.cb_debug):
+                r1.add(c)
+            r1.add(JButton("Import Proxy History",
+                           actionPerformed=lambda e: self._import(True)))
+            r1.add(JButton("Import Site Map",
+                           actionPerformed=lambda e: self._import(False)))
+            r1.add(JButton("Load retire.js DB...", actionPerformed=self.on_load_db))
+            r1.add(JButton("Load OSV...", actionPerformed=self.on_load_osv))
+            r1.add(JButton("Load Snyk JSON...", actionPerformed=self.on_load_snyk))
+            r1.add(JButton("Diagnostics", actionPerformed=self.on_diagnostics))
+            r1.add(JButton("Self-test", actionPerformed=self.on_selftest))
+            controls.add(r1)
+
+            r2 = JPanel()
+            r2.setLayout(BoxLayout(r2, BoxLayout.X_AXIS))
+            r2.setBorder(BorderFactory.createEmptyBorder(2, 6, 6, 6))
+            r2.add(JLabel("Active scan host: "))
+            self.host_box = JComboBox()
+            self.host_box.setEditable(True)
+            self.host_box.setMaximumSize(Dimension(300, 26))
+            r2.add(self.host_box)
+            r2.add(JButton("Refresh", actionPerformed=lambda e: self._refresh_hosts()))
+            r2.add(JLabel(" threads "))
+            self.f_threads = JTextField("8", 3)
+            self.f_threads.setMaximumSize(Dimension(42, 26))
+            r2.add(self.f_threads)
+            r2.add(JLabel(" depth "))
+            self.f_depth = JTextField("4", 2)
+            self.f_depth.setMaximumSize(Dimension(38, 26))
+            r2.add(self.f_depth)
+            r2.add(JLabel(" max req "))
+            self.f_max = JTextField("1500", 5)
+            self.f_max.setMaximumSize(Dimension(58, 26))
+            r2.add(self.f_max)
+            self.cb_manifests = JCheckBox("Manifests/SW", True)
+            self.cb_chunks = JCheckBox("Guess chunks", False)
+            r2.add(self.cb_manifests)
+            r2.add(self.cb_chunks)
+            self.btn_start = JButton("Start Active Scan", actionPerformed=self.on_start_active)
+            self.btn_stop = JButton("Stop", actionPerformed=self.on_stop_active)
+            self.btn_stop.setEnabled(False)
+            r2.add(self.btn_start)
+            r2.add(self.btn_stop)
+            controls.add(r2)
+
+            r3 = JPanel()
+            r3.setLayout(BoxLayout(r3, BoxLayout.X_AXIS))
+            r3.setBorder(BorderFactory.createEmptyBorder(0, 6, 6, 6))
+            r3.add(JButton("Send to Issues", actionPerformed=self.on_push_issues))
+            r3.add(JButton("Export CSV", actionPerformed=self.on_export_csv))
+            r3.add(JButton("Export Markdown", actionPerformed=self.on_export_md))
+            r3.add(JButton("Clear", actionPerformed=self.on_clear))
+            r3.add(JLabel("   Filter: "))
+            self.filter_field = JTextField("", 16)
+            self.filter_field.setMaximumSize(Dimension(220, 26))
+            self.filter_field.getDocument().addDocumentListener(
+                FilterListener(lambda: self.model.set_filter(self.filter_field.getText())))
+            r3.add(self.filter_field)
+            self.status = JLabel("   idle - 0 components / 0 responses")
+            r3.add(self.status)
+            controls.add(r3)
+
+            self.table = JTable(self.model)
+            self.table.setAutoCreateRowSorter(True)
+            try:
+                sorter = TableRowSorter(self.model)
+                sorter.setComparator(2, SeverityComparator())
+                self.table.setRowSorter(sorter)
+            except Exception:
+                pass
+            self.table.getSelectionModel().addListSelectionListener(
+                lambda e: self.on_select(e))
+
+            self.detail = JTextArea()
+            self.detail.setEditable(False)
+            self.detail.setFont(Font("Monospaced", Font.PLAIN, 12))
+            self.logpane = JTextArea()
+            self.logpane.setEditable(False)
+            self.logpane.setFont(Font("Monospaced", Font.PLAIN, 12))
+
+            tabs = JTabbedPane()
+            tabs.addTab("Evidence", JScrollPane(self.detail))
+            tabs.addTab("Log", JScrollPane(self.logpane))
+
+            split = JSplitPane(JSplitPane.VERTICAL_SPLIT, JScrollPane(self.table), tabs)
+            split.setResizeWeight(0.62)
+            self.panel.add(controls, BorderLayout.NORTH)
+            self.panel.add(split, BorderLayout.CENTER)
+            self._refresh_hosts()
+
+        def getTabCaption(self):
+            return "JS Components"
+
+        def getUiComponent(self):
+            return self.panel
+
+        def on_select(self, event):
+            try:
+                row = self.table.getSelectedRow()
+                if row >= 0:
+                    self.detail.setText(self.model.detail(
+                        self.table.convertRowIndexToModel(row)))
+                    self.detail.setCaretPosition(0)
+            except Exception:
+                pass
+
+        def _status_text(self):
+            state = "ACTIVE SCAN running" if self.active_running else "idle"
+            extra = ""
+            if self.active_running or self.active_done:
+                extra = " | active: %d requests, %d usable responses" % (
+                    self.active_done, self.active_found)
+            return "   %s - %d components / %d responses%s" % (
+                state, len(self.model.rows), len(self.seen_urls), extra)
+
+        def _set_status(self, text=None):
+            msg = text or self._status_text()
+            SwingUtilities.invokeLater(lambda: self.status.setText(msg))
+
+        def _refresh_ui(self):
+            try:
+                self.model.reindex()
+                self.status.setText(self._status_text())
+            except Exception as exc:
+                self.log("[!] ui: %s" % exc)
+
+        def _refresh_hosts(self):
+            def run():
+                try:
+                    hosts = []
+                    for item in list(self._cb.getProxyHistory())[-4000:]:
+                        svc = item.getHttpService()
+                        h = "%s://%s%s" % (svc.getProtocol(), svc.getHost(),
+                                           "" if svc.getPort() in (80, 443)
+                                           else ":%d" % svc.getPort())
+                        if h not in hosts:
+                            hosts.append(h)
+                    SwingUtilities.invokeLater(lambda: self._fill_hosts(hosts))
+                except Exception as exc:
+                    self.log("[!] host refresh: %s" % exc)
+            t = threading.Thread(target=run)
+            t.setDaemon(True)
+            t.start()
+
+        def _fill_hosts(self, hosts):
+            sel = self.host_box.getSelectedItem()
+            self.host_box.removeAllItems()
+            for h in hosts[-60:]:
+                self.host_box.addItem(h)
+            if sel:
+                self.host_box.setSelectedItem(sel)
+
+        # ------------------------------------------------------------ bodies
+        def _body_text(self, resp, analyzed):
+            """Response body as text, gunzipping when Burp has not already.
+
+            makeHttpRequest() responses are raw: a gzipped bundle fed straight to
+            the regexes is binary noise and detects nothing."""
+            raw = resp[analyzed.getBodyOffset():]
+            enc = ""
+            try:
+                for h in analyzed.getHeaders():
+                    if h.lower().startswith("content-encoding:"):
+                        enc = h.split(":", 1)[1].strip().lower()
+            except Exception:
+                pass
+            if enc and ("gzip" in enc or "deflate" in enc):
+                try:
+                    import jarray
+                    from java.io import ByteArrayInputStream, ByteArrayOutputStream
+                    from java.util.zip import GZIPInputStream, InflaterInputStream
+                    bis = ByteArrayInputStream(raw)
+                    zin = GZIPInputStream(bis) if "gzip" in enc else InflaterInputStream(bis)
+                    bos = ByteArrayOutputStream()
+                    buf = jarray.zeros(16384, "b")
+                    while True:
+                        n = zin.read(buf)
+                        if n <= 0:
+                            break
+                        bos.write(buf, 0, n)
+                    raw = bos.toByteArray()
+                except Exception as exc:
+                    self.log("[!] decompress (%s) failed: %s" % (enc, exc))
+            elif enc and "br" in enc:
+                self.log("[!] brotli body cannot be decoded here: %s" % enc)
+            return self._helpers.bytesToString(raw)
+
+        def _interesting(self, url, mime):
+            path = (url or "").split("?")[0].lower()
+            if path.endswith(self.SKIP):
+                return False
+            if path.endswith(self.INTERESTING):
+                return True
+            for t in ("script", "javascript", "html", "json", "css"):
+                if t in (mime or ""):
+                    return True
+            return False
+
+        # ------------------------------------------------------------ passive
+        def processHttpMessage(self, tool_flag, is_request, message):
+            if is_request or not self.cb_passive.isSelected():
+                return
+            try:
+                info = self._helpers.analyzeRequest(message)
+                if self.cb_scope.isSelected() and not self._cb.isInScope(info.getUrl()):
+                    return
+                self._remember_session(message, info)
+                self._enqueue(str(info.getUrl()), message, "passive")
+            except Exception as exc:
+                self.log("[!] passive: %s" % exc)
+
+        def _enqueue(self, url, message, origin):
+            """Returns True if the response was queued for analysis."""
+            key = url.split("#")[0]
+            try:
+                resp = message.getResponse()
+                if not resp:
+                    # Do NOT mark as seen: a response may arrive for this URL later.
+                    # Marking request-only site-map entries used to permanently block
+                    # them from ever being analysed.
+                    return False
+                with self.lock:
+                    if key in self.seen_urls:
+                        return False
+                    self.seen_urls.add(key)
+                analyzed = self._helpers.analyzeResponse(resp)
+                mime = ((analyzed.getStatedMimeType() or "") + " " +
+                        (analyzed.getInferredMimeType() or "")).lower()
+                body = self._body_text(resp, analyzed)
+                self.queue.put((key, body, mime,
+                                self._cb.saveBuffersToTempFiles(message), origin))
+                return True
+            except Exception as exc:
+                self.log("[!] enqueue %s: %s" % (url, exc))
+                return False
+
+        def _passive_worker(self):
+            while True:
+                try:
+                    url, body, mime, rr, origin = self.queue.get()
+                    self._analyze(url, body, mime, rr, origin)
+                except Exception as exc:
+                    self.log("[!] worker: %s" % exc)
+
+        def _import(self, history):
+            def run():
+                try:
+                    items = list(self._cb.getProxyHistory() if history
+                                 else self._cb.getSiteMap(None))
+                    label = "proxy history" if history else "site map"
+                    self.log("[*] importing %d items from %s ..." % (len(items), label))
+                    self._set_status("   importing %d items..." % len(items))
+                    queued = skipped_scope = no_resp = dupes = 0
+                    for msg in items:
+                        try:
+                            info = self._helpers.analyzeRequest(msg)
+                            if self.cb_scope.isSelected() and not self._cb.isInScope(info.getUrl()):
+                                skipped_scope += 1
+                                continue
+                            if not msg.getResponse():
+                                no_resp += 1
+                                continue
+                            self._remember_session(msg, info)
+                            if self._enqueue(str(info.getUrl()), msg, "import"):
+                                queued += 1
+                            else:
+                                dupes += 1
+                        except Exception:
+                            continue
+                    self.log("[*] import: %d queued, %d already analysed, %d out of scope, "
+                             "%d without a response" % (queued, dupes, skipped_scope, no_resp))
+                    if queued == 0:
+                        if skipped_scope:
+                            self.log("[!] everything was discarded by the scope filter. "
+                                     "Untick 'In-scope only', or set Target > Scope.")
+                        elif len(items) == 0:
+                            self.log("[!] %s is EMPTY in this Burp session - browse the "
+                                     "target through this Burp first." % label)
+                        elif dupes:
+                            self.log("[*] nothing new; these were already analysed. "
+                                     "Press Clear first to re-analyse.")
+                        else:
+                            self.log("[!] nothing usable: %d items had no stored response."
+                                     % no_resp)
+                    self._refresh_hosts()
+                    self._set_status()
+                except Exception as exc:
+                    self.log("[!] import failed: %s" % exc)
+            t = threading.Thread(target=run)
+            t.setDaemon(True)
+            t.start()
+
+        # ------------------------------------------------------------ session
+        def _remember_session(self, message, info=None):
+            """Keep the freshest request per host so active scanning inherits the
+            live session (cookies, bearer tokens, custom headers)."""
+            try:
+                info = info or self._helpers.analyzeRequest(message)
+                host = message.getHttpService().getHost()
+                keep = []
+                for h in list(info.getHeaders())[1:]:
+                    low = h.lower()
+                    if low.startswith(("cookie:", "authorization:", "user-agent:",
+                                       "accept-language:", "x-", "referer:", "origin:",
+                                       "authentication:", "auth-token:", "csrf")):
+                        keep.append(h)
+                if keep:
+                    with self.lock:
+                        self.session_headers[host] = keep
+                        self.last_rr[host] = self._cb.saveBuffersToTempFiles(message)
+            except Exception:
+                pass
+
+        def _cookie_jar_header(self, host):
+            try:
+                pairs = []
+                for c in self._cb.getCookieJar():
+                    dom = (c.getDomain() or "").lstrip(".")
+                    if dom and (host == dom or host.endswith("." + dom)):
+                        pairs.append("%s=%s" % (c.getName(), c.getValue()))
+                if pairs:
+                    return "Cookie: " + "; ".join(pairs)
+            except Exception:
+                pass
+            return None
+
+        def _build_request(self, u):
+            host = u.getHost()
+            path = u.getPath() or "/"
+            if u.getQuery():
+                path += "?" + u.getQuery()
+            headers = ArrayList()
+            headers.add("GET %s HTTP/1.1" % path)
+            headers.add("Host: %s%s" % (host, "" if u.getPort() in (-1, 80, 443)
+                                        else ":%d" % u.getPort()))
+            with self.lock:
+                stored = list(self.session_headers.get(host, []))
+            have_cookie = False
+            for h in stored:
+                headers.add(h)
+                if h.lower().startswith("cookie:"):
+                    have_cookie = True
+            if not have_cookie:
+                cj = self._cookie_jar_header(host)
+                if cj:
+                    headers.add(cj)
+            headers.add("Accept: */*")
+            headers.add("Accept-Encoding: identity")
+            headers.add("Connection: close")
+            return self._helpers.buildHttpMessage(headers, None)
+
+        def _fetch(self, url, _depth=0, _chain=None):
+            """GET one URL with the live session, following redirects manually.
+
+            makeHttpRequest() does NOT follow 3xx, so without this an active scan
+            dead-ends on the first redirect with an empty body. Every hop is also
+            analysed in its own right: an SSO or consent interstitial loads its own
+            scripts, and those libraries are part of the attack surface.
+            """
+            chain = _chain if _chain is not None else []
+            try:
+                u = URL(url)
+                port = u.getPort() if u.getPort() != -1 else (443 if u.getProtocol() == "https" else 80)
+                svc = self._helpers.buildHttpService(u.getHost(), port, u.getProtocol())
+                rr = self._cb.makeHttpRequest(svc, self._build_request(u))
+                resp = rr.getResponse()
+                if not resp:
+                    return None
+                analyzed = self._helpers.analyzeResponse(resp)
+                status = analyzed.getStatusCode()
+                mime = ((analyzed.getStatedMimeType() or "") + " " +
+                        (analyzed.getInferredMimeType() or "")).lower()
+                body = self._body_text(resp, analyzed)
+
+                if 300 <= status < 400 and _depth < self.MAX_REDIRECTS:
+                    location = None
+                    for h in analyzed.getHeaders():
+                        if h.lower().startswith("location:"):
+                            location = h.split(":", 1)[1].strip()
+                            break
+                    if location:
+                        try:
+                            target = str(URL(URL(url), location))
+                        except Exception:
+                            target = None
+                        if target and target not in chain:
+                            chain.append(url)
+                            with self.lock:
+                                self.redirects.append((url, status, target))
+                            # the hop itself may carry scripts - fingerprint it
+                            if body and body.strip():
+                                self._analyze(url, body, mime, rr, "redirect-hop")
+                            if self.cb_debug.isSelected():
+                                self.log("[>] %d %s -> %s" % (status, url, target))
+                            return self._fetch(target, _depth + 1, chain)
+                return status, mime, body, rr
+            except Exception as exc:
+                if self.cb_debug.isSelected():
+                    self.log("[!] fetch %s: %s" % (url, exc))
+                return None
+
+        # ------------------------------------------------------------ active
+        def on_start_active(self, event):
+            if self.active_running:
+                return
+            target = self.host_box.getSelectedItem()
+            if not target:
+                self.log("[!] pick a host first (Refresh fills the list from proxy history)")
+                return
+            target = str(target).strip().rstrip("/")
+            if not target.startswith("http"):
+                target = "https://" + target
+            self.stop_flag.clear()
+            self.active_running = True
+            self.active_done = self.active_found = 0
+            self.btn_start.setEnabled(False)
+            self.btn_stop.setEnabled(True)
+            t = threading.Thread(target=lambda: self._active_run(target))
+            t.setDaemon(True)
+            t.start()
+
+        def on_stop_active(self, event):
+            self.stop_flag.set()
+            self.log("[*] stop requested - finishing in-flight requests")
+
+        def _active_run(self, base):
+            try:
+                threads = max(1, min(32, int(self.f_threads.getText() or "8")))
+                depth = max(1, min(10, int(self.f_depth.getText() or "4")))
+                max_req = max(10, int(self.f_max.getText() or "1500"))
+            except ValueError:
+                threads, depth, max_req = 8, 4, 1500
+            host = URL(base).getHost()
+            self.log("[*] active scan %s (threads=%d depth=%d max=%d)"
+                     % (base, threads, depth, max_req))
+            if host not in self.session_headers:
+                self.log("[!] no session captured for %s - browse it through Burp first "
+                         "or this scan runs UNAUTHENTICATED" % host)
+
+            seeds = set([base + "/"])
+            for getter in (self._cb.getProxyHistory, lambda: self._cb.getSiteMap(base)):
+                try:
+                    for item in list(getter()):
+                        try:
+                            u = self._helpers.analyzeRequest(item).getUrl()
+                            if u.getHost() == host:
+                                seeds.add(str(u))
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
+            if self.cb_manifests.isSelected():
+                for p in MANIFEST_PATHS:
+                    seeds.add(base + p)
+            self.log("[*] %d seed URLs" % len(seeds))
+
+            q = Queue()
+            for s in seeds:
+                q.put((s, 0))
+            local_seen = set(seeds)
+            seen_lock = threading.Lock()
+            counter = [0]
+
+            def worker():
+                while not self.stop_flag.is_set():
+                    try:
+                        url, d = q.get(True, 3)
+                    except Exception:
+                        return
+                    try:
+                        with seen_lock:
+                            if counter[0] >= max_req:
+                                self.stop_flag.set()
+                                return
+                            counter[0] += 1
+                        res = self._fetch(url)
+                        self.active_done += 1
+                        if self.active_done % 10 == 0:
+                            self._set_status()
+                        if not res:
+                            continue
+                        status, mime, body, rr = res
+                        if status >= 400 or not body:
+                            continue
+                        self.active_found += 1
+                        self._remember_session(rr)
+                        self._analyze(url, body, mime, rr, "active")
+                        if d >= depth:
+                            continue
+                        for nxt in self._discover(url, body, mime):
+                            with seen_lock:
+                                if nxt in local_seen or len(local_seen) > max_req * 8:
+                                    continue
+                                local_seen.add(nxt)
+                            q.put((nxt, d + 1))
+                    except Exception as exc:
+                        self.log("[!] active worker: %s" % exc)
+
+            pool = []
+            for _ in range(threads):
+                t = threading.Thread(target=worker)
+                t.setDaemon(True)
+                t.start()
+                pool.append(t)
+            for t in pool:
+                t.join()
+
+            self.active_running = False
+            SwingUtilities.invokeLater(lambda: self.btn_start.setEnabled(True))
+            SwingUtilities.invokeLater(lambda: self.btn_stop.setEnabled(False))
+            self._set_status()
+            self.log("[*] active scan done: %d requests, %d usable responses, %d components"
+                     % (self.active_done, self.active_found, len(self.model.rows)))
+
+        def _discover(self, base_url, body, mime):
+            out = set()
+            try:
+                kind = "html" if ("html" in (mime or "") or
+                                  base_url.rstrip("/").endswith(("/", ".html"))) else "js"
+                raw = extract_links(body, kind)
+                low = base_url.split("?")[0].lower()
+                if "json" in (mime or "") or low.endswith((".json", "sw.js", "service-worker.js")):
+                    raw |= extract_manifest_assets(body)
+                if self.cb_chunks.isSelected():
+                    raw |= guess_webpack_chunks(body)
+                # meta-refresh and JS location hops: no HTTP client follows these,
+                # so without them the scan stops at a "redirecting..." page
+                for r in core.extract_redirects(body):
+                    try:
+                        target = str(URL(URL(base_url), r))
+                    except Exception:
+                        continue
+                    if target.startswith("http") and target != base_url:
+                        with self.lock:
+                            self.redirects.append((base_url, "client", target))
+                        raw.add(target)
+                m = RE_NEXT_BUILDID.search(body or "")
+                if m:
+                    for suffix in ("_buildManifest.js", "_ssgManifest.js"):
+                        raw.add("/_next/static/%s/%s" % (m.group(1), suffix))
+                for r in raw:
+                    r = (r or "").strip()
+                    if not r or r.startswith(("data:", "javascript:", "mailto:", "#", "blob:")):
+                        continue
+                    try:
+                        absolute = str(URL(URL(base_url), r))
+                    except Exception:
+                        continue
+                    if not absolute.startswith("http"):
+                        continue
+                    if absolute.split("?")[0].lower().endswith(self.SKIP):
+                        continue
+                    if self.cb_scope.isSelected() and not self._cb.isInScope(URL(absolute)):
+                        continue
+                    out.add(absolute)
+                    if self.cb_maps.isSelected() and absolute.split("?")[0].lower().endswith((".js", ".mjs")):
+                        out.add(absolute.split("?")[0] + ".map")
+            except Exception as exc:
+                self.log("[!] discover: %s" % exc)
+            return out
+
+        # ------------------------------------------------------------ analysis
+        def _analyze(self, url, body, mime, rr, origin):
+            if not body or not self._interesting(url, mime):
+                return
+            findings = core.detect_path(url)
+            is_map = (url.split("?")[0].endswith(".map")
+                      or body.lstrip()[:14].startswith('{"version":3'))
+            if is_map:
+                maps, sources = core.detect_sourcemap(body, url)
+                findings.extend(maps)
+                for name, text in sources:
+                    label = "%s -> %s" % (url, name)
+                    findings.extend(core.detect(text, label, do_presence=False))
+                    if self.retire:
+                        findings.extend(self.retire.scan(label, text))
+            else:
+                findings.extend(core.detect(body, url))
+                if self.retire:
+                    findings.extend(self.retire.scan(url, body))
+                if "html" in (mime or "") or url.split("?")[0].endswith((".html", "/")):
+                    findings.extend(core.detect_html_extras(body, url))
+            if self.cb_debug.isSelected():
+                names = sorted(set("%s %s" % (f["component"], f["version"]) for f in findings))
+                self.log("[d] %s | %s | %d B | %d findings: %s"
+                         % (url[:100], (mime or "?").strip()[:30], len(body),
+                            len(findings), ", ".join(names[:8]) or "-"))
+            self._record(findings, rr, origin)
+
+            if origin in ("passive", "import") and ("html" in (mime or "")):
+                for r in core.extract_redirects(body):
+                    try:
+                        target = str(URL(URL(url), r))
+                    except Exception:
+                        continue
+                    if target.startswith("http") and target != url:
+                        with self.lock:
+                            known = target in self.seen_urls
+                        if not known and self.cb_debug.isSelected():
+                            self.log("[>] client redirect seen: %s -> %s" % (url, target))
+
+            if (origin in ("passive", "import") and self.cb_maps.isSelected()
+                    and not is_map and url.split("?")[0].endswith((".js", ".mjs"))):
+                target = None
+                m = core.RE_SOURCEMAP.search(body)
+                if m and not m.group(1).startswith("data:"):
+                    try:
+                        target = str(URL(URL(url), m.group(1)))
+                    except Exception:
+                        target = None
+                else:
+                    target = url.split("?")[0] + ".map"
+                if target:
+                    with self.lock:
+                        if target in self.seen_urls:
+                            return
+                        self.seen_urls.add(target)
+                    res = self._fetch(target)
+                    if res and res[0] == 200 and res[2].strip().startswith("{"):
+                        self.log("[+] sourcemap: %s" % target)
+                        self._analyze(target, res[2], "application/json", res[3], origin)
+
+        def _record(self, findings, rr, origin):
+            if not findings:
+                return
+            with self.lock:
+                for f in findings:
+                    comp = (f["component"] or "").strip()
+                    if not comp:
+                        continue
+                    key = (comp.lower(), f["version"])
+                    row = self.index.get(key)
+                    if row is None:
+                        vulns = (self.vulndb.vulns_for(comp, f["version"])
+                                 if len(self.vulndb) else [])
+                        row = {"component": comp, "version": f["version"],
+                               "confidence": f["confidence"], "methods": set(),
+                               "locations": [], "vulns": vulns, "req_resp": rr,
+                               "origins": set()}
+                        self.index[key] = row
+                        self.model.rows.append(row)
+                    row["origins"].add(origin)
+                    if core.CONFIDENCE_ORDER[f["confidence"]] < core.CONFIDENCE_ORDER[row["confidence"]]:
+                        row["confidence"] = f["confidence"]
+                    row["methods"].add(f["method"])
+                    if len(row["locations"]) < 200:
+                        row["locations"].append({"file": f["file"], "line": f["line"],
+                                                 "col": f["col"], "evidence": f["evidence"],
+                                                 "method": f["method"]})
+                    if row["vulns"] and self.cb_issues.isSelected():
+                        self._raise_issue(row, rr)
+            SwingUtilities.invokeLater(lambda: self._refresh_ui())
+
+        def _raise_issue(self, row, rr):
+            key = (row["component"].lower(), row["version"])
+            if key in self.issued:
+                return
+            rr = rr or row.get("req_resp")
+            if rr is None:
+                return
+            try:
+                info = self._helpers.analyzeRequest(rr)
+                self._cb.addScanIssue(ComponentIssue(rr.getHttpService(), info.getUrl(),
+                                                     rr, row))
+                self.issued.add(key)
+                self.log("[!] issue raised: %s %s" % (row["component"], row["version"]))
+            except Exception as exc:
+                self.log("[!] addScanIssue: %s" % exc)
+
+        def on_push_issues(self, event):
+            with self.lock:
+                rows = self._sorted_rows()
+                anchor = None
+                for r in rows:
+                    if r.get("req_resp") is not None:
+                        anchor = r["req_resp"]
+                        break
+            if anchor is None:
+                self.log("[!] nothing to send yet")
+                return
+            try:
+                info = self._helpers.analyzeRequest(anchor)
+                self._cb.addScanIssue(InventoryIssue(anchor.getHttpService(),
+                                                     info.getUrl(), anchor, rows))
+                n = 0
+                for r in rows:
+                    if r["vulns"]:
+                        self._raise_issue(r, r.get("req_resp"))
+                        n += 1
+                self.log("[*] inventory issue raised (%d components, %d vulnerable)"
+                         % (len(rows), n))
+            except Exception as exc:
+                self.log("[!] push issues: %s" % exc)
+
+        # ------------------------------------------------------------ diagnostics
+        def on_diagnostics(self, event):
+            def run():
+                try:
+                    self.log("--- diagnostics ---")
+                    hist = list(self._cb.getProxyHistory())
+                    smap = list(self._cb.getSiteMap(None))
+                    self.log("proxy history items : %d" % len(hist))
+                    self.log("site map items      : %d" % len(smap))
+                    in_scope = with_resp = js_like = 0
+                    sample = []
+                    for msg in hist[:4000]:
+                        try:
+                            info = self._helpers.analyzeRequest(msg)
+                            url = str(info.getUrl())
+                            if self._cb.isInScope(info.getUrl()):
+                                in_scope += 1
+                            resp = msg.getResponse()
+                            if resp:
+                                with_resp += 1
+                                analyzed = self._helpers.analyzeResponse(resp)
+                                mime = ((analyzed.getStatedMimeType() or "") + " " +
+                                        (analyzed.getInferredMimeType() or "")).lower()
+                                if self._interesting(url, mime):
+                                    js_like += 1
+                                    if len(sample) < 5:
+                                        sample.append("%s [%s]" % (url[:100], mime.strip()[:28]))
+                        except Exception:
+                            continue
+                    self.log("in Burp scope       : %d" % in_scope)
+                    self.log("with a response     : %d" % with_resp)
+                    self.log("JS/HTML/CSS/JSON    : %d" % js_like)
+                    self.log("already analysed    : %d urls" % len(self.seen_urls))
+                    self.log("components found    : %d" % len(self.model.rows))
+                    self.log("analysis queue      : %d waiting" % self.queue.qsize())
+                    self.log("core engine         : %s, %d signatures, %d markers"
+                             % (core.__version__, len(core.SIG_COMPILED),
+                                len(core.MARKER_COMPILED)))
+                    self.log("redirect hops seen  : %d" % len(self.redirects))
+                    for src, st, dst in self.redirects[:8]:
+                        self.log("  %-6s %s -> %s" % (st, src[:70], dst[:70]))
+                    self.log("vulnerability DBs   : %s"
+                             % (", ".join(self.vulndb.labels()) if len(self.vulndb)
+                                else "NONE LOADED - no severities will be shown"))
+                    sev_counts = {}
+                    for row in self.model.rows:
+                        if row["vulns"]:
+                            lab = core.severity_label(core.max_severity(row["vulns"]))
+                            sev_counts[lab] = sev_counts.get(lab, 0) + 1
+                    if sev_counts:
+                        self.log("by severity         : %s"
+                                 % ", ".join("%s=%d" % (k, sev_counts[k])
+                                             for k in ("Critical", "High", "Medium", "Low")
+                                             if k in sev_counts))
+                    self.log("scope filter        : %s"
+                             % ("ON" if self.cb_scope.isSelected() else "off"))
+                    for s in sample:
+                        self.log("  sample: %s" % s)
+                    if len(hist) == 0:
+                        self.log("=> PROBLEM: proxy history is empty. Browse the target "
+                                 "through this Burp instance first.")
+                    elif in_scope == 0 and self.cb_scope.isSelected():
+                        self.log("=> PROBLEM: nothing is in Burp's scope and the scope "
+                                 "filter is ON. Untick 'In-scope only'.")
+                    elif js_like == 0:
+                        self.log("=> PROBLEM: no JS/HTML responses in history.")
+                    else:
+                        self.log("=> history looks usable - press Import Proxy History.")
+                    self.log("--- end ---")
+                except Exception as exc:
+                    self.log("[!] diagnostics: %s" % exc)
+            t = threading.Thread(target=run)
+            t.setDaemon(True)
+            t.start()
+
+        def on_selftest(self, event):
+            def run():
+                self.log("--- detection self-test (same suite as jsinv.py --selftest) ---")
+                try:
+                    ok, bad, lines = core.run_selftest()
+                    for line in lines:
+                        self.log("  " + line)
+                    if bad:
+                        self.log("=> %d REGRESSIONS - this extension will under-report." % bad)
+                    else:
+                        self.log("=> all %d checks pass; detection matches the CLI exactly." % ok)
+                except Exception as exc:
+                    self.log("[!] self-test: %s" % exc)
+            t = threading.Thread(target=run)
+            t.setDaemon(True)
+            t.start()
+
+        # ------------------------------------------------------------ menu
+        def createMenuItems(self, invocation):
+            menu = ArrayList()
+            menu.add(JMenuItem("Scan selected for JS components",
+                               actionPerformed=lambda e: self._scan_selected(invocation)))
+            menu.add(JMenuItem("Active scan this host for JS components",
+                               actionPerformed=lambda e: self._active_from_menu(invocation)))
+            return menu
+
+        def _scan_selected(self, invocation):
+            try:
+                n = 0
+                for msg in invocation.getSelectedMessages():
+                    if msg.getResponse():
+                        info = self._helpers.analyzeRequest(msg)
+                        self._remember_session(msg, info)
+                        if self._enqueue(str(info.getUrl()), msg, "manual"):
+                            n += 1
+                self.log("[*] queued %d selected response(s)" % n)
+            except Exception as exc:
+                self.log("[!] context scan: %s" % exc)
+
+        def _active_from_menu(self, invocation):
+            try:
+                msgs = invocation.getSelectedMessages()
+                if not msgs:
+                    return
+                svc = msgs[0].getHttpService()
+                base = "%s://%s%s" % (svc.getProtocol(), svc.getHost(),
+                                      "" if svc.getPort() in (80, 443)
+                                      else ":%d" % svc.getPort())
+                self._remember_session(msgs[0])
+                SwingUtilities.invokeLater(lambda: self.host_box.setSelectedItem(base))
+                self.on_start_active(None)
+            except Exception as exc:
+                self.log("[!] active from menu: %s" % exc)
+
+        # ------------------------------------------------------------ export
+        def _sorted_rows(self):
+            return sorted(self.model.rows,
+                          key=lambda r: (r["component"].lower(),
+                                         core.ver_key(r["version"] or "0")))
+
+        def _choose_file(self, save, title):
+            chooser = JFileChooser()
+            chooser.setDialogTitle(title)
+            res = (chooser.showSaveDialog(self.panel) if save
+                   else chooser.showOpenDialog(self.panel))
+            if res == JFileChooser.APPROVE_OPTION:
+                return chooser.getSelectedFile().getAbsolutePath()
+            return None
+
+        def on_load_db(self, event):
+            path = self._choose_file(False, "Select retire.js jsrepository JSON")
+            if not path:
+                return
+            try:
+                self.retire = core.RetireDB(path)
+                self.log("[*] retire.js DB loaded: %d entries" % len(self.retire.data))
+                with self.lock:
+                    for row in self.model.rows:
+                        if row["version"] and not row["vulns"]:
+                            row["vulns"] = self.vulndb.vulns_for(row["component"], row["version"])
+                            if row["vulns"] and self.cb_issues.isSelected():
+                                self._raise_issue(row, row.get("req_resp"))
+                SwingUtilities.invokeLater(lambda: self._refresh_ui())
+            except Exception as exc:
+                self.log("[!] load DB: %s" % exc)
+
+        def _rescore_all(self, label):
+            """Re-evaluate every collected component against the current databases."""
+            n = 0
+            with self.lock:
+                for row in self.model.rows:
+                    if not row["version"]:
+                        continue
+                    found = self.vulndb.vulns_for(row["component"], row["version"])
+                    if found and len(found) != len(row["vulns"]):
+                        n += 1
+                    row["vulns"] = found
+                    if found and self.cb_issues.isSelected():
+                        self._raise_issue(row, row.get("req_resp"))
+            self.log("[*] %s: re-scored %d components, %d now have advisories"
+                     % (label, len(self.model.rows), n))
+            SwingUtilities.invokeLater(lambda: self._refresh_ui())
+
+        def on_load_osv(self, event):
+            """OSV.dev data: a directory of advisory JSON, an all.zip, or one file.
+
+            Offline bulk download (no auth, works on an isolated engagement host):
+              curl -sO https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
+            """
+            path = self._choose_file(False, "Select OSV directory, all.zip, or JSON")
+            if not path:
+                return
+            try:
+                db = core.OsvDB(path)
+                if not db.count:
+                    self.log("[!] no npm advisories found in %s" % path)
+                    return
+                self.vulndb.add("osv", db)
+                self.log("[*] OSV loaded: %d package records from %s" % (db.count, path))
+                self._rescore_all("OSV")
+            except Exception as exc:
+                self.log("[!] OSV load failed: %s" % exc)
+
+        def on_load_snyk(self, event):
+            """Snyk data you generate yourself - `snyk test --json` output, an API
+            response, or a {package: [vulns]} map. Snyk's database is proprietary
+            and is not redistributable, so nothing ships with this extension."""
+            path = self._choose_file(False, "Select Snyk JSON (snyk test --json output)")
+            if not path:
+                return
+            try:
+                db = core.SnykDB(path)
+                if not db.count:
+                    self.log("[!] no vulnerability records found in %s" % path)
+                    return
+                self.vulndb.add("snyk", db)
+                self.log("[*] Snyk loaded: %d records from %s" % (db.count, path))
+                self._rescore_all("Snyk")
+            except Exception as exc:
+                self.log("[!] Snyk load failed: %s" % exc)
+
+        def on_export_csv(self, event):
+            path = self._choose_file(True, "Export CSV")
+            if not path:
+                return
+            try:
+                f = open(path, "w")
+                try:
+                    for row in core.csv_rows(self._sorted_rows()):
+                        cells = []
+                        for c in row:
+                            c = str(c).replace('"', "'")
+                            cells.append('"%s"' % c if ("," in c or " " in c) else c)
+                        f.write(",".join(cells) + "\n")
+                finally:
+                    f.close()
+                self.log("[*] CSV written: %s" % path)
+            except Exception as exc:
+                self.log("[!] CSV: %s" % exc)
+
+        def on_export_md(self, event):
+            path = self._choose_file(True, "Export Markdown")
+            if not path:
+                return
+            try:
+                rows = self._sorted_rows()
+                meta = [("Source", "Burp Suite extension"),
+                        ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
+                        ("Responses analysed", str(len(self.seen_urls))),
+                        ("Active requests sent", str(self.active_done))]
+                f = open(path, "w")
+                try:
+                    f.write(core.render_markdown(rows, meta))
+                finally:
+                    f.close()
+                self.log("[*] Markdown written: %s" % path)
+            except Exception as exc:
+                self.log("[!] Markdown: %s" % exc)
+
+        def on_clear(self, event):
+            with self.lock:
+                self.model.rows = []
+                self.index = {}
+                self.seen_urls = set()
+                self.issued = set()
+                self.active_done = self.active_found = 0
+                self.redirects = []
+            SwingUtilities.invokeLater(lambda: self._refresh_ui())
+            self.detail.setText("")
+            self.log("[*] cleared")

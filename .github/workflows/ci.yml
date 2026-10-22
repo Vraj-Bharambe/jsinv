@@ -1,0 +1,131 @@
+name: CI
+
+# Runs the same checks as ./check.sh, so "it passed locally" and "it passed on
+# GitHub" mean the same thing. Every push and every pull request.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  engines:
+    name: Detection engines and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python detection self-test
+        run: python3 jsinv.py --selftest
+
+      - name: Generated rules are in sync with the core
+        # The worst bug class in this project was a detector table drifting out
+        # of sync. rules.js is generated; if regenerating changes it, someone
+        # edited the generated file or forgot to rebuild after editing the core.
+        run: |
+          cp jsinv-ext/rules.js /tmp/rules-before.js
+          python3 gen_js_rules.py
+          if ! diff -q /tmp/rules-before.js jsinv-ext/rules.js; then
+            echo "::error::jsinv-ext/rules.js is stale. Run: python3 gen_js_rules.py && commit the result"
+            diff /tmp/rules-before.js jsinv-ext/rules.js | head -40
+            exit 1
+          fi
+
+      - name: JavaScript detection self-test
+        run: node jsinv-ext/selftest.js
+
+      - name: Engines agree on the same number of checks
+        run: |
+          PY=$(python3 jsinv.py --selftest | grep -oE '^[0-9]+ passed' | cut -d' ' -f1)
+          JS=$(node jsinv-ext/selftest.js | grep -oE '^[0-9]+ passed' | cut -d' ' -f1)
+          echo "python=$PY javascript=$JS"
+          test -n "$PY" && test "$PY" = "$JS"
+
+      - name: Extension portability lint and build
+        run: python3 build_ext.py
+
+      - name: Python compiles (including the Jython extension)
+        run: python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-packages
+          path: dist/*.zip
+          if-no-files-found: error
+
+  browser:
+    name: Browser end-to-end (Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - run: python3 build_ext.py
+
+      - name: Install Playwright Chromium
+        run: |
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run the extension end to end
+        # Extensions only load in headed Chromium, hence xvfb.
+        run: xvfb-run -a node tests/e2e.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: /tmp/jsinv-*.png
+          if-no-files-found: ignore
+
+  hygiene:
+    name: No secrets or engagement data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vulnerability databases must not be committed
+        # They are third-party data, large, go stale, and are not ours to ship.
+        run: |
+          if git ls-files | grep -E '(jsrepository.*\.json|osv.*\.zip|snyk\.json)$'; then
+            echo "::error::a vulnerability database is committed; it belongs in .gitignore"
+            exit 1
+          fi
+          echo "none committed"
+
+      - name: No scan output committed
+        # Scan output can carry client hostnames and paths.
+        run: |
+          if git ls-files | grep -E '^(inv\.(md|csv|json)|.*\.har|collected\.json)$'; then
+            echo "::error::scan output is committed and may contain client data"
+            exit 1
+          fi
+          echo "none committed"
+
+      - name: No real hostnames in the source
+        # Placeholder domains only: *.tld, example.*, localhost, 127.0.0.1.
+        run: |
+          HITS=$(grep -rhoE 'https?://[a-z0-9.-]+' --include='*.py' --include='*.js' --include='*.md' . \
+            | sed 's|https\?://||' | sort -u \
+            | grep -vE '^(127\.0\.0\.1|localhost|[a-z0-9.-]*\.tld|example\.(com|org)|.*\.local)$' \
+            | grep -vE '^(raw\.)?githubusercontent\.com|^github\.com|^osv-vulnerabilities\.storage\.googleapis\.com|^cdnjs\.cloudflare\.com|^unpkg\.com|^cdn\.jsdelivr\.net|^repo1\.maven\.org|^security\.snyk\.io|^getbootstrap\.com|^datatables\.net|^hammerjs\.github\.io|^blog\.jquery\.com|^jquery\.org|^www\.python\.org|^docs\..*|^addons\.mozilla\.org' || true)
+          if [ -n "$HITS" ]; then
+            echo "::warning::unexpected hostnames found, check they are not from an engagement:"
+            echo "$HITS"
+          else
+            echo "only placeholder and known-public hostnames"
+          fi

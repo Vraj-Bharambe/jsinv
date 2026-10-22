@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>JS Component Inventory</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="target">
+      <span id="origin" class="origin">Reading page…</span>
+      <span id="substatus" class="substatus"></span>
+    </div>
+    <div class="bar-actions">
+      <button id="rescan" class="icon-btn" title="Rescan this page">Rescan</button>
+      <button id="deep" class="icon-btn" title="Re-probe manifests and every known asset">Deep scan</button>
+      <button id="options" class="icon-btn" title="Vulnerability databases and settings">Settings</button>
+    </div>
+  </header>
+
+  <!-- The triage verdict: how bad is this page, at a glance. -->
+  <section id="triage" class="triage" hidden>
+    <div class="triage-bar" id="triageBar" role="img" aria-labelledby="triageLegend"></div>
+    <div class="triage-legend" id="triageLegend"></div>
+  </section>
+
+  <div class="controls">
+    <input id="filter" type="search" placeholder="Filter components, versions, CVEs" autocomplete="off">
+    <div class="toggles" role="group" aria-label="Which components to list">
+      <button class="toggle is-active" data-view="all">All</button>
+      <button class="toggle" data-view="vuln">Vulnerable</button>
+      <button class="toggle" data-view="versioned">Versioned</button>
+    </div>
+  </div>
+
+  <main id="list" class="list" aria-live="polite"></main>
+
+  <footer class="foot">
+    <span id="dbstate" class="dbstate"></span>
+    <span class="foot-actions">
+      <button id="exportJson" class="link-btn">JSON</button>
+      <button id="exportCsv" class="link-btn">CSV</button>
+      <button id="exportMd" class="link-btn">Markdown</button>
+      <button id="exportCli" class="link-btn" title="Feeds jsinv.py --browser-json">For CLI</button>
+      <button id="selftest" class="link-btn" title="Verify detection matches the Python engine">Self-test</button>
+    </span>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

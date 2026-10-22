@@ -1,0 +1,466 @@
+// detect.js - static detection engine, JavaScript side.
+//
+// A faithful translation of jsinv_core.py's detect()/detect_path()/detect_sourcemap(),
+// driven entirely by the tables in rules.js (which are GENERATED from the Python
+// core). No pattern is written here, so this file cannot drift from the core: only
+// the control flow lives here, and selftest.js proves it behaves identically.
+//
+// Design rules carried over from the core, do not regress them:
+//   R1 Recall beats precision. A false positive is eyeballed in seconds; a false
+//      negative silently ships an unreported vulnerable library.
+//   R2 Not every component ships a version. Production builds tree-shake version
+//      strings, so report the component with an empty version rather than nothing.
+//   R3 Static scanning cannot see runtime state - that is what collector.js is for.
+
+import {
+  SIGNATURES, MARKERS, PRESENCE, RE, GENERIC_NAME_BLOCKLIST, CANONICAL,
+  REGISTRY_NAMES, NPM_NAMES, SEVERITY_RANK, SEVERITY_LABEL, SEVERITY_ALIASES,
+} from "./rules.js";
+
+export const DEFAULT_SCAN_LIMIT = 4_000_000;
+
+// ---------------------------------------------------------------- compiled tables
+// Compiled once at module load. Each regex is used with .exec() on a fresh string,
+// and none carry /g, so there is no lastIndex state to leak between calls.
+const SIG_COMPILED = SIGNATURES.map(([n, p]) => [n, new RegExp(p, "i")]);
+const MARKER_COMPILED = MARKERS.map(([n, p]) => [n, new RegExp(p)]);
+const PRESENCE_COMPILED = PRESENCE.map(([n, p]) => [n, new RegExp(p)]);
+
+function rx(name, extraFlags = "") {
+  const spec = RE[name];
+  const flags = [...new Set((spec.flags + extraFlags).split(""))].join("");
+  return new RegExp(spec.src, flags);
+}
+
+// Global variants for the detectors that need every match, not just the first.
+const G = {
+  PKG_JSON: rx("RE_PKG_JSON", "g"),
+  PKG_JSON_REV: rx("RE_PKG_JSON_REV", "g"),
+  BANNER: rx("RE_BANNER", "g"),
+  BANNER_BARE: rx("RE_BANNER_BARE", "g"),
+  REGISTRY: rx("RE_REGISTRY", "g"),
+  GLOBAL_VERSION: rx("RE_GLOBAL_VERSION", "g"),
+  NPM_AT: rx("RE_NPM_AT", "g"),
+  NODE_MODULES: rx("RE_NODE_MODULES", "g"),
+  META_GEN: rx("RE_META_GEN", "g"),
+  NG_VERSION: rx("RE_NG_VERSION", "g"),
+  META_REFRESH: rx("RE_META_REFRESH", "g"),
+  META_REFRESH_REV: rx("RE_META_REFRESH_REV", "g"),
+  JS_REDIRECT: rx("RE_JS_REDIRECT", "g"),
+  JS_REDIRECT_CALL: rx("RE_JS_REDIRECT_CALL", "g"),
+};
+const S = {
+  CDNJS: rx("RE_CDNJS"),
+  FILENAME_VER: rx("RE_FILENAME_VER"),
+  QS_VER: rx("RE_QS_VER"),
+  SOURCEMAP: rx("RE_SOURCEMAP"),
+  VER_SUFFIX_JUNK: rx("VER_SUFFIX_JUNK"),
+};
+
+/** Iterate all matches of a /g regex without leaking lastIndex. */
+function* allMatches(re, text) {
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    yield m;
+    if (m.index === re.lastIndex) re.lastIndex++; // guard zero-width matches
+  }
+  re.lastIndex = 0;
+}
+
+// ---------------------------------------------------------------- helpers
+export function canon(name) {
+  const n = (name || "").trim();
+  const keys = [
+    n.toLowerCase(),
+    n.toLowerCase().replace(".js", "").trim(),
+    n.toLowerCase().replace(".js", "").replace(/-/g, " ").trim(),
+  ];
+  for (const k of keys) if (CANONICAL[k]) return CANONICAL[k];
+  return n;
+}
+
+export function registryName(raw) {
+  if (REGISTRY_NAMES[raw]) return REGISTRY_NAMES[raw];
+  return raw.replace(/(?!^)(?=[A-Z])/g, "-").toLowerCase();
+}
+
+export function cleanVersion(v) {
+  let out = (v || "").trim().replace(/^[.\-_ ]+|[.\-_ ]+$/g, "");
+  let prev = null;
+  while (prev !== out) {
+    prev = out;
+    out = out.replace(S.VER_SUFFIX_JUNK, "").replace(/^[.\-_]+|[.\-_]+$/g, "");
+  }
+  return out;
+}
+
+/** Version comparison matching the core's ver_key(): numeric parts before text. */
+export function verKey(v) {
+  return String(v || "").split(/[.\-+_]/).filter(Boolean).map((p) =>
+    /^\d+$/.test(p) ? [0, parseInt(p, 10), ""] : [1, 0, p.toLowerCase()]);
+}
+
+function cmpKey(a, b) {
+  const ka = verKey(a), kb = verKey(b);
+  for (let i = 0; i < Math.max(ka.length, kb.length); i++) {
+    const x = ka[i] || [0, 0, ""], y = kb[i] || [0, 0, ""];
+    for (let j = 0; j < 3; j++) {
+      if (x[j] < y[j]) return -1;
+      if (x[j] > y[j]) return 1;
+    }
+  }
+  return 0;
+}
+export const verLt = (a, b) => cmpKey(a, b) < 0;
+export const verGe = (a, b) => cmpKey(a, b) >= 0;
+
+export function lineCol(text, pos) {
+  const line = (text.slice(0, pos).match(/\n/g) || []).length + 1;
+  return [line, pos - text.lastIndexOf("\n", pos - 1)];
+}
+
+export function snippet(text, pos, width = 110) {
+  return text.slice(Math.max(0, pos - 30), pos + width)
+    .replace(/[\r\n]/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 180);
+}
+
+export function npmName(component) {
+  const c = (component || "").trim();
+  const low = c.toLowerCase();
+  if (NPM_NAMES[low]) return NPM_NAMES[low];
+  if (c.startsWith("@")) return c;
+  if (/^[a-z0-9][\w.\-]*$/.test(c)) return c;
+  return low.replace(/ /g, "-").replace(".js", "");
+}
+
+// ---------------------------------------------------------------- severity
+export function severityFromCvss(score) {
+  const s = parseFloat(score);
+  if (Number.isNaN(s)) return "";
+  if (s >= 9.0) return "critical";
+  if (s >= 7.0) return "high";
+  if (s >= 4.0) return "medium";
+  if (s > 0) return "low";
+  return "info";
+}
+
+export function normalizeSeverity(value, cvssScore = null) {
+  const v = String(value == null ? "" : value).trim().toLowerCase();
+  if (SEVERITY_ALIASES[v]) return SEVERITY_ALIASES[v];
+  if (cvssScore != null) {
+    const s = severityFromCvss(cvssScore);
+    if (s) return s;
+  }
+  const numeric = parseFloat(v);
+  if (!Number.isNaN(numeric) && /^[0-9.]+$/.test(v)) return severityFromCvss(numeric);
+  return "";
+}
+
+export const severityRank = (v) => {
+  const r = SEVERITY_RANK[normalizeSeverity(v)];
+  return r === undefined ? 5 : r;
+};
+export const severityLabel = (v) => SEVERITY_LABEL[normalizeSeverity(v)] || "-";
+
+export function maxSeverity(vulns) {
+  let best = "";
+  for (const v of vulns || []) {
+    if (severityRank(v.severity) < severityRank(best)) best = normalizeSeverity(v.severity);
+  }
+  return best;
+}
+
+export function makeVuln(severity, cve, summary, opts = {}) {
+  const sev = normalizeSeverity(severity, opts.cvssScore);
+  return {
+    severity: sev, severity_label: severityLabel(sev),
+    cve: cve || "", summary: (summary || "").slice(0, 300),
+    below: opts.below || "", atOrAbove: opts.atOrAbove || "",
+    info: opts.info || "", source: opts.source || "", id: opts.id || "",
+    cvss_score: opts.cvssScore == null ? null : opts.cvssScore,
+    cvss_vector: opts.cvssVector || "",
+  };
+}
+
+// ---------------------------------------------------------------- findings
+function finding(component, version, file, line, col, evidence, method, confidence) {
+  return {
+    component: canon(component), version: cleanVersion(version),
+    file, line, col, evidence, method, confidence, vulns: [],
+  };
+}
+
+/**
+ * All static detectors over one blob of text.
+ * Mirrors jsinv_core.detect() step for step, in the same order.
+ */
+export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_LIMIT } = {}) {
+  if (!text) return [];
+  if (text.length > scanLimit) text = text.slice(0, scanLimit);
+  const out = [];
+  const add = (name, ver, pos, method, conf) => {
+    const [line, col] = lineCol(text, pos);
+    out.push(finding(name, ver, path, line, col, snippet(text, pos), method, conf));
+  };
+
+  // 1. library signatures
+  for (const [name, re] of SIG_COMPILED) {
+    const m = re.exec(text);
+    if (m) {
+      const groups = m.slice(1).filter(Boolean);
+      const ver = groups.length > 1 ? groups.join(".") : (groups[0] || "");
+      add(name, ver, m.index, "signature", ver ? "high" : "medium");
+    }
+  }
+
+  // 2. embedded package.json fragments, both key orders
+  for (const m of allMatches(G.PKG_JSON, text)) add(m[1], m[2], m.index, "package.json", "high");
+  for (const m of allMatches(G.PKG_JSON_REV, text)) add(m[2], m[1], m.index, "package.json", "high");
+
+  // 3. runtime version registries (Lit and anything using the same idiom)
+  for (const m of allMatches(G.REGISTRY, text)) {
+    add(registryName(m[1]), m[2], m.index, "global-registry", "high");
+  }
+
+  // 4. version assigned onto a named global (Polymer.version, Quill.version, ...)
+  for (const m of allMatches(G.GLOBAL_VERSION, text)) {
+    const name = m[1];
+    if (GENERIC_NAME_BLOCKLIST.has(name.toLowerCase())) continue;
+    if (name === name.toUpperCase() && name.length > 12) continue;
+    add(name, m[2], m.index, "global-version", "high");
+  }
+
+  // 5. license banners, "Name v1.2.3"
+  for (const m of allMatches(G.BANNER, text)) {
+    const name = m[1].replace(/^[\s\-*/:]+|[\s\-*/:]+$/g, "");
+    const first = (name.split(/\s+/)[0] || "").toLowerCase();
+    if (name.length >= 2 && !GENERIC_NAME_BLOCKLIST.has(first) && /^[A-Za-z]/.test(name)) {
+      add(name, m[2], m.index, "banner", "medium");
+    }
+  }
+
+  // 6. bare banners, "Slick 1.8.1" with no v prefix
+  for (const m of allMatches(G.BANNER_BARE, text)) {
+    const name = m[1].replace(/^[\s\-*/:]+|[\s\-*/:]+$/g, "");
+    const ver = m[2];
+    const first = (name.split(/\s+/)[0] || "").toLowerCase();
+    const major = parseInt(ver.split(".")[0], 10);
+    if (Number.isNaN(major)) continue;
+    if (!GENERIC_NAME_BLOCKLIST.has(first) && name.length >= 2 && major <= 999) {
+      add(name, ver, m.index, "banner", "medium");
+    }
+  }
+
+  // 7. pkg@version tokens (CDN paths, sourcemap paths, comments)
+  for (const m of allMatches(G.NPM_AT, text)) {
+    const name = m[1];
+    const low = name.toLowerCase();
+    if (GENERIC_NAME_BLOCKLIST.has(low)) continue;
+    if (low.startsWith("http") || low.startsWith("www")) continue;
+    if (name.includes("@") && !name.startsWith("@")) continue;
+    add(name, m[2], m.index, "pkg@version", "medium");
+  }
+
+  // 8. internal brand markers - component identified, version usually absent (R2)
+  for (const [name, re] of MARKER_COMPILED) {
+    const m = re.exec(text);
+    if (m) add(name, "", m.index, "marker", "medium");
+  }
+
+  // 9. presence only
+  if (presence) {
+    for (const [name, re] of PRESENCE_COMPILED) {
+      const m = re.exec(text);
+      if (m) add(name, "", m.index, "presence", "low");
+    }
+  }
+  return out;
+}
+
+/** Version hints from the URL or filename itself. */
+export function detectPath(url) {
+  const out = [];
+  if (!url) return out;
+  const push = (c, v, ev, method, conf) =>
+    out.push(finding(c, v, url, 1, 1, ev, method, conf));
+
+  let m = S.CDNJS.exec(url);
+  if (m) push(m[1], m[2], url.slice(0, 160), "cdn-path", "high");
+  m = S.FILENAME_VER.exec(url);
+  if (m) push(m[1], m[2], url.slice(0, 160), "filename", "medium");
+  m = S.QS_VER.exec(url);
+  if (m) {
+    const base = url.split("?")[0].split("/").pop() || url;
+    push("asset:" + base, m[1], url.slice(0, 160), "?ver=", "low");
+  }
+  for (const nm of allMatches(G.NODE_MODULES, url)) {
+    push(nm[1].replace(/\\/g, "/"), "", url.slice(0, 160), "url:node_modules", "medium");
+  }
+  for (const nm of allMatches(G.NPM_AT, url)) {
+    if (/unpkg\.com|jsdelivr\.net|esm\.sh|skypack|jspm/.test(url)) {
+      push(nm[1], nm[2], url.slice(0, 160), "cdn-pkg@ver", "high");
+    }
+  }
+  return out;
+}
+
+/** meta generator and ng-version, which only appear in HTML. */
+export function detectHtmlExtras(body, url) {
+  const out = [];
+  if (!body) return out;
+  for (const m of allMatches(G.META_GEN, body)) {
+    const val = m[1];
+    const mv = /([0-9]+(?:\.[0-9]+){0,3})/.exec(val);
+    const [line, col] = lineCol(body, m.index);
+    out.push(finding(val.split(/\s+/)[0], mv ? mv[1] : "", url, line, col,
+      val.slice(0, 120), "meta-generator", "high"));
+  }
+  for (const m of allMatches(G.NG_VERSION, body)) {
+    const [line, col] = lineCol(body, m.index);
+    out.push(finding("Angular", m[1], url, line, col,
+      "ng-version attribute", "html-attr", "high"));
+  }
+  return out;
+}
+
+/**
+ * Sourcemaps are the best static inventory source: exact node_modules paths plus
+ * the original un-minified source to fingerprint.
+ * Returns { findings, sources: [[name, text], ...] } - the caller runs detect()
+ * over each source so line numbers point into the original file.
+ */
+export function detectSourcemap(body, mapUrl, maxSources = 4000) {
+  const out = [], sources = [];
+  let sm;
+  try {
+    sm = JSON.parse(body);
+  } catch {
+    return { findings: out, sources };
+  }
+  if (!sm || typeof sm !== "object") return { findings: out, sources };
+  const srcs = sm.sources || [], contents = sm.sourcesContent || [];
+  const pkgs = new Map();
+  for (const raw of srcs.slice(0, maxSources)) {
+    const s = String(raw);
+    for (const m of allMatches(G.NODE_MODULES, s)) {
+      if (!pkgs.has(m[1].replace(/\\/g, "/"))) pkgs.set(m[1].replace(/\\/g, "/"), s);
+    }
+    const mv = rx("RE_NPM_AT").exec(s);
+    if (mv) {
+      out.push(finding(mv[1], mv[2], mapUrl, 1, 1, s.slice(0, 160), "map:source-path", "high"));
+    }
+  }
+  for (const [pkg, example] of pkgs) {
+    out.push(finding(pkg, "", mapUrl, 1, 1, example.slice(0, 160), "map:node_modules", "medium"));
+  }
+  for (let i = 0; i < Math.min(contents.length, maxSources); i++) {
+    if (contents[i]) {
+      sources.push([String(srcs[i] != null ? srcs[i] : `${mapUrl}#${i}`), contents[i]]);
+    }
+  }
+  return { findings: out, sources };
+}
+
+/** Redirect targets declared inside a body (meta refresh, JS location). */
+export function extractRedirects(body) {
+  const out = new Set();
+  if (!body) return out;
+  for (const re of [G.META_REFRESH, G.META_REFRESH_REV, G.JS_REDIRECT, G.JS_REDIRECT_CALL]) {
+    for (const m of allMatches(re, body)) {
+      const t = (m[1] || "").trim();
+      if (!t || t === "/" || /^(#|javascript:|data:|mailto:)/i.test(t)) continue;
+      out.add(t);
+    }
+  }
+  return out;
+}
+
+export function sourcemapUrl(body) {
+  const m = S.SOURCEMAP.exec(body || "");
+  return m && !m[1].startsWith("data:") ? m[1] : null;
+}
+
+/** Runtime components captured by collector.js in the page (R3). */
+export function detectRuntime(data, label) {
+  const findings = [], urls = [];
+  if (!data || typeof data !== "object") return { findings, urls };
+  const page = label || data.url || "browser";
+  for (const c of data.components || []) {
+    const name = (c && c.name ? String(c.name) : "").trim();
+    if (!name) continue;
+    const ver = cleanVersion(c.version || "");
+    findings.push(finding(name, ver, `${page} [browser runtime]`, 1, 1,
+      c.source || "runtime read", "runtime", ver ? "high" : "medium"));
+  }
+  for (const u of data.scripts || []) {
+    if (typeof u === "string" && u.startsWith("http")) urls.push(u);
+  }
+  return { findings, urls };
+}
+
+// ---------------------------------------------------------------- rollup
+const CONFIDENCE_ORDER = { high: 0, medium: 1, low: 2 };
+const METHOD_RANK = {
+  runtime: 0, "package.json": 0, "retire:hash": 0, "global-registry": 1,
+  signature: 1, "retire:content": 1, "global-version": 1,
+  "map:source-path": 2, "cdn-path": 2, banner: 3,
+};
+
+/** Group into one row per (component, version), best location first. */
+export function consolidate(findings, { collapse = true } = {}) {
+  const groups = new Map();
+  for (const f of findings) {
+    const name = canon(f.component);
+    const key = `${name.toLowerCase()}@${f.version}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        component: name, version: f.version, confidence: f.confidence,
+        methods: new Set(), locations: [], vulns: [], origins: new Set(),
+      };
+      groups.set(key, g);
+    }
+    g.methods.add(f.method);
+    g.origins.add(f.origin || "static");
+    if (CONFIDENCE_ORDER[f.confidence] < CONFIDENCE_ORDER[g.confidence]) {
+      g.confidence = f.confidence;
+    }
+    if (g.locations.length < 300) {
+      g.locations.push({
+        file: f.file, line: f.line, col: f.col,
+        evidence: f.evidence, method: f.method,
+      });
+    }
+    for (const v of f.vulns || []) {
+      if (!g.vulns.some((x) => x.cve === v.cve && x.id === v.id)) g.vulns.push(v);
+    }
+  }
+
+  const rows = [...groups.values()];
+  const versioned = new Set();
+  for (const g of rows) {
+    g.locations.sort((a, b) =>
+      (METHOD_RANK[a.method] ?? 5) - (METHOD_RANK[b.method] ?? 5));
+    if (g.version) {
+      versioned.add(g.component.toLowerCase());
+      versioned.add(g.component.toLowerCase().replace(".js", "").replace(/ /g, ""));
+    }
+  }
+  // A component pinned to a version somewhere makes its version-less duplicate noise.
+  const kept = rows.filter((g) => {
+    if (!collapse || g.version) return true;
+    const base = g.component.toLowerCase();
+    return !(versioned.has(base) || versioned.has(base.replace(".js", "").replace(/ /g, "")));
+  });
+  kept.sort((a, b) =>
+    a.component.toLowerCase().localeCompare(b.component.toLowerCase()) ||
+    cmpKey(a.version || "0", b.version || "0"));
+  return kept;
+}
+
+export function filterRows(rows, { minConfidence = "low", onlyVersioned = false } = {}) {
+  return rows.filter((r) =>
+    CONFIDENCE_ORDER[r.confidence] <= CONFIDENCE_ORDER[minConfidence] &&
+    (!onlyVersioned || r.version));
+}

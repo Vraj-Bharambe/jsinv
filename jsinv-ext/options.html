@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>jsinv settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+<main>
+  <h1>JS Component Inventory</h1>
+  <p class="lede">
+    Inventories client-side libraries with versions, file paths and CVE severity.
+    Runtime versions are read off live page objects; everything else is found by
+    statically scanning the assets, sourcemaps and lazy chunks the page loads.
+  </p>
+
+  <section>
+    <h2>Vulnerability databases</h2>
+    <p>
+      Severity is normalised to Critical / High / Medium / Low across every source.
+      Where two sources disagree, the higher rating wins — under-reporting severity
+      in a report is the worse error. Loading a database re-scores everything
+      already collected, so you do not need to rescan.
+    </p>
+
+    <div class="db" id="db-retire">
+      <div class="db-head">
+        <h3>retire.js</h3>
+        <span class="db-state">not loaded</span>
+      </div>
+      <p>Free, and contributes extra detection signatures as well as CVE mapping.</p>
+      <pre>curl -sO https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json</pre>
+      <div class="db-actions">
+        <label class="file-btn">Load JSON<input type="file" accept=".json,application/json" data-kind="retire" hidden></label>
+        <button class="clear" data-kind="retire">Remove</button>
+      </div>
+    </div>
+
+    <div class="db" id="db-osv">
+      <div class="db-head">
+        <h3>OSV.dev</h3>
+        <span class="db-state">not loaded</span>
+      </div>
+      <p>
+        Free, no account, aggregates the GitHub Advisory Database and carries proper
+        CVSS severity. The archive holds one JSON file per advisory — tens of
+        thousands of them — so load the <code>.zip</code> directly and the extension
+        will read it. No unzipping, no picking files by hand.
+      </p>
+      <pre>curl -sO https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip</pre>
+      <div class="db-actions">
+        <label class="file-btn">Load all.zip<input type="file" accept=".zip,application/zip" data-kind="osv" data-mode="zip" hidden></label>
+        <label class="file-btn">Load a folder<input type="file" data-kind="osv" data-mode="dir" webkitdirectory directory multiple hidden></label>
+        <label class="file-btn">Load JSON file(s)<input type="file" accept=".json,application/json" multiple data-kind="osv" data-mode="files" hidden></label>
+        <button class="clear" data-kind="osv">Remove</button>
+      </div>
+      <p class="hint">
+        Already unzipped? <b>Load a folder</b> picks the whole directory in one go.
+        Advisories are pruned to the fields severity lookup needs, so a full npm
+        archive takes a few megabytes rather than a few hundred.
+      </p>
+    </div>
+
+    <div class="db" id="db-snyk">
+      <div class="db-head">
+        <h3>Snyk</h3>
+        <span class="db-state">not loaded</span>
+      </div>
+      <p>
+        Snyk's database is proprietary and is not publicly downloadable, so none
+        ships here. Generate it with your own Snyk access and load the output.
+        A Snyk API response or a hand-maintained <code>{package: [vulns]}</code>
+        map works too.
+      </p>
+      <pre>snyk test --json &gt; snyk.json</pre>
+      <div class="db-actions">
+        <label class="file-btn">Load JSON<input type="file" accept=".json,application/json" data-kind="snyk" hidden></label>
+        <button class="clear" data-kind="snyk">Remove</button>
+      </div>
+    </div>
+
+    <p id="dbmsg" class="msg" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Scanning</h2>
+    <label class="opt">
+      <input type="checkbox" id="autoScan">
+      <span>
+        <b>Scan automatically</b>
+        Fingerprint every asset as the page loads it. Turn this off to scan only
+        when you press Rescan.
+      </span>
+    </label>
+    <label class="opt">
+      <input type="checkbox" id="fetchMaps">
+      <span>
+        <b>Fetch sourcemaps</b>
+        Follow <code>//# sourceMappingURL</code>, and probe <code>&lt;file&gt;.js.map</code>
+        even when the comment was stripped. Sourcemaps give exact
+        <code>node_modules</code> package names and versions, including internal SDKs.
+      </span>
+    </label>
+    <label class="opt">
+      <input type="checkbox" id="probeManifests">
+      <span>
+        <b>Probe manifests and service workers</b>
+        Request <code>sw.js</code>, <code>asset-manifest.json</code> and 14 other
+        paths that enumerate every chunk an app can load — including admin-only
+        routes you never visited. This sends a handful of requests that return 404
+        on most sites.
+      </span>
+    </label>
+    <label class="opt opt-inline">
+      <span><b>Scan window</b> Maximum bytes per file fed to the detectors.</span>
+      <input type="number" id="scanLimit" min="100000" step="100000">
+    </label>
+    <button id="grant" hidden>Grant site access</button>
+    <p id="setmsg" class="msg" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Detection engine</h2>
+    <p id="engine" class="engine"></p>
+    <button id="selftest" class="primary">Run self-test</button>
+    <button id="diag">Diagnostics</button>
+    <pre id="selftestOut" class="log" hidden></pre>
+  </section>
+
+  <section>
+    <h2>Scope</h2>
+    <p>
+      This extension scans whatever page you have open and requests assets from its
+      origin using your browser session. Only use it against systems you are
+      authorised to test.
+    </p>
+    <p>
+      Some browsers, Firefox and Zen among them, treat site access as opt-in even
+      when the manifest asks for it. If scans come back empty, check
+      <b>Diagnostics</b> above: it reports whether host access was granted, and the
+      button beside the scanning options requests it.
+    </p>
+  </section>
+</main>
+<script type="module" src="options.js"></script>
+</body>
+</html>

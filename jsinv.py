@@ -1,0 +1,956 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+jsinv.py - recursive client-side component inventory for web application assessments.
+
+Finds JavaScript libraries, frameworks and SDKs with versions, file paths and
+line:column, across files that ordinary scanners miss: lazily loaded chunks,
+sourcemap contents, unbundled node_modules, service-worker precache manifests.
+
+All detection logic lives in jsinv_core.py, which is shared verbatim with the Burp
+extension (jsinv_burp.py) so the two can never disagree about what they detect.
+
+INPUTS (combine freely)
+  -u URL              crawl a live target
+  --har FILE          replay a HAR export (Burp/Chrome) - uses the captured bodies
+  --browser-json FILE output of jsinv-collect.js run in the browser console; brings
+                      runtime-only versions (what Wappalyzer reads off live objects)
+                      and seeds the crawl with every resource the browser fetched
+  -d DIR              scan a local directory (downloaded webroot, unpacked bundle)
+
+QUICK START
+  python3 jsinv.py --selftest                      # verify detection is sane
+  python3 jsinv.py -u https://target.tld/ --md inv.md --log crawl.log
+  python3 jsinv.py -u https://target.tld/ --proxy http://127.0.0.1:8080 \
+      -H "Cookie: SESSION=..." --guess-chunks --md inv.md --csv inv.csv
+
+Only run this against systems you are authorised to test.
+"""
+
+import argparse
+import base64
+import concurrent.futures
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+import time
+from urllib.parse import urljoin, urlparse, urldefrag
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import jsinv_core as core
+except ImportError:
+    sys.stderr.write("ERROR: jsinv_core.py must sit next to this script.\n")
+    raise
+
+try:
+    import requests
+    import urllib3
+    urllib3.disable_warnings()
+    HAVE_REQUESTS = True
+except Exception:
+    HAVE_REQUESTS = False
+    import ssl
+    import urllib.request
+
+DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+TEXT_EXT = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".css", ".html", ".htm",
+            ".json", ".map", ".txt", ".xml", ".vue", ".svelte")
+SKIP_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2",
+            ".ttf", ".eot", ".mp4", ".webm", ".pdf", ".zip", ".gz")
+
+LOG_FH = None
+
+
+def log(msg):
+    """Crawl trace. Goes to --log file if given, else stderr. Never stdout, so it
+    can never interleave with the report when the user pipes output."""
+    (LOG_FH or sys.stderr).write(msg + "\n")
+    (LOG_FH or sys.stderr).flush()
+
+
+# --------------------------------------------------------------------------- discovery
+RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_SCRIPT_BLOCK = re.compile(r'<script\b([^>]*)>(.*?)</script\s*>', re.I | re.S)
+RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_ES_IMPORT = re.compile(r'\bimport\s+(?:[\w*{}$,\s]+?\s+from\s+)?["\']([^"\']{1,400})["\']')
+RE_EXPORT_FROM = re.compile(r'\bexport\s+(?:\*|\{[^}]{0,400}\})\s*(?:as\s+[\w$]+\s+)?from\s+["\']([^"\']{1,400})["\']')
+RE_DYN_IMPORT = re.compile(r'\bimport\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
+RE_REQUIRE = re.compile(r'\brequire\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
+RE_IMPORTSCRIPTS = re.compile(r'\bimportScripts\s*\(\s*["\']([^"\']{1,400})["\']')
+RE_WORKER = re.compile(r'\bnew\s+(?:Shared)?Worker\s*\(\s*["\']([^"\']{1,400})["\']')
+RE_STR_ASSET = re.compile(
+    r'["\'`]([^"\'`\s<>()]{2,300}?\.(?:m?js|cjs|css|json|wasm|map)(?:\?[^"\'`\s<>()]{0,120})?)["\'`]', re.I)
+RE_CSS_URL = re.compile(r'url\(\s*["\']?([^"\')]+)["\']?\s*\)', re.I)
+RE_PUBLIC_PATH = re.compile(r'\.p\s*=\s*["\']([^"\']{0,200})["\']')
+RE_MAP_LITERAL = re.compile(
+    r'\{((?:\s*(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*,){1,}\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*)\}')
+RE_MAP_PAIR = re.compile(
+    r'(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\'|(\d{1,6}))\s*:\s*(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\')')
+RE_NEXT_BUILDID = re.compile(r'"buildId"\s*:\s*"([\w\-]{1,60})"')
+
+# Files that enumerate everything an app can load, including routes never visited.
+MANIFEST_PATHS = [
+    "/asset-manifest.json", "/build-manifest.json", "/manifest.json",
+    "/static/asset-manifest.json", "/static/js/manifest.json", "/assets/manifest.json",
+    "/precache-manifest.js", "/sw.js", "/service-worker.js", "/serviceworker.js",
+    "/mix-manifest.json", "/rev-manifest.json", "/webpack-assets.json",
+    "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
+]
+
+
+def guess_kind(url, ctype=""):
+    p = urlparse(url).path.lower() if "://" in url else url.lower()
+    ctype = (ctype or "").lower()
+    if p.endswith(".map") or "sourcemap" in ctype:
+        return "map"
+    if p.endswith((".js", ".mjs", ".cjs", ".jsx")) or "javascript" in ctype or "ecmascript" in ctype:
+        return "js"
+    if p.endswith(".css") or "text/css" in ctype:
+        return "css"
+    if p.endswith(".json") or "application/json" in ctype:
+        return "json"
+    if p.endswith((".html", ".htm", "/")) or "text/html" in ctype or p == "":
+        return "html"
+    return "other"
+
+
+def extract_links(body, kind, crawl_pages=True):
+    links = set()
+    if not body:
+        return links
+    if kind == "html":
+        for m in RE_SCRIPT_SRC.finditer(body):
+            links.add(m.group(2))
+        for m in RE_LINK_HREF.finditer(body):
+            links.add(m.group(2))
+        if crawl_pages:
+            for m in RE_A_HREF.finditer(body):
+                links.add(m.group(2))
+    if kind in ("js", "html", "json", "map"):
+        for rx in (RE_ES_IMPORT, RE_EXPORT_FROM, RE_DYN_IMPORT, RE_REQUIRE,
+                   RE_IMPORTSCRIPTS, RE_WORKER):
+            for m in rx.finditer(body):
+                t = m.group(1)
+                if t.startswith((".", "/", "http:", "https:", "//")) or t.endswith((".js", ".mjs", ".css")):
+                    links.add(t)
+        for m in RE_STR_ASSET.finditer(body):
+            if not m.group(1).startswith("data:"):
+                links.add(m.group(1))
+    if kind == "css":
+        for m in RE_CSS_URL.finditer(body):
+            if m.group(1).lower().endswith((".js", ".css", ".json")):
+                links.add(m.group(1))
+    m = core.RE_SOURCEMAP.search(body)
+    if m and not m.group(1).startswith("data:"):
+        links.add(m.group(1))
+    return links
+
+
+def extract_manifest_assets(body):
+    """Asset paths from an asset-manifest, precache manifest or service worker."""
+    out = set()
+    if not body:
+        return out
+    try:
+        data = json.loads(body)
+        stack = [data]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+            elif isinstance(cur, str) and re.search(r'\.(?:m?js|css|json|map)(?:\?|$)', cur, re.I):
+                out.add(cur)
+    except Exception:
+        pass
+    for m in re.finditer(r'["\']([^"\']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"\']{0,80})?)["\']', body):
+        out.add(m.group(1))
+    return out
+
+
+def guess_webpack_chunks(body, base_url, limit=500):
+    """Rebuild lazily loaded chunk URLs from the webpack runtime's id->name/hash maps."""
+    cands = set()
+    if not body or ("webpack" not in body and "__webpack_require__" not in body):
+        return cands
+    pubs = set(m.group(1) for m in RE_PUBLIC_PATH.finditer(body))
+    pubs.add("/")
+    maps = []
+    for m in RE_MAP_LITERAL.finditer(body):
+        pairs = {}
+        for pm in RE_MAP_PAIR.finditer(m.group(1)):
+            k = pm.group(1) or pm.group(2) or pm.group(3)
+            v = pm.group(4) or pm.group(5)
+            if k is not None and v is not None:
+                pairs[k] = v
+        if 2 <= len(pairs) <= 600:
+            maps.append(pairs)
+    for pub in list(pubs)[:4]:
+        for pairs in maps:
+            vals = list(pairs.values())
+            hashish = sum(1 for v in vals if re.fullmatch(r'[0-9a-f]{8,32}', v)) > len(vals) * 0.6
+            for k, v in pairs.items():
+                if hashish:
+                    cands.add(urljoin(base_url, pub + "%s.%s.js" % (k, v)))
+                    cands.add(urljoin(base_url, pub + "static/js/%s.%s.chunk.js" % (k, v)))
+                elif v.lower().endswith((".js", ".mjs")):
+                    cands.add(urljoin(base_url, pub + v))
+                else:
+                    cands.add(urljoin(base_url, pub + v + ".js"))
+                    cands.add(urljoin(base_url, pub + "js/" + v + ".js"))
+        for a in maps:
+            for b in maps:
+                if a is b:
+                    continue
+                shared = set(a) & set(b)
+                if len(shared) < 2:
+                    continue
+                for k in list(shared)[:200]:
+                    if re.fullmatch(r'[0-9a-f]{8,32}', b[k]) and not re.fullmatch(r'[0-9a-f]{8,32}', a[k]):
+                        cands.add(urljoin(base_url, pub + "static/js/%s.%s.chunk.js" % (a[k], b[k])))
+                        cands.add(urljoin(base_url, pub + "%s.%s.js" % (a[k], b[k])))
+    return set(list(cands)[:limit])
+
+
+# --------------------------------------------------------------------------- fetching
+class Fetcher:
+    def __init__(self, args):
+        self.args = args
+        headers = {"User-Agent": args.user_agent, "Accept": "*/*",
+                   "Accept-Language": "en-US,en;q=0.9",
+                   # keep bodies greppable; a brotli body would be binary noise
+                   "Accept-Encoding": "gzip, deflate"}
+        for h in args.header or []:
+            if ":" in h:
+                k, v = h.split(":", 1)
+                headers[k.strip()] = v.strip()
+        if args.cookie:
+            headers["Cookie"] = args.cookie
+        self.headers = headers
+        if HAVE_REQUESTS:
+            self.s = requests.Session()
+            self.s.headers.update(headers)
+            self.s.verify = args.verify
+            if args.proxy:
+                self.s.proxies = {"http": args.proxy, "https": args.proxy}
+
+    def get(self, url):
+        """Returns (status, headers, body, final_url, hops).
+
+        hops is the redirect chain as [(url, status, headers, body), ...] for every
+        intermediate response. requests swallows those bodies into r.history and the
+        previous version threw them away - an SSO interstitial or a framework's
+        "loading" page carries its own scripts and must be fingerprinted too.
+        """
+        if self.args.delay:
+            time.sleep(self.args.delay)
+        hops = []
+        try:
+            if HAVE_REQUESTS:
+                r = self.s.get(url, timeout=self.args.timeout, allow_redirects=True, stream=True)
+                for h in r.history:
+                    try:
+                        hops.append((str(h.url), h.status_code,
+                                     {k.lower(): v for k, v in h.headers.items()},
+                                     h.text if h.content else ""))
+                    except Exception:
+                        pass
+                raw = r.raw.read(self.args.max_size + 1, decode_content=True)
+                return (r.status_code, {k.lower(): v for k, v in r.headers.items()},
+                        raw.decode(r.encoding or "utf-8", "replace"), str(r.url), hops)
+            ctx = ssl.create_default_context()
+            if not self.args.verify:
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+            req = urllib.request.Request(url, headers=self.headers)
+            with urllib.request.urlopen(req, timeout=self.args.timeout, context=ctx) as resp:
+                raw = resp.read(self.args.max_size + 1)
+                return (resp.status, {k.lower(): v for k, v in resp.headers.items()},
+                        raw.decode("utf-8", "replace"), resp.geturl(), hops)
+        except Exception as exc:
+            if self.args.verbose:
+                log("[!] fetch failed  %s  (%s)" % (url, exc))
+            return 0, {}, "", url, hops
+
+
+# --------------------------------------------------------------------------- scanner
+class Scanner:
+    def __init__(self, args):
+        self.args = args
+        self.fetcher = Fetcher(args) if not args.dir else None
+        self.retire = None
+        self.vulndb = core.VulnStore()
+        self.findings = {}
+        self.assets = []
+        self.seen = set()
+        self.specifiers = set()
+        self.grep_hits = []
+        self.redirects = []
+        self.truncated = False
+        self.scopes = set()
+        self.lock = threading.Lock()
+        self.grep_rx = re.compile(args.grep, re.I) if args.grep else None
+
+    # -- bookkeeping ---------------------------------------------------------
+    def add(self, findings, origin="static"):
+        if not findings:
+            return
+        with self.lock:
+            for f in findings:
+                f["origin"] = f.get("origin", origin)
+                if len(self.vulndb) and f["version"] and not f["vulns"]:
+                    f["vulns"] = self.vulndb.vulns_for(f["component"], f["version"])
+                key = (f["component"].lower(), f["version"], f["file"], f["line"],
+                       f["col"], f["method"])
+                self.findings.setdefault(key, f)
+
+    def in_scope(self, url):
+        if self.args.all_domains:
+            return True
+        try:
+            host = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+        except Exception:
+            return False
+        if not host:
+            return True
+        for pat in self.args.allow_domain or []:
+            if re.search(pat, host):
+                return True
+        parts = host.split(".")
+        return (".".join(parts[-2:]) if len(parts) >= 2 else host) in self.scopes
+
+    def should_fetch(self, url, kind):
+        if url in self.seen:
+            return False
+        # Budget counts files actually PROCESSED, not URLs queued: probe and chunk
+        # guesses used to burn the whole budget on 404s before the real bundles
+        # were reached, which made runs nondeterministic.
+        if len(self.assets) >= self.args.max_files:
+            self.truncated = True
+            return False
+        if len(self.seen) >= self.args.max_files * 10:
+            self.truncated = True
+            return False
+        if url.startswith(("data:", "javascript:", "mailto:", "blob:", "#")):
+            return False
+        if url.split("?")[0].lower().endswith(SKIP_EXT):
+            return False
+        if kind in ("js", "css", "map", "json"):
+            return True                       # assets: allow CDNs, that is the point
+        return self.in_scope(url)
+
+    # -- run -----------------------------------------------------------------
+    def run(self):
+        if self.args.retire_db:
+            try:
+                self.retire = core.RetireDB(self.args.retire_db)
+                self.vulndb.add("retire", self.retire)
+                print("[*] retire.js DB: %s (%d entries)"
+                      % (self.args.retire_db, len(self.retire.data)))
+            except Exception as exc:
+                print("[!] could not load retire DB %s: %s" % (self.args.retire_db, exc))
+        if self.args.osv:
+            try:
+                db = core.OsvDB(self.args.osv)
+                if db.count:
+                    self.vulndb.add("osv", db)
+                print("[*] OSV data: %s (%d npm package records)" % (self.args.osv, db.count))
+            except Exception as exc:
+                print("[!] could not load OSV data %s: %s" % (self.args.osv, exc))
+        if self.args.snyk:
+            try:
+                db = core.SnykDB(self.args.snyk)
+                if db.count:
+                    self.vulndb.add("snyk", db)
+                print("[*] Snyk data: %s (%d records)" % (self.args.snyk, db.count))
+            except Exception as exc:
+                print("[!] could not load Snyk data %s: %s" % (self.args.snyk, exc))
+        if self.args.signatures:
+            added, err = core.load_extra_signatures(self.args.signatures)
+            print("[*] extra signatures: %s" % (err or "%d loaded" % added))
+
+        browser_seeds = []
+        if self.args.browser_json:
+            browser_seeds = self.load_browser_json()
+        if self.args.dir:
+            self.run_local()
+            return
+
+        seeds = []
+        for u in self.args.url or []:
+            if not u.startswith("http"):
+                u = "https://" + u
+            seeds.append(u)
+        if self.args.urls_file:
+            try:
+                with io.open(self.args.urls_file, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#"):
+                            seeds.append(line)
+            except Exception as exc:
+                print("[!] --urls-file: %s" % exc)
+        seeds.extend(browser_seeds)
+
+        for u in seeds:
+            self.note_scope(u)
+
+        if self.args.manifests and seeds:
+            base = seeds[0]
+            root = "%s://%s" % (urlparse(base).scheme, urlparse(base).netloc)
+            for p in MANIFEST_PATHS:
+                seeds.append(root + p)
+
+        if self.args.har:
+            for url, body, ctype in self.load_har(self.args.har):
+                self.note_scope(url)
+                if body:
+                    self.seen.add(url)
+                    self.process(url, guess_kind(url, ctype), body, {}, 0)
+                else:
+                    seeds.append(url)
+
+        queue = []
+        for u in seeds:
+            u = urldefrag(u)[0]
+            if u.startswith("http") and u not in self.seen:
+                self.seen.add(u)
+                queue.append((u, 0))
+        if not queue:
+            print("[!] nothing to crawl (no reachable seed URLs)")
+            return
+        print("[*] %d seed URLs" % len(queue))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=self.args.threads) as pool:
+            level = queue
+            while level:
+                futures = [pool.submit(self.fetch_and_process, u, d) for u, d in level]
+                nxt = []
+                for fut in concurrent.futures.as_completed(futures):
+                    try:
+                        nxt.extend(fut.result() or [])
+                    except Exception as exc:
+                        log("[!] worker error: %s" % exc)
+                level = []
+                with self.lock:
+                    for u, d in nxt:
+                        if d > self.args.depth and guess_kind(u) == "html":
+                            continue
+                        if u not in self.seen and len(self.seen) < self.args.max_files * 10:
+                            self.seen.add(u)
+                            level.append((u, d))
+
+    def load_browser_json(self):
+        """Runtime components and the real resource list captured in the browser."""
+        try:
+            with io.open(self.args.browser_json, encoding="utf-8", errors="replace") as f:
+                data = json.load(f)
+        except Exception as exc:
+            print("[!] --browser-json %s: %s" % (self.args.browser_json, exc))
+            return []
+        findings, urls = core.detect_browser_json(data)
+        self.add(findings, origin="browser")
+        print("[*] browser JSON: %d runtime components, %d resource URLs seeded"
+              % (len(findings), len(urls)))
+        return urls
+
+    def load_har(self, path):
+        out = []
+        try:
+            with io.open(path, encoding="utf-8", errors="replace") as f:
+                har = json.load(f)
+        except Exception as exc:
+            print("[!] --har %s: %s" % (path, exc))
+            return out
+        for e in har.get("log", {}).get("entries", []):
+            url = e.get("request", {}).get("url", "")
+            content = (e.get("response", {}) or {}).get("content", {}) or {}
+            text = content.get("text", "") or ""
+            if content.get("encoding") == "base64" and text:
+                try:
+                    text = base64.b64decode(text).decode("utf-8", "replace")
+                except Exception:
+                    text = ""
+            if url:
+                out.append((url, text, content.get("mimeType", "")))
+        print("[*] HAR: %d entries (%d with cached bodies)"
+              % (len(out), sum(1 for _, b, _ in out if b)))
+        return out
+
+    def note_scope(self, url):
+        """Add a URL's registrable domain to the crawl scope."""
+        try:
+            host = urlparse(url).netloc.split(":")[0].lower()
+            if not host:
+                return None
+            parts = host.split(".")
+            reg = ".".join(parts[-2:]) if len(parts) >= 2 else host
+            with self.lock:
+                new = reg not in self.scopes
+                self.scopes.add(reg)
+            return reg if new else None
+        except Exception:
+            return None
+
+    def fetch_and_process(self, url, depth):
+        status, headers, body, final, hops = self.fetcher.get(url)
+        if status == 0:
+            return []
+        out = []
+
+        # Every hop of the redirect chain is a page in its own right. An SSO or
+        # consent interstitial loads its own scripts, and those libraries are part
+        # of the app's attack surface even though the browser leaves the page in
+        # milliseconds.
+        for hop_url, hop_status, hop_headers, hop_body in hops:
+            self.add(core.detect_headers(hop_url, hop_headers))
+            with self.lock:
+                self.redirects.append((hop_url, hop_status, final))
+            if hop_body and hop_body.strip():
+                hop_key = hop_url + "#hop"
+                with self.lock:
+                    seen_hop = hop_key in self.seen
+                    self.seen.add(hop_key)
+                if not seen_hop:
+                    if self.args.verbose:
+                        log("[>] %d hop    %s" % (hop_status, hop_url))
+                    out.extend(self.process(hop_url,
+                                            guess_kind(hop_url, hop_headers.get("content-type", "")),
+                                            hop_body, hop_headers, depth))
+
+        if final != url:
+            # A redirect that lands on another domain (app.tld -> sso.idp.com) used
+            # to fall outside scope, so its pages were never crawled.
+            moved = self.note_scope(final)
+            if moved and self.args.follow_redirect_scope:
+                log("[*] redirect widened scope to %s (%s -> %s)" % (moved, url, final))
+            with self.lock:
+                self.redirects.append((url, status, final))
+
+        self.add(core.detect_headers(final, headers))
+        if status >= 400 or not body:
+            return out
+        out.extend(self.process(final, guess_kind(final, headers.get("content-type", "")),
+                                body, headers, depth))
+        return out
+
+    def process(self, url, kind, body, headers, depth):
+        """Fingerprint one response and return [(url, depth)] of new links."""
+        sha1 = hashlib.sha1(body.encode("utf-8", "replace")).hexdigest()
+        with self.lock:
+            self.assets.append((url, kind, len(body), sha1))
+        if self.args.verbose:
+            log("[+] %-4s %9s  %s" % (kind, "%d B" % len(body), url))
+
+        if self.grep_rx:
+            for gm in list(self.grep_rx.finditer(body))[:20]:
+                ln, col = core.line_col(body, gm.start())
+                with self.lock:
+                    self.grep_hits.append((url, ln, col, core.snippet(body, gm.start())))
+
+        self.add(core.detect_path(url))
+        is_map = kind == "map" or body.lstrip()[:14].startswith('{"version":3')
+        if is_map:
+            maps, sources = core.detect_sourcemap(body, url)
+            self.add(maps)
+            for name, text in sources:
+                label = "%s -> %s" % (url, name)
+                self.add(core.detect(text, label, do_presence=False,
+                                     scan_limit=self.args.scan_bytes))
+                if self.retire:
+                    self.add(self.retire.scan(label, text))
+        else:
+            self.add(core.detect(body, url, scan_limit=self.args.scan_bytes))
+            if self.retire:
+                self.add(self.retire.scan(url, body, sha1))
+            if kind == "html":
+                self.add(core.detect_html_extras(body, url))
+                idx_done = False
+                for i, m in enumerate(RE_SCRIPT_BLOCK.finditer(body)):
+                    inline = m.group(2)
+                    if len(inline.strip()) <= 40:
+                        continue
+                    if not idx_done:
+                        idx_done = True
+                    base_line = core.line_col(body, m.start(2))[0]
+                    for f in core.detect(inline, "%s [inline script #%d]" % (url, i + 1)):
+                        f["line"] += base_line - 1
+                        self.add([f])
+
+        if self.args.dir:
+            return []
+
+        out = []
+        links = extract_links(body, kind, self.args.crawl_pages)
+
+        # Client-side redirects: meta refresh and JS location assignments. No HTTP
+        # client follows these, so without this the crawl stops at a one-line
+        # "redirecting..." page and never reaches the real application.
+        if kind in ("html", "js") and self.args.follow_client_redirects:
+            for raw in core.extract_redirects(body):
+                try:
+                    target = urldefrag(urljoin(url, raw))[0]
+                except Exception:
+                    continue
+                if not target.startswith("http") or target == url:
+                    continue
+                with self.lock:
+                    self.redirects.append((url, "client", target))
+                moved = self.note_scope(target)
+                if moved:
+                    log("[*] client-side redirect widened scope to %s (%s -> %s)"
+                        % (moved, url, target))
+                if self.args.verbose:
+                    log("[>] client redirect  %s -> %s" % (url, target))
+                links.add(target)
+
+        if kind == "json" or url.split("?")[0].endswith(("manifest.json", "sw.js",
+                                                         "service-worker.js")):
+            links |= extract_manifest_assets(body)
+        if self.args.guess_chunks and kind == "js":
+            links |= guess_webpack_chunks(body, url)
+        m = RE_NEXT_BUILDID.search(body)
+        if m:
+            root = "%s://%s" % (urlparse(url).scheme, urlparse(url).netloc)
+            for suffix in ("_buildManifest.js", "_ssgManifest.js"):
+                links.add("%s/_next/static/%s/%s" % (root, m.group(1), suffix))
+
+        for raw in links:
+            raw = (raw or "").strip()
+            if not raw or raw.startswith(("data:", "javascript:", "mailto:", "#", "blob:")):
+                continue
+            try:
+                u = urldefrag(urljoin(url, raw))[0]
+            except Exception:
+                continue
+            if not u.startswith("http"):
+                continue
+            k = guess_kind(u)
+            if k == "other" and not self.args.crawl_pages:
+                continue
+            if self.should_fetch(u, k):
+                out.append((u, depth + 1))
+            if k == "js" and self.args.probe_maps:
+                mu = u.split("?")[0] + ".map"
+                if self.should_fetch(mu, "map"):
+                    out.append((mu, depth + 1))
+        if kind == "js" and self.args.probe_maps:
+            mu = url.split("?")[0] + ".map"
+            if self.should_fetch(mu, "map"):
+                out.append((mu, depth + 1))
+        return out
+
+    def run_local(self):
+        root = os.path.abspath(self.args.dir)
+        if not os.path.isdir(root):
+            print("[!] not a directory: %s" % root)
+            return
+        count = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in (".git", ".svn")]
+            for fn in filenames:
+                if not fn.lower().endswith(TEXT_EXT):
+                    continue
+                p = os.path.join(dirpath, fn)
+                try:
+                    if os.path.getsize(p) > self.args.max_size:
+                        continue
+                    with io.open(p, encoding="utf-8", errors="replace") as f:
+                        body = f.read()
+                except Exception:
+                    continue
+                rel = os.path.relpath(p, root)
+                self.seen.add(rel)
+                self.process(rel, guess_kind(fn), body, {}, 0)
+                count += 1
+        print("[*] local scan: %d files read under %s" % (count, root))
+
+
+# --------------------------------------------------------------------------- output
+def term_width(default=120):
+    try:
+        return max(96, min(shutil.get_terminal_size((default, 24)).columns, 170))
+    except Exception:
+        return default
+
+
+def write_outputs(rows, sc, args):
+    if args.json:
+        payload = {"tool": "jsinv", "core_version": core.__version__,
+                   "generated": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                   "target": args.url or [args.dir or args.har or args.browser_json],
+                   "files_processed": len(sc.assets),
+                   "redirect_chains": [{"from": a, "status": b, "to": c}
+                                       for a, b, c in sc.redirects],
+                   "components": core.rows_to_json(rows),
+                   "files": [{"url": a[0], "kind": a[1], "bytes": a[2], "sha1": a[3]}
+                             for a in sc.assets]}
+        with io.open(args.json, "w", encoding="utf-8") as f:
+            f.write(json.dumps(payload, indent=2, default=str))
+        print("[*] JSON     -> %s" % args.json)
+    if args.csv:
+        with open(args.csv, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            for row in core.csv_rows(rows):
+                w.writerow(row)
+        print("[*] CSV      -> %s" % args.csv)
+    if args.md:
+        target = ", ".join(args.url) if args.url else (args.dir or args.har or
+                                                       args.browser_json or "-")
+        meta = [("Target", target),
+                ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
+                ("Files analysed", str(len(sc.assets)))]
+        with io.open(args.md, "w", encoding="utf-8") as f:
+            f.write(core.render_markdown(rows, meta, args.max_locations,
+                                         not args.no_appendix, args.full_paths))
+        print("[*] Markdown -> %s" % args.md)
+
+
+# --------------------------------------------------------------------------- cli
+def app_dir():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def find_retire_db():
+    for d in (os.getcwd(), app_dir(), os.path.join(app_dir(), "data")):
+        for n in ("jsrepository-v2.json", "jsrepository.json", "jsrepository-v3.json"):
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
+def ask(prompt):
+    sys.stdout.write(prompt)
+    sys.stdout.flush()
+    return (sys.stdin.readline() or "").strip()
+
+
+def prompt_args(ap):
+    print("=" * 70)
+    print(" JS Component Inventory - interactive mode")
+    print(" (run with --help for the full command line)")
+    print("=" * 70)
+    target = ""
+    while not target:
+        target = ask("Target URL (e.g. https://app.target.tld/): ")
+    argv = ["-u", target]
+    proxy = ask("Proxy [blank = none, 'b' = Burp on 127.0.0.1:8080]: ")
+    if proxy.lower() == "b":
+        argv += ["--proxy", "http://127.0.0.1:8080"]
+    elif proxy:
+        argv += ["--proxy", proxy]
+    cookie = ask("Cookie header [blank = unauthenticated]: ")
+    if cookie:
+        argv += ["--cookie", cookie]
+    bj = ask("Path to browser JSON from jsinv-collect.js [blank = none]: ")
+    if bj:
+        argv += ["--browser-json", bj]
+    base = ask("Output name [default: inventory]: ") or "inventory"
+    argv += ["--md", base + ".md", "--csv", base + ".csv", "--json", base + ".json",
+             "--log", base + "-crawl.log"]
+    if ask("Guess lazily loaded webpack chunks? [y/N]: ").lower() == "y":
+        argv.append("--guess-chunks")
+    print("")
+    return ap.parse_args(argv)
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(
+        description="Recursive client-side component inventory with versions and line numbers.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Only use against systems you are authorised to test.")
+    src = ap.add_argument_group("input (combine freely)")
+    src.add_argument("-u", "--url", action="append", help="target URL (repeatable)")
+    src.add_argument("--urls-file", help="file with one URL per line")
+    src.add_argument("-d", "--dir", help="scan a local directory instead of crawling")
+    src.add_argument("--har", help="HAR export from Burp/Chrome; uses captured bodies")
+    src.add_argument("--browser-json", metavar="FILE",
+                     help="output of jsinv-collect.js: merges runtime-only versions and "
+                          "seeds every resource the browser actually fetched")
+
+    net = ap.add_argument_group("http")
+    net.add_argument("-H", "--header", action="append", help='e.g. -H "Cookie: a=b"')
+    net.add_argument("--cookie", help="Cookie header value")
+    net.add_argument("--proxy", help="e.g. http://127.0.0.1:8080 (Burp)")
+    net.add_argument("--verify", action="store_true", help="verify TLS (default: off)")
+    net.add_argument("--user-agent", default=DEFAULT_UA)
+    net.add_argument("--timeout", type=float, default=20)
+    net.add_argument("--threads", type=int, default=10)
+    net.add_argument("--delay", type=float, default=0, help="seconds between requests per worker")
+
+    cr = ap.add_argument_group("crawl")
+    cr.add_argument("--depth", type=int, default=3, help="max HTML crawl depth (default 3)")
+    cr.add_argument("--max-files", type=int, default=1500, help="cap on files ANALYSED")
+    cr.add_argument("--max-size", type=int, default=12 * 1024 * 1024)
+    cr.add_argument("--all-domains", action="store_true")
+    cr.add_argument("--allow-domain", action="append", help="extra in-scope host regex")
+    cr.add_argument("--no-crawl-pages", dest="crawl_pages", action="store_false",
+                    help="assets only, do not follow <a href>")
+    cr.add_argument("--no-probe-maps", dest="probe_maps", action="store_false",
+                    help="do not blind-probe <file>.js.map")
+    cr.add_argument("--no-manifests", dest="manifests", action="store_false",
+                    help="do not probe asset manifests and service workers")
+    cr.add_argument("--no-client-redirects", dest="follow_client_redirects",
+                    action="store_false",
+                    help="do not follow meta-refresh / JS location redirects")
+    cr.add_argument("--no-redirect-scope", dest="follow_redirect_scope",
+                    action="store_false",
+                    help="do not widen crawl scope to hosts reached via redirect "
+                         "(by default a redirect target becomes in scope, which is "
+                         "what you want for SSO/login flows)")
+    cr.add_argument("--guess-chunks", action="store_true",
+                    help="reconstruct lazily loaded webpack chunk URLs (noisy: many 404s)")
+
+    det = ap.add_argument_group("detection / output")
+    det.add_argument("--retire-db", help="retire.js jsrepository JSON (adds CVE mapping)")
+    det.add_argument("--osv", metavar="PATH",
+                     help="OSV.dev data: a directory of advisory JSON, an all.zip, or a "
+                          "single file. Free and bulk-downloadable: curl -sO https://"
+                          "osv-vulnerabilities.storage.googleapis.com/npm/all.zip")
+    det.add_argument("--snyk", metavar="FILE",
+                     help="Snyk JSON you generate yourself (`snyk test --json`, an API "
+                          "response, or a {package: [vulns]} map). Snyk's database is "
+                          "proprietary so none ships with this tool")
+    det.add_argument("--signatures", help="extra signature pack (JSON)")
+    det.add_argument("--scan-bytes", type=int, default=core.DEFAULT_SCAN_LIMIT,
+                     help="max bytes per file fed to the regexes")
+    det.add_argument("--min-confidence", choices=["low", "medium", "high"], default="low")
+    det.add_argument("--only-versioned", action="store_true")
+    det.add_argument("--no-collapse", action="store_true",
+                     help="keep version-less rows even when versioned elsewhere")
+    det.add_argument("--full-paths", action="store_true")
+    det.add_argument("--no-appendix", action="store_true", help="markdown: no evidence section")
+    det.add_argument("--max-locations", type=int, default=5)
+    det.add_argument("--grep", metavar="REGEX",
+                     help="also report raw regex matches with file:line:col - use this to "
+                          "find evidence for a component the signatures miss")
+    det.add_argument("--fast", action="store_true",
+                     help="speed preset: smaller scan window, medium confidence floor")
+    det.add_argument("--json"), det.add_argument("--csv"), det.add_argument("--md")
+    det.add_argument("--log", help="write the -v crawl trace here instead of stderr")
+    det.add_argument("-v", "--verbose", action="store_true")
+    det.add_argument("--selftest", action="store_true",
+                     help="run the built-in detection regression suite and exit")
+    return ap
+
+
+def main():
+    global LOG_FH
+    ap = build_parser()
+
+    if "--selftest" in sys.argv:
+        ok, bad, report = run_selftest_cli()
+        print("\n".join(report))
+        return 1 if bad else 0
+
+    if len(sys.argv) == 1 and sys.stdin is not None and sys.stdin.isatty():
+        args = prompt_args(ap)
+    else:
+        args = ap.parse_args()
+
+    if not (args.url or args.urls_file or args.dir or args.har or args.browser_json):
+        ap.error("provide -u/--url, --urls-file, -d/--dir, --har or --browser-json")
+
+    if args.fast:
+        args.scan_bytes = min(args.scan_bytes, 1500000)
+        if args.min_confidence == "low":
+            args.min_confidence = "medium"
+    if not args.retire_db:
+        found = find_retire_db()
+        if found:
+            args.retire_db = found
+    if args.log:
+        LOG_FH = io.open(args.log, "w", encoding="utf-8")
+        args.verbose = True
+
+    t0 = time.time()
+    sc = Scanner(args)
+    try:
+        sc.run()
+    except KeyboardInterrupt:
+        print("\n[!] interrupted - reporting what was collected so far")
+
+    rows = core.consolidate(list(sc.findings.values()), collapse=not args.no_collapse)
+    rows = core.filter_rows(rows, args.min_confidence, args.only_versioned)
+    print(core.render_table(rows, term_width(), args.full_paths))
+
+    if sc.grep_hits:
+        w = term_width()
+        print("\n" + "=" * w)
+        print(" --grep MATCHES - %d" % len(sc.grep_hits))
+        print("=" * w)
+        for url, ln, col, ev in sc.grep_hits[:200]:
+            print(" %s:%d:%d" % (core.clean_cell(url, w - 20), ln, col))
+            print("     %s" % core.clean_cell(ev, w - 8))
+    elif args.grep:
+        print("\n[*] --grep: no matches for %r in %d files" % (args.grep, len(sc.assets)))
+
+    if sc.redirects:
+        w = term_width()
+        print("\n" + "=" * w)
+        print(" REDIRECT CHAINS - %d hop(s) observed and scanned" % len(sc.redirects))
+        print("=" * w)
+        shown = []
+        for src, status, dst in sc.redirects:
+            key = (src, dst)
+            if key in shown:
+                continue
+            shown.append(key)
+            print(" %-6s %s" % (status, core.clean_cell(src, w - 50)))
+            print("        -> %s" % core.clean_cell(dst, w - 12))
+            if len(shown) >= 40:
+                print("        ... %d more" % (len(sc.redirects) - 40))
+                break
+
+    if sc.truncated:
+        print("\n[!] --max-files (%d) reached: inventory is INCOMPLETE. Raise it."
+              % args.max_files)
+    if not rows and sc.assets:
+        print("\n[!] %d files analysed but no components identified. Try --min-confidence "
+              "low, and --grep <library> to check what the files actually contain."
+              % len(sc.assets))
+
+    print("\n[*] %d files analysed | %d raw findings | %d components | %.1fs"
+          % (len(sc.assets), len(sc.findings), len(rows), time.time() - t0))
+    write_outputs(rows, sc, args)
+    if LOG_FH:
+        LOG_FH.close()
+        print("[*] Crawl log -> %s" % args.log)
+    return 0
+
+
+def run_selftest_cli():
+    ok, bad, lines = core.run_selftest()
+    head = ["", "=" * 78, " DETECTION SELF-TEST  (jsinv_core %s)" % core.__version__,
+            " Every case here is a bug that was found and fixed; a failure is a regression.",
+            "=" * 78]
+    return ok, bad, head + lines
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    finally:
+        if getattr(sys, "frozen", False) and sys.stdin is not None and sys.stdin.isatty():
+            try:
+                sys.stdout.write("\nDone. Press Enter to close...")
+                sys.stdout.flush()
+                sys.stdin.readline()
+            except Exception:
+                pass

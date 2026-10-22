@@ -1,0 +1,246 @@
+// options.js - vulnerability databases, scanning settings, and the self-test.
+
+import { CORE_VERSION, SIGNATURES, MARKERS, PRESENCE } from "./rules.js";
+import { runSelftest } from "./selftest.js";
+import { readZipJson } from "./zip.js";
+import { OsvDB } from "./vulndb.js";
+import { api, ENGINE, hasHostAccess, requestHostAccess } from "./platform.js";
+
+const $ = (id) => document.getElementById(id);
+
+function say(el, text, isError = false) {
+  el.textContent = text;
+  el.classList.toggle("is-error", isError);
+}
+
+function renderDbState(info) {
+  for (const kind of ["retire", "osv", "snyk"]) {
+    const box = $(`db-${kind}`);
+    if (!box) continue;
+    const loaded = info.labels.includes(kind);
+    box.classList.toggle("is-loaded", loaded);
+    box.querySelector(".db-state").textContent = loaded
+      ? `loaded — ${info.counts[kind] || 0} records`
+      : "not loaded";
+  }
+}
+
+async function refreshDbState() {
+  const resp = await api.runtime.sendMessage({ type: "dbInfo" });
+  if (resp && resp.ok) renderDbState(resp.dbInfo);
+}
+
+function progressBar(show) {
+  let el = document.getElementById("dbprogress");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "dbprogress";
+    el.className = "progress";
+    el.innerHTML = "<span></span>";
+    $("dbmsg").parentNode.insertBefore(el, $("dbmsg"));
+  }
+  el.style.display = show ? "block" : "none";
+  return el.firstElementChild;
+}
+
+/** Collect OSV advisories from a .zip, a picked folder, or individual files. */
+async function readOsv(files, mode, onNote) {
+  const records = [];
+  let seenFiles = 0, skipped = 0;
+  const push = (data) => {
+    const list = Array.isArray(data) ? data
+      : (data && Array.isArray(data.vulns) ? data.vulns : [data]);
+    for (const rec of list) {
+      // Prune on the way in: the published records carry long markdown and other
+      // ecosystems, which would bloat storage and slow every worker wake-up.
+      const compact = OsvDB.compact(rec);
+      if (compact) records.push(compact);
+    }
+  };
+
+  if (mode === "zip") {
+    for await (const rec of readZipJson(files[0], (n) => onNote(`Reading archive… ${n} advisories`))) {
+      seenFiles++;
+      push(rec);
+    }
+    return { payload: records, note: `${seenFiles} advisories in ${files[0].name}` };
+  }
+
+  const json = files.filter((f) => f.name.toLowerCase().endsWith(".json"));
+  const total = json.length || files.length;
+  for (const file of json.length ? json : files) {
+    seenFiles++;
+    if (seenFiles % 200 === 0) onNote(`Reading… ${seenFiles} / ${total} files`, seenFiles / total);
+    try {
+      push(JSON.parse(await file.text()));
+    } catch {
+      skipped++;
+    }
+  }
+  return {
+    payload: records,
+    note: `${seenFiles} file(s)` + (skipped ? `, ${skipped} unreadable` : ""),
+  };
+}
+
+for (const input of document.querySelectorAll('input[type="file"]')) {
+  input.addEventListener("change", async () => {
+    const kind = input.dataset.kind;
+    const mode = input.dataset.mode || "files";
+    const files = [...input.files];
+    if (!files.length) return;
+
+    const bar = progressBar(true);
+    const note = (text, frac) => {
+      say($("dbmsg"), text);
+      if (frac != null) bar.style.width = `${Math.min(100, frac * 100)}%`;
+    };
+    note(mode === "zip" ? `Opening ${files[0].name}…` : `Reading ${files.length} file(s)…`, 0.05);
+
+    try {
+      let payload, detail;
+      if (kind === "osv") {
+        const r = await readOsv(files, mode, note);
+        payload = r.payload;
+        detail = r.note;
+        if (!payload.length) {
+          progressBar(false);
+          return say($("dbmsg"),
+            `No npm advisories found in ${detail}. OSV publishes one archive per ` +
+            `ecosystem — make sure this is the npm one.`, true);
+        }
+      } else {
+        payload = JSON.parse(await files[0].text());
+        detail = files[0].name;
+      }
+      note("Storing and re-scoring…", 0.9);
+      const resp = await api.runtime.sendMessage({ type: "loadDb", kind, payload });
+      progressBar(false);
+      if (resp && resp.ok) {
+        renderDbState(resp.dbInfo);
+        const count = resp.dbInfo.counts[kind] || 0;
+        say($("dbmsg"), count
+          ? `${kind} loaded: ${count} package records from ${detail}. ` +
+            `Everything already collected has been re-scored.`
+          : `${kind} parsed but held no usable npm records — check this is the right export.`,
+          !count);
+      } else {
+        say($("dbmsg"), `Could not store ${kind}: ${(resp && resp.error) || "unknown error"}`, true);
+      }
+    } catch (e) {
+      progressBar(false);
+      say($("dbmsg"), `Could not read ${kind}: ${e.message}`, true);
+    }
+    input.value = "";
+  });
+}
+
+for (const btn of document.querySelectorAll("button.clear")) {
+  btn.addEventListener("click", async () => {
+    const kind = btn.dataset.kind;
+    const resp = await api.runtime.sendMessage({ type: "clearDb", kind });
+    if (resp && resp.ok) {
+      renderDbState(resp.dbInfo);
+      say($("dbmsg"), `${kind} removed.`);
+    }
+  });
+}
+
+// ---------------------------------------------------------------- settings
+const BOOLS = ["autoScan", "fetchMaps", "probeManifests"];
+
+async function loadSettings() {
+  const resp = await api.runtime.sendMessage({ type: "getSettings" });
+  if (!resp || !resp.ok) return;
+  for (const k of BOOLS) $(k).checked = !!resp.settings[k];
+  $("scanLimit").value = resp.settings.scanLimit;
+}
+
+async function saveSettings() {
+  const settings = {};
+  for (const k of BOOLS) settings[k] = $(k).checked;
+  const n = parseInt($("scanLimit").value, 10);
+  if (!Number.isNaN(n) && n >= 100_000) settings.scanLimit = n;
+  const resp = await api.runtime.sendMessage({ type: "setSettings", settings });
+  say($("setmsg"), resp && resp.ok ? "Saved." : "Could not save.", !(resp && resp.ok));
+  setTimeout(() => say($("setmsg"), ""), 2500);
+}
+
+for (const k of BOOLS) $(k).addEventListener("change", saveSettings);
+$("scanLimit").addEventListener("change", saveSettings);
+
+// ---------------------------------------------------------------- engine
+// Firefox MV3 host permissions are opt-in and must be requested from a click.
+const grantBtn = $("grant");
+if (grantBtn) {
+  (async () => {
+    const ok = await hasHostAccess();
+    grantBtn.hidden = ok;
+    if (!ok) say($("setmsg"), "Site access has not been granted yet.", true);
+  })();
+  grantBtn.addEventListener("click", async () => {
+    const ok = await requestHostAccess();
+    grantBtn.hidden = ok;
+    say($("setmsg"), ok
+      ? "Site access granted. Reload the target page and scan again."
+      : "Site access was declined; the extension cannot fetch page assets.", !ok);
+  });
+}
+
+$("engine").textContent =
+  `core ${CORE_VERSION} · ${SIGNATURES.length} signatures · ${MARKERS.length} markers · ` +
+  `${PRESENCE.length} presence rules`;
+
+$("selftest").addEventListener("click", () => {
+  const { passed, failed, lines } = runSelftest();
+  const out = $("selftestOut");
+  out.hidden = false;
+  out.textContent = lines.join("\n") + "\n\n" + (failed
+    ? `${failed} REGRESSIONS — detection no longer matches the Python engine.`
+    : `All ${passed} checks pass. Detection matches jsinv.py --selftest exactly.`);
+});
+
+// Diagnostics: says plainly why a scan produced nothing, rather than leaving you
+// to guess. Mirrors the Burp extension's Diagnostics button.
+$("diag").addEventListener("click", async () => {
+  const out = $("selftestOut");
+  out.hidden = false;
+  out.textContent = "Collecting…";
+  const dbg = await api.runtime.sendMessage({ type: "getDebug" });
+  const settings = (await api.runtime.sendMessage({ type: "getSettings" })).settings;
+  const info = (await api.runtime.sendMessage({ type: "dbInfo" })).dbInfo;
+  const host = await hasHostAccess();
+  const lines = ["--- diagnostics ---",
+    `browser           : ${ENGINE}`,
+    `host access       : ${host ? "granted" : "NOT GRANTED - page assets cannot be fetched"}`,
+    `engine            : core ${CORE_VERSION}, ${SIGNATURES.length} signatures, ${MARKERS.length} markers`,
+    `databases         : ${info.labels.length
+      ? info.labels.map((l) => `${l} (${info.counts[l]})`).join(", ")
+      : "NONE LOADED - no severities will be shown"}`,
+    `auto scan         : ${settings.autoScan ? "on" : "OFF - only Rescan will scan"}`,
+    `fetch sourcemaps  : ${settings.fetchMaps ? "on" : "off"}`,
+    `probe manifests   : ${settings.probeManifests ? "on" : "off"}`,
+    `tabs tracked      : ${dbg.states.length}`, ""];
+  for (const st of dbg.states) {
+    lines.push(`tab ${st.id}  ${st.origin || "(no origin)"}`);
+    lines.push(`   findings=${st.findings} assets=${st.assets} urls seen=${st.seen} ` +
+               `redirects=${st.redirects}`);
+    for (const nav of st.navigations || []) lines.push(`   nav: ${nav}`);
+    if (!st.findings && st.assets) {
+      lines.push("   => files were analysed but nothing matched. Run the CLI with --grep " +
+                 "to see what they actually contain.");
+    }
+    if (!st.assets) {
+      lines.push("   => nothing analysed. Reload the page, or press Rescan in the panel.");
+    }
+  }
+  if (!dbg.states.length) {
+    lines.push("No tab has been scanned yet. Open the target, reload it, then come back.");
+  }
+  lines.push("", "--- recent network events seen by the extension ---");
+  lines.push(...(dbg.wrLog || []).slice(-25));
+  out.textContent = lines.join("\n");
+});
+
+refreshDbState();
+loadSettings();
