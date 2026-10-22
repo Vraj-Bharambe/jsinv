@@ -266,7 +266,7 @@ def build(target, out_dir):
         shutil.copytree(os.path.join(SRC, d), os.path.join(out_dir, d))
     if target == "firefox-classic":
         code, order = bundle(SRC, "background.js")
-        with open(os.path.join(out_dir, "background.bundle.js"), "w", encoding="utf-8") as f:
+        with open(os.path.join(out_dir, "background.bundle.js"), "w", encoding="utf-8", newline="\n") as f:
             f.write(code)
         # the module entry is unused here; drop it to avoid confusion
         os.remove(os.path.join(out_dir, "background.js"))
@@ -274,7 +274,7 @@ def build(target, out_dir):
     errs = check_manifest(manifest, target)
     if errs:
         raise SystemExit("ERROR: %s manifest is wrong:\n  - %s" % (target, "\n  - ".join(errs)))
-    with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
     return manifest

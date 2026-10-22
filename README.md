@@ -18,6 +18,8 @@ python3 jsinv.py --selftest        # verify the engine: 54 checks
 python3 build_ext.py               # build both browser extensions into dist/
 ```
 
+On Windows substitute `python` for `python3` throughout.
+
 ---
 
 ```
@@ -348,11 +350,16 @@ normal for production builds, not a failure.
 ## Development
 
 ```bash
-./check.sh            # everything: both engines, drift guard, lint, build, browser test
-./check.sh --quick    # skip the browser test
+./check.sh            # macOS / Linux / Git Bash
+.\check.ps1           # Windows PowerShell
 ```
 
-`check.sh` is exactly what CI runs. Run it before every commit.
+Same checks, same order, same exit code either way; `check.sh` is what CI runs.
+Add `--quick` (or `-Quick`) to skip the browser test. Run it before every commit.
+
+On Windows, use `python` rather than `python3` — that is what the python.org
+installer puts on PATH. If PowerShell blocks the script:
+`powershell -ExecutionPolicy Bypass -File .\check.ps1`.
 
 **Changing detection.** Edit `jsinv_core.py` and nothing else — it is the single
 source of truth. The CLI and the Burp extension import it directly; the browser
