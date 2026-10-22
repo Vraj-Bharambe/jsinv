@@ -53,6 +53,14 @@ jobs:
       - name: Extension portability lint and build
         run: python3 build_ext.py
 
+      - name: JavaScript parses
+        run: node tests/parse-check.mjs
+
+      - name: PowerShell runner has no parse-fatal constructs
+        # check.ps1 cannot run on the Linux runner, so lint what can be linted.
+        # A syntax error there means the whole script fails to load on Windows.
+        run: python3 tests/ps_lint.py
+
       - name: Python compiles (including the Jython extension)
         run: python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py
 

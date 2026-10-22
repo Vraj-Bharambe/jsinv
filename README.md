@@ -361,6 +361,16 @@ On Windows, use `python` rather than `python3` — that is what the python.org
 installer puts on PATH. If PowerShell blocks the script:
 `powershell -ExecutionPolicy Bypass -File .\check.ps1`.
 
+`check.ps1` is the only file CI cannot execute, so `tests/ps_lint.py` checks it
+for the handful of constructs that fail at *parse* time — a `;` inside a
+parenthesised expression, an unterminated string, unbalanced braces. That is a
+narrow check, not a parser: a clean result is not a guarantee, but a dirty one
+is always real. If you have `pwsh`, the genuine check is better:
+
+```powershell
+pwsh -NoProfile -Command "[void][System.Management.Automation.Language.Parser]::ParseFile('check.ps1',[ref]$null,[ref]$e); $e"
+```
+
 **Changing detection.** Edit `jsinv_core.py` and nothing else — it is the single
 source of truth. The CLI and the Burp extension import it directly; the browser
 extension's `rules.js` is *generated* from it:
