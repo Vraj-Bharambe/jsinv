@@ -23,8 +23,9 @@ ok()   { printf '   \033[32mok\033[0m   %s\n' "$1"; PASS=$((PASS+1)); }
 bad()  { printf '   \033[31mFAIL\033[0m %s\n' "$1"; FAIL=$((FAIL+1)); }
 
 step "1. Detection engine (Python)"
-if python3 jsinv.py --selftest > /tmp/jsinv-py.log 2>&1; then
-  ok "$(tail -1 /tmp/jsinv-py.log)"
+if python3 jsinv.py --selftest > /tmp/jsinv-py.log 2>&1 \
+   && grep -qE '^[0-9]+ passed' /tmp/jsinv-py.log; then
+  ok "$(grep -E '^[0-9]+ passed' /tmp/jsinv-py.log | tail -1)"
 else
   bad "python self-test"; tail -20 /tmp/jsinv-py.log
 fi
@@ -47,7 +48,14 @@ fi
 
 step "3. Detection engine (JavaScript) - must match Python exactly"
 if node jsinv-ext/selftest.js > /tmp/jsinv-js.log 2>&1; then
-  ok "$(tail -1 /tmp/jsinv-js.log)"
+  # Exit 0 is not enough: a cross-platform entry-point bug once made this run
+  # nothing at all and still succeed. Demand the summary line it must print.
+  if grep -qE '^[0-9]+ passed' /tmp/jsinv-js.log; then
+    ok "$(grep -E '^[0-9]+ passed' /tmp/jsinv-js.log | tail -1)"
+  else
+    bad "javascript self-test produced no summary - it exited 0 without running"
+    tail -10 /tmp/jsinv-js.log
+  fi
 else
   bad "javascript self-test"; tail -30 /tmp/jsinv-js.log
 fi

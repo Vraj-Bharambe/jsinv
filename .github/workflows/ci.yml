@@ -41,7 +41,11 @@ jobs:
           fi
 
       - name: JavaScript detection self-test
-        run: node jsinv-ext/selftest.js
+        # Exit 0 is not enough: a cross-platform entry-point bug once made this
+        # run nothing at all and still succeed. Demand the summary line.
+        run: |
+          node jsinv-ext/selftest.js | tee /tmp/js.log
+          grep -qE '^[0-9]+ passed' /tmp/js.log
 
       - name: Engines agree on the same number of checks
         run: |

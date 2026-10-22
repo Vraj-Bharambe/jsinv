@@ -3,6 +3,23 @@
 Notable changes per release. Dates are the tag date.
 
 ## [Unreleased]
+### Fixed
+- The JavaScript self-test never ran on Windows. Its entry-point check used
+  ``import.meta.url === `file://${process.argv[1]}` ``, which is POSIX-only: on
+  Windows `import.meta.url` is `file:///C:/...` while `argv[1]` is `C:\...`, so
+  the comparison never matched, the block never ran, and node exited 0 having
+  tested nothing. Now uses `pathToFileURL`.
+- `check.ps1` had a `;` inside a parenthesised expression, which PowerShell
+  rejects at parse time, so the whole script failed to load.
+- Generated files were written in Python text mode and came out CRLF on Windows,
+  which made the drift guard report `rules.js` stale on every run.
+
+### Added
+- `tests/ps_lint.py`, run by CI, checks `check.ps1` for parse-fatal constructs.
+  It is the one file no CI runner can execute.
+- Both runners and CI now require a self-test to print its summary line, not
+  merely exit 0 — a command that succeeds having done nothing is the failure
+  mode that hid the Windows bug.
 
 ## [2.1.0]
 ### Added
