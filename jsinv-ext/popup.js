@@ -202,6 +202,9 @@ function renderStatus() {
   if (state.runtimeSeen) bits.push("runtime read ok");
   else bits.push("no runtime read yet");
   if (state.scanning > 0) bits.push("scanning…");
+  // Say so rather than silently under-reporting: these are assets the extension
+  // declined to request because they sit outside the page's origin.
+  if (state.outOfScope > 0) bits.push(`${state.outOfScope} skipped, off-origin`);
   $("substatus").textContent = bits.join(" · ");
 
   const info = state.dbInfo || { labels: [], counts: {} };

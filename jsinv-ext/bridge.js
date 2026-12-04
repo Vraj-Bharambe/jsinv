@@ -4,8 +4,17 @@
 // but have no api.runtime access. This relays their findings to the service
 // worker, and relays rescan requests back.
 //
-// Only messages from this window carrying our marker are accepted, so page script
-// cannot use this channel to reach the extension.
+// TRUST BOUNDARY. This channel is NOT private to the extension, and an earlier
+// version of this comment wrongly claimed it was. ev.source === window is true
+// for the page's own scripts, and the __jsinv marker is a constant sitting in
+// the MAIN world where any page script can read it. A hostile page can therefore
+// post a forged "runtime" message and both invent components and choose URLs.
+//
+// That is unavoidable: MAIN-world code has no chrome.runtime, so postMessage is
+// the only way across. It is contained instead:
+//   - findings from here are tagged origin "runtime", so a reader can discount them
+//   - URLs from here go through analyzeDiscovered(), which applies the scope
+//     check, so a forged list cannot send an authenticated fetch off-origin
 
 (() => {
   "use strict";

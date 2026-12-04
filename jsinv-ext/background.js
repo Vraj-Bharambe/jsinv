@@ -32,6 +32,12 @@ const MANIFEST_PATHS = [
   "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
 ];
 const MAX_BODY = 12 * 1024 * 1024;
+// Parallel fetches for discovered assets. Chromium allows 6 per host anyway, so
+// going higher only queues them in the network stack.
+const FETCH_CONCURRENCY = 6;
+// Per-tab ceiling on raw findings. Without one a long session on a heavy SPA
+// grows the array, and the session-storage blob, without limit.
+const MAX_FINDINGS = 50_000;
 const RE_NEXT_BUILDID = /"buildId"\s*:\s*"([\w-]{1,60})"/;
 
 // ------------------------------------------------------------------ state
@@ -43,7 +49,58 @@ const wrLog = [];
 let settings = {
   autoScan: true, fetchMaps: true, probeManifests: true,
   minConfidence: "low", scanLimit: 4_000_000,
+  sameOriginOnly: true, allowHosts: "",
 };
+
+/**
+ * May the extension ORIGINATE a request to this URL?
+ *
+ * Only for URLs the extension discovered itself - manifest entries, blind .map
+ * probes, client-side redirect targets, the collector's script list. Traffic the
+ * browser already made is observed, not originated, and is always scanned.
+ *
+ * Without this the target decided where an authenticated scanner went: a page
+ * carrying location="https://elsewhere.tld/x.js" made the extension fetch that
+ * host with credentials, which on an engagement is a scope violation nobody
+ * authorised. The CLI has had --allow-domain since the start; this is the same
+ * rule, enforced in the same place.
+ */
+function inScope(url, state) {
+  if (!settings.sameOriginOnly) return true;
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+  if (!state.origin) return true;                 // origin not established yet
+  if (u.origin === state.origin) return true;
+  const host = u.hostname.toLowerCase();
+  for (const raw of String(settings.allowHosts || "").split(/[\s,]+/)) {
+    const s = raw.trim().toLowerCase().replace(/^\*\./, "");
+    if (s && (host === s || host.endsWith("." + s))) return true;
+  }
+  return false;
+}
+
+/** Scan a URL the extension discovered itself. Scope-checked; see inScope(). */
+async function analyzeDiscovered(tabId, url, depth = 0) {
+  const state = tabState(tabId);
+  if (!inScope(url, state)) {
+    state.outOfScope = (state.outOfScope || 0) + 1;
+    return;
+  }
+  await analyzeUrl(tabId, url, depth);
+}
+
+/** Run jobs with a small concurrency limit instead of strictly one at a time. */
+async function inBatches(items, limit, fn) {
+  const list = [...items];
+  while (list.length) {
+    await Promise.all(list.splice(0, limit).map((x) => fn(x)));
+  }
+}
 
 /** Record a committed document, ignoring a repeat of the same URL. */
 function noteNavigation(tabId, url) {
@@ -219,6 +276,13 @@ function kindOf(url, ctype = "") {
 function addFindings(state, findings, origin) {
   if (!findings || !findings.length) return;
   for (const f of findings) {
+    if (state.findings.length >= MAX_FINDINGS) {
+      if (!state.findingsCapped) {
+        state.findingsCapped = true;
+        state.errors.push(`findings capped at ${MAX_FINDINGS}; inventory is incomplete`);
+      }
+      return;
+    }
     f.origin = f.origin || origin;
     if (vulndb.size && f.version && (!f.vulns || !f.vulns.length)) {
       f.vulns = vulndb.vulnsFor(f.component, f.version);
@@ -247,6 +311,13 @@ async function analyzeUrl(tabId, url, depth = 0) {
     }
     const kind = kindOf(url, type);
     state.assets.push({ url, kind, bytes: body.length, status });
+    // R4: nothing fails silently. detect() cuts the text at scanLimit, so
+    // anything past that point is invisible unless the popup says so.
+    if (body.length > settings.scanLimit) {
+      state.errors.push(
+        `${url}: ${body.length} B, only the first ${settings.scanLimit} B scanned `
+        + "(raise the scan limit in Settings)");
+    }
 
     addFindings(state, detectPath(url), "static");
 
@@ -275,19 +346,22 @@ async function analyzeUrl(tabId, url, depth = 0) {
       const target = declared
         ? new URL(declared, url).href
         : url.split("?")[0] + ".map";
-      if (!state.seen.has(target)) await analyzeUrl(tabId, target, depth + 1);
+      if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
     }
 
     // manifests and service workers list assets the user never triggered
     if (kind === "json" || /sw\.js|service-worker|precache/i.test(url)) {
+      const targets = [];
       for (const asset of manifestAssets(body)) {
         try {
           const abs = new URL(asset, url).href;
-          if (ASSET_EXT.test(abs) && !state.seen.has(abs)) {
-            await analyzeUrl(tabId, abs, depth + 1);
-          }
+          if (ASSET_EXT.test(abs) && !state.seen.has(abs)) targets.push(abs);
         } catch { /* ignore malformed entries */ }
       }
+      // A manifest can list hundreds of chunks. One at a time made a scan take
+      // several times longer than the network required.
+      await inBatches(targets, FETCH_CONCURRENCY,
+        (abs) => analyzeDiscovered(tabId, abs, depth + 1));
     }
 
     // Next.js build manifest, from the buildId in __NEXT_DATA__
@@ -296,7 +370,7 @@ async function analyzeUrl(tabId, url, depth = 0) {
       const root = new URL(url).origin;
       for (const suffix of ["_buildManifest.js", "_ssgManifest.js"]) {
         const u = `${root}/_next/static/${nx[1]}/${suffix}`;
-        if (!state.seen.has(u)) await analyzeUrl(tabId, u, depth + 1);
+        if (!state.seen.has(u)) await analyzeDiscovered(tabId, u, depth + 1);
       }
     }
 
@@ -309,7 +383,9 @@ async function analyzeUrl(tabId, url, depth = 0) {
           noteRedirect(tabId, url, "client", target);
           // Follow it: no HTTP client does, so without this the scan stops at a
           // one-line "redirecting..." page and never reaches the real application.
-          if (!state.seen.has(target.split("#")[0])) await analyzeUrl(tabId, target, depth + 1);
+          if (!state.seen.has(target.split("#")[0])) {
+            await analyzeDiscovered(tabId, target, depth + 1);
+          }
         } catch { /* ignore */ }
       }
     }
@@ -339,31 +415,42 @@ function manifestAssets(body) {
 
 async function probeManifests(tabId, origin) {
   if (!settings.probeManifests || !origin) return;
-  for (const path of MANIFEST_PATHS) {
-    await analyzeUrl(tabId, origin + path, 1);
-  }
+  // 16 blind probes one after another cost 16 round trips before the badge
+  // could update. They are independent, so run them a few at a time.
+  await inBatches(MANIFEST_PATHS, FETCH_CONCURRENCY,
+    (path) => analyzeDiscovered(tabId, origin + path, 1));
 }
 
 // ------------------------------------------------------------------ persistence
 let persistTimer = null;
+// Every tab waiting to be written. A single pending tabId meant the timer only
+// ever wrote the FIRST tab that asked: with two tabs scanning, the second one's
+// calls returned early, were never rescheduled, and its findings vanished the
+// next time MV3 recycled the worker.
+const persistDirty = new Set();
 
 function persist(tabId) {
   // Coalesce writes: analysis fires many small updates and storage.session is
   // slower than the scan loop.
+  persistDirty.add(tabId);
   if (persistTimer) return Promise.resolve();
   persistTimer = setTimeout(async () => {
     persistTimer = null;
-    try {
-      const s = tabs.get(tabId);
-      if (!s) return;
-      await api.storage.session.set({
-        [`tab:${tabId}`]: {
-          origin: s.origin, findings: s.findings, assets: s.assets,
-          runtime: s.runtime, redirects: s.redirects, navigations: s.navigations || [],
-          errors: s.errors.slice(0, 20),
-        },
-      });
-    } catch { /* session storage is best-effort */ }
+    const due = [...persistDirty];
+    persistDirty.clear();
+    for (const id of due) {
+      try {
+        const s = tabs.get(id);
+        if (!s) continue;
+        await api.storage.session.set({
+          [`tab:${id}`]: {
+            origin: s.origin, findings: s.findings, assets: s.assets,
+            runtime: s.runtime, redirects: s.redirects, navigations: s.navigations || [],
+            errors: s.errors.slice(0, 20),
+          },
+        });
+      } catch { /* session storage is best-effort */ }
+    }
   }, 400);
   return Promise.resolve();
 }
@@ -389,17 +476,31 @@ async function restore(tabId) {
   }
 }
 
+const badgeTimers = new Map();
+
+/**
+ * Update the toolbar count.
+ *
+ * Debounced, because this used to run a full consolidate() after EVERY completed
+ * request: ~12 ms over 4,800 findings, repeated once per asset, which is seconds
+ * of pure rollup on a heavy page and grows as findings grow. It is a toolbar
+ * number, not a live readout, so a trailing update is plenty.
+ */
 function badge(tabId) {
-  const s = tabs.get(tabId);
-  if (!s) return;
-  const rows = consolidate(s.findings);
-  const vulnCount = rows.filter((r) => r.vulns.length).length;
-  const text = vulnCount ? String(vulnCount) : (rows.length ? String(rows.length) : "");
-  const color = vulnCount ? "#b3261e" : "#5f6368";
-  try {
-    api.action.setBadgeText({ tabId, text });
-    api.action.setBadgeBackgroundColor({ tabId, color });
-  } catch { /* tab may have closed */ }
+  if (badgeTimers.has(tabId)) return;
+  badgeTimers.set(tabId, setTimeout(() => {
+    badgeTimers.delete(tabId);
+    const s = tabs.get(tabId);
+    if (!s) return;
+    const rows = consolidate(s.findings);
+    const vulnCount = rows.filter((r) => r.vulns.length).length;
+    const text = vulnCount ? String(vulnCount) : (rows.length ? String(rows.length) : "");
+    const color = vulnCount ? "#b3261e" : "#5f6368";
+    try {
+      api.action.setBadgeText({ tabId, text });
+      api.action.setBadgeBackgroundColor({ tabId, color });
+    } catch { /* tab may have closed */ }
+  }, 300));
 }
 
 // ------------------------------------------------------------------ listeners
@@ -456,8 +557,10 @@ api.webRequest.onBeforeRedirect.addListener(
     wrLog.push(`redirect type=${details.type} tab=${details.tabId} ${details.statusCode} ${details.url} -> ${details.redirectUrl}`);
     if (wrLog.length > 200) wrLog.shift();
     if (details.tabId < 0) return;
-    const s = tabState(details.tabId);
-    s.redirects.push({ from: details.url, status: details.statusCode, to: details.redirectUrl });
+    // via noteRedirect, not a bare push: it drops the meaningless X -> X hops
+    // and caps the list, and a redirect loop on a half-broken SSO would
+    // otherwise append an entry per hop, for ever, into session storage.
+    noteRedirect(details.tabId, details.url, details.statusCode, details.redirectUrl);
     if (details.type === "main_frame" && settings.autoScan) {
       void analyzeUrl(details.tabId, details.url);
     }
@@ -510,9 +613,12 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         s.findings = s.findings.filter((f) => f.origin !== "runtime");
         addFindings(s, findings, "runtime");
         if (settings.autoScan) {
-          for (const u of urls) {
-            if (ASSET_EXT.test(u) && !s.seen.has(u.split("#")[0])) void analyzeUrl(tabId, u);
-          }
+          // This list arrives over the page-visible postMessage channel, so any
+          // script on the page can shape it. analyzeDiscovered applies the scope
+          // check, which is what stops a hostile page choosing where an
+          // authenticated scanner goes. See bridge.js.
+          const fresh = urls.filter((u) => ASSET_EXT.test(u) && !s.seen.has(u.split("#")[0]));
+          void inBatches(fresh, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
         }
         badge(tabId);
         await persist(tabId);
@@ -564,7 +670,7 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         return respond({
           ok: true, rows,
           assets: s.assets, redirects: s.redirects, navigations: s.navigations || [],
-          scanning: s.scanning,
+          scanning: s.scanning, outOfScope: s.outOfScope || 0,
           origin: s.origin, dbInfo, errors: s.errors.slice(0, 10),
           runtimeSeen: !!s.runtime, settings,
         });
@@ -592,16 +698,19 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
       }
 
       case "deepScan": {
-        // Re-probe manifests and re-fetch every asset the page reported, ignoring
-        // the seen-set. Finds chunks that only appear in a manifest.
+        // Re-probe manifests AND re-fetch every asset the page reported. The
+        // seen-set used to be refilled with exactly those assets first, which
+        // guaranteed every one of them was skipped: the button's headline job
+        // was a no-op and only new manifest chunks were ever scanned.
         const tabId = msg.tabId;
         const s = tabState(tabId);
-        s.seen = new Set(s.assets.map((a) => a.url.split("#")[0]));
+        const known = s.assets.map((a) => a.url);
+        s.seen = new Set();
         await probeManifests(tabId, s.origin);
+        await inBatches(known, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
         if (s.runtime) {
-          for (const u of s.runtime.scripts || []) {
-            if (ASSET_EXT.test(u)) await analyzeUrl(tabId, u);
-          }
+          const scripts = (s.runtime.scripts || []).filter((u) => ASSET_EXT.test(u));
+          await inBatches(scripts, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
         }
         badge(tabId);
         return respond({ ok: true, assets: s.assets.length });

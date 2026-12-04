@@ -200,7 +200,7 @@ Handled, in both the CLI and the extension:
 | HTTP 3xx chain | every intermediate response is fingerprinted, not just the final page |
 | `<meta http-equiv="refresh">` | followed (no HTTP client does this for you) |
 | `location = `, `location.href = `, `location.replace/assign()` | followed |
-| redirect to a different host (app.tld -> sso.idp.com) | that host is added to the crawl scope automatically |
+| redirect to a different host (app.tld -> sso.idp.com) | CLI: that host joins the crawl scope, unless `--no-redirect-scope`. Extension: the hop is recorded, and fetched only if the host is in scope |
 
 The Burp extension follows redirects manually because `makeHttpRequest()` does not
 follow 3xx at all - previously an active scan dead-ended on the first redirect with
@@ -210,8 +210,31 @@ The redirect chain is printed after the inventory, stored under `redirect_chains
 in the JSON output, and listed in the extension's Diagnostics.
 
 Opt out with `--no-client-redirects` (skip meta/JS hops) or `--no-redirect-scope`
-(do not widen scope to redirected hosts). Redirect loops are bounded: 10 hops in
-the extension, and the CLI's HTTP client enforces its own limit.
+(do not widen scope to redirected hosts, 3xx and client-side alike). Redirect
+loops are bounded: 10 hops in the extension, and the CLI's HTTP client enforces
+its own limit.
+
+## Staying inside scope
+
+This tool runs against systems under a rules-of-engagement document, so it is
+deliberate about which hosts it will talk to. A redirect target or a manifest
+entry is **content from the target**, and following one blindly lets the system
+under test choose where your authenticated scanner goes.
+
+| | Default |
+|---|---|
+| CLI | the seed host and its subdomains. `--allow-domain <regex>` widens it, `--all-domains` removes it. A redirect widens it unless `--no-redirect-scope`. Assets (`.js`, `.css`, `.map`, `.json`) are fetched from any host, because third-party CDNs are the point |
+| Browser extension | requests the extension *originates* - manifest entries, `.map` probes, redirect targets, the page's reported script list - are limited to the page's own origin, plus whatever you list under Settings → *Also in scope*. Everything the browser actually loaded is scanned wherever it came from |
+| Burp extension | Burp's own Target > Scope, when "In-scope only" is ticked. It applies to discovered links and to `Location` headers alike |
+
+The popup reports how many off-origin assets it declined to request, so a
+narrower scope never looks like a clean result. Turning the extension's limit
+off (Settings → *Stay on the page's own origin*) is supported, and means the
+pages you visit can direct authenticated requests anywhere.
+
+Scope is the exact host plus its subdomains, not the registrable domain. Taking
+the last two labels - which is what this used to do - puts every `*.co.in` or
+`*.co.uk` host in scope the moment your target sits on one.
 
 ## Vulnerability databases and severity
 
@@ -220,6 +243,16 @@ severity the **higher** one wins - under-reporting severity in a pentest report 
 the worse error. Severity is normalised to **Critical / High / Medium / Low** across
 all of them (retire.js says `high`, GHSA says `MODERATE`, Snyk says `critical`, some
 records carry only a CVSS score - all end up on one scale).
+
+Records carrying **only a CVSS vector** and no numeric score are scored properly
+rather than left blank: the v3.0/v3.1 base score is computed from the vector, so
+`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H` reports as Critical (9.8) and not
+as "-". This matters because an unknown severity sorts *below* Info, which is
+exactly where the worst advisories used to end up.
+
+A record that says nothing about which versions it affects - no range and no
+fixed version - matches nothing rather than everything. A hand-written entry
+needs a `semver.vulnerable` range or a `fixedIn` to be usable.
 
 **1. retire.js** - free, bundled workflow, loads automatically:
 ```bash
@@ -344,6 +377,14 @@ normal for production builds, not a failure.
   `Accept-Encoding: identity`. Gzip and deflate are decompressed transparently.
 - PyInstaller one-file binaries unpack to `%TEMP%` and commonly trip Defender/EDR.
   Running `python jsinv.py` directly avoids it.
+- Files larger than the scan window (`--scan-bytes`, 4 MB default) are cut short.
+  That is reported every time - the CLI lists which files, the Burp extension
+  logs each one, the browser extension shows it in the popup's errors. If you
+  see it, raise the limit and run again; a truncated file is a file whose second
+  half nobody looked at.
+- A component can legitimately appear twice with different versions. That is not
+  a bug in the report: concatenated vendor bundles really do ship two copies, and
+  the older one is usually the vulnerable one.
 - Only run this against systems you are authorised to test.
 
 

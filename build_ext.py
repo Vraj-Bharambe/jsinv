@@ -44,7 +44,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "jsinv-ext")
 DIST = os.path.join(HERE, "dist")
 
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 GECKO_ID = "jsinv@local.tool"
 # content_scripts "world": "MAIN" landed in Firefox 128; Zen is built on 128+.
 FIREFOX_MIN = "128.0"
