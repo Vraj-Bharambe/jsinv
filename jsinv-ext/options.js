@@ -147,13 +147,14 @@ for (const btn of document.querySelectorAll("button.clear")) {
 }
 
 // ---------------------------------------------------------------- settings
-const BOOLS = ["autoScan", "fetchMaps", "probeManifests"];
+const BOOLS = ["autoScan", "fetchMaps", "probeManifests", "sameOriginOnly"];
 
 async function loadSettings() {
   const resp = await api.runtime.sendMessage({ type: "getSettings" });
   if (!resp || !resp.ok) return;
   for (const k of BOOLS) $(k).checked = !!resp.settings[k];
   $("scanLimit").value = resp.settings.scanLimit;
+  $("allowHosts").value = resp.settings.allowHosts || "";
 }
 
 async function saveSettings() {
@@ -161,6 +162,7 @@ async function saveSettings() {
   for (const k of BOOLS) settings[k] = $(k).checked;
   const n = parseInt($("scanLimit").value, 10);
   if (!Number.isNaN(n) && n >= 100_000) settings.scanLimit = n;
+  settings.allowHosts = $("allowHosts").value.trim();
   const resp = await api.runtime.sendMessage({ type: "setSettings", settings });
   say($("setmsg"), resp && resp.ok ? "Saved." : "Could not save.", !(resp && resp.ok));
   setTimeout(() => say($("setmsg"), ""), 2500);
@@ -168,6 +170,7 @@ async function saveSettings() {
 
 for (const k of BOOLS) $(k).addEventListener("change", saveSettings);
 $("scanLimit").addEventListener("change", saveSettings);
+$("allowHosts").addEventListener("change", saveSettings);
 
 // ---------------------------------------------------------------- engine
 // Firefox MV3 host permissions are opt-in and must be requested from a click.
@@ -220,6 +223,9 @@ $("diag").addEventListener("click", async () => {
     `auto scan         : ${settings.autoScan ? "on" : "OFF - only Rescan will scan"}`,
     `fetch sourcemaps  : ${settings.fetchMaps ? "on" : "off"}`,
     `probe manifests   : ${settings.probeManifests ? "on" : "off"}`,
+    `own requests      : ${settings.sameOriginOnly
+      ? `page origin only${settings.allowHosts ? ` + ${settings.allowHosts}` : ""}`
+      : "ANY host - off-scope requests possible"}`,
     `tabs tracked      : ${dbg.states.length}`, ""];
   for (const st of dbg.states) {
     lines.push(`tab ${st.id}  ${st.origin || "(no origin)"}`);

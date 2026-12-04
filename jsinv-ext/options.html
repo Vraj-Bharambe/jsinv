@@ -115,6 +115,26 @@
       <span><b>Scan window</b> Maximum bytes per file fed to the detectors.</span>
       <input type="number" id="scanLimit" min="100000" step="100000">
     </label>
+    <label class="opt">
+      <input type="checkbox" id="sameOriginOnly">
+      <span>
+        <b>Stay on the page's own origin</b>
+        Only the extension's <em>own</em> requests are limited — manifest entries,
+        <code>.map</code> probes, redirect targets and the page's reported script
+        list. Everything the browser actually loaded is always scanned, wherever
+        it came from. Leave this on during an engagement: with it off, a page
+        saying <code>location="https://elsewhere.tld/x.js"</code> decides where
+        your authenticated scanner goes.
+      </span>
+    </label>
+    <label class="opt opt-inline">
+      <span>
+        <b>Also in scope</b>
+        Extra hosts the extension may request, space or comma separated.
+        <code>cdn.acme.tld</code> or <code>*.acme.tld</code>; subdomains included.
+      </span>
+      <input type="text" id="allowHosts" placeholder="cdn.acme.tld *.acme.tld">
+    </label>
     <button id="grant" hidden>Grant site access</button>
     <p id="setmsg" class="msg" role="status"></p>
   </section>

@@ -98,6 +98,27 @@ export function runSelftest() {
     }
   }
 
+  // An OSV record with no database_specific.severity, only a CVSS vector. This
+  // is the shape that used to report "-" for a 9.8 Critical.
+  const vecDb = new OsvDB();
+  vecDb.addRecord({
+    id: "GHSA-vector-only", aliases: ["CVE-2024-0001"],
+    summary: "Vector-only advisory",
+    severity: [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }],
+    affected: [{
+      package: { name: "lodash", ecosystem: "npm" },
+      ranges: [{ type: "SEMVER", events: [{ introduced: "0" }, { fixed: "5.0.0" }] }],
+    }],
+  });
+  const vecHits = vecDb.vulnsFor("Lodash", "4.17.15");
+  if (vecHits.length === 1 && vecHits[0].severity === "critical") {
+    passed++;
+    lines.push(`ok    ${pad("osv vector-only severity", 26)} ${vecHits[0].severity_label} from vector`);
+  } else {
+    failed++;
+    lines.push(`FAIL  ${pad("osv vector-only severity", 26)} got ${JSON.stringify(vecHits)}`);
+  }
+
   const snyk = new SnykDB();
   snyk.ingest({
     vulnerabilities: [{

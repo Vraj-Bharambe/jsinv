@@ -457,6 +457,7 @@ if BURP:
             self.session_headers = {}
             self.last_rr = {}
             self.redirects = []
+            self.oversized = []           # files cut short by the scan limit
             self._pending_log = []
 
             self._build_ui()
@@ -949,6 +950,15 @@ if BURP:
                             target = str(URL(URL(url), location))
                         except Exception:
                             target = None
+                        # _discover applies the scope filter to links; a Location
+                        # header must get the same test, or a target redirect
+                        # walks the authenticated scanner onto an out-of-scope
+                        # host while the UI still says "In-scope only".
+                        if (target and self.cb_scope.isSelected()
+                                and not self._cb.isInScope(URL(target))):
+                            self.log("[*] redirect target out of scope, not "
+                                     "followed: %s" % target)
+                            target = None
                         if target and target not in chain:
                             chain.append(url)
                             with self.lock:
@@ -1026,19 +1036,30 @@ if BURP:
             local_seen = set(seeds)
             seen_lock = threading.Lock()
             counter = [0]
+            # Workers that are mid-fetch and may still enqueue more work. Exiting
+            # on an empty queue alone collapsed the pool: while the first worker
+            # waited on the seed response, every other worker timed out and quit
+            # for good, so the scan ran single-threaded and could finish early
+            # with URLs still queued - while logging "active scan done".
+            in_flight = [0]
 
             def worker():
                 while not self.stop_flag.is_set():
                     try:
                         url, d = q.get(True, 3)
                     except Exception:
-                        return
-                    try:
                         with seen_lock:
-                            if counter[0] >= max_req:
-                                self.stop_flag.set()
-                                return
-                            counter[0] += 1
+                            idle = in_flight[0] == 0
+                        if idle and q.empty():
+                            return
+                        continue
+                    with seen_lock:
+                        if counter[0] >= max_req:
+                            self.stop_flag.set()
+                            return
+                        counter[0] += 1
+                        in_flight[0] += 1
+                    try:
                         res = self._fetch(url)
                         self.active_done += 1
                         if self.active_done % 10 == 0:
@@ -1061,6 +1082,11 @@ if BURP:
                             q.put((nxt, d + 1))
                     except Exception as exc:
                         self.log("[!] active worker: %s" % exc)
+                    finally:
+                        # must drop to zero only once this worker can no longer
+                        # enqueue, or the others exit while work is still coming
+                        with seen_lock:
+                            in_flight[0] -= 1
 
             pool = []
             for _ in range(threads):
@@ -1129,6 +1155,13 @@ if BURP:
         def _analyze(self, url, body, mime, rr, origin):
             if not body or not self._interesting(url, mime):
                 return
+            # R4: nothing fails silently. detect() cuts the text at this limit,
+            # so anything past it is invisible unless we say so.
+            if len(body) > core.DEFAULT_SCAN_LIMIT:
+                with self.lock:
+                    self.oversized.append(url)
+                self.log("[!] %s is %d B: only the first %d B were scanned"
+                         % (url[:90], len(body), core.DEFAULT_SCAN_LIMIT))
             findings = core.detect_path(url)
             is_map = (url.split("?")[0].endswith(".map")
                       or body.lstrip()[:14].startswith('{"version":3'))

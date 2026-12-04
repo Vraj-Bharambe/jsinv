@@ -38,6 +38,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..");
 const EXT = process.env.JSINV_EXT || path.join(REPO, "dist", "jsinv-chromium");
 const PORT = Number(process.env.JSINV_PORT || 8841);
+const OFFSITE_PORT = PORT + 1;
 
 if (!fs.existsSync(path.join(EXT, "manifest.json"))) {
   console.error(`no extension at ${EXT}\n  run: python3 build_ext.py`);
@@ -126,7 +127,11 @@ const server = http.createServer((req, res) => {
   }
   if (url === "/sso/consent") {
     res.writeHead(200, { "Content-Type": "text/html" });
+    // The second location assignment points at ANOTHER origin. A page must not
+    // be able to send an authenticated scanner off-scope, so the extension has
+    // to fingerprint this interstitial and still never request offsiteHits.
     return res.end('<html><head><meta http-equiv="refresh" content="0; url=/app/">' +
+      `<script>if(0){location.href="http://127.0.0.1:${OFFSITE_PORT}/offsite.js"}</script>` +
       "<script>/*! jQuery Migrate v3.0.1 */</script></head><body>Redirecting</body></html>");
   }
   const file = url === "/app/" ? "/index.html" : url;
@@ -142,7 +147,17 @@ const server = http.createServer((req, res) => {
   res.end(fs.readFileSync(p));
 });
 
+// A different origin that the fixture page points at but the browser never
+// loads. Anything arriving here came from the extension deciding to go there.
+let offsiteHits = 0;
+const offsite = http.createServer((req, res) => {
+  offsiteHits++;
+  res.writeHead(200, { "Content-Type": "application/javascript" });
+  res.end('/*! Backbone.js 1.1.0 */ Backbone.VERSION="1.1.0";');
+});
+
 await new Promise((r) => server.listen(PORT, r));
+await new Promise((r) => offsite.listen(OFFSITE_PORT, r));
 console.log(`fixture on http://127.0.0.1:${PORT}   extension: ${EXT}`);
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "jsinv-profile-"));
@@ -217,6 +232,11 @@ check("internal SDK from an embedded package.json",
 check("admin-only chunk reached via the sw.js precache list",
   () => by("Select2")?.version === "4.0.3");
 check("library on the SSO interstitial", () => !!by("jQuery Migrate"));
+// The interstitial names an off-origin script. Following it would hand the
+// target control of where an authenticated scanner goes, so neither the
+// request nor the component may appear.
+check("off-origin redirect target not requested", () => offsiteHits === 0);
+check("off-origin library not in the inventory", () => !by("Backbone.js"));
 check("redirect chain recorded", () => inv.redirects.length >= 1);
 check("runtime collector ran", () => inv.runtimeSeen === true);
 check("no browser built-in reported as a component",
@@ -295,6 +315,7 @@ if (popupErrors.length) console.log("\npopup errors:", popupErrors.slice(0, 5));
 if (optErrors.length) console.log("options errors:", optErrors.slice(0, 5));
 
 console.log(`\n${failed ? `${failed} CHECKS FAILED` : "ALL CHECKS PASSED"}`);
+offsite.close();
 await ctx.close();
 server.close();
 fs.rmSync(ROOT, { recursive: true, force: true });
