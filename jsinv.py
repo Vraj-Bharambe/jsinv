@@ -332,7 +332,7 @@ class Scanner:
                 return True
         # Exact host, or a subdomain of one already in scope. The old code took
         # the last two labels as the "registrable domain", which is wrong for
-        # every multi-part suffix: a target on client.co.in put the whole of
+        # every multi-part suffix: a target on target.co.in put the whole of
         # co.in in scope, including unrelated production sites. Getting this
         # right in general needs the public suffix list; staying narrow needs
         # nothing, and --allow-domain widens it deliberately.
@@ -546,7 +546,7 @@ class Scanner:
                                             hop_body, hop_headers, depth))
 
         if final != url:
-            # A redirect that lands on another domain (app.tld -> sso.idp.com) used
+            # A redirect that lands on another domain (app.tld -> sso.idp.tld) used
             # to fall outside scope, so its pages were never crawled.
             #
             # --no-redirect-scope used to gate only the LOG LINE: scope was

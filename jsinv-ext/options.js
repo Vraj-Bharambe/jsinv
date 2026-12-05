@@ -251,7 +251,7 @@ $("diag").addEventListener("click", async () => {
                  "to see what they actually contain.");
     }
     if (!st.assets) {
-      lines.push("   => nothing analysed. Reload the page, or press Rescan in the panel.");
+      lines.push("   => nothing analysed. Reload the page, or press Scan in the panel.");
     }
   }
   if (!dbg.states.length) {

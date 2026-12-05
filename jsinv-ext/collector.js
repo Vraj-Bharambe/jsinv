@@ -207,7 +207,7 @@
   setTimeout(send, 1500);
   setTimeout(send, 5000);
 
-  // Re-collect on demand (the popup's Rescan button) and after SPA navigation.
+  // Re-collect on demand (the panel's Scan step) and after SPA navigation.
   window.addEventListener("message", (ev) => {
     if (ev.source === window && ev.data && ev.data.__jsinv && ev.data.kind === "rescan") send();
   });
