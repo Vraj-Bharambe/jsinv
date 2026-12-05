@@ -1,6 +1,6 @@
 // GENERATED FILE - DO NOT EDIT BY HAND.
 //
-// Emitted by gen_js_rules.py from jsinv_core.py (core version 2.3.0).
+// Emitted by gen_js_rules.py from jsinv_core.py (core version 2.3.1).
 // jsinv_core.py is the single source of truth for detection; this file is a
 // mechanical projection of its tables into JavaScript. Editing it by hand
 // recreates the exact drift bug this generator exists to prevent: the Burp
@@ -10,7 +10,7 @@
 // To change detection: edit jsinv_core.py, then run
 //     python3 gen_js_rules.py && node jsinv-ext/selftest.js
 
-export const CORE_VERSION = "2.3.0";
+export const CORE_VERSION = "2.3.1";
 
 // [component, pattern] - pattern has ONE version capture group. Matched case-insensitively.
 export const SIGNATURES = [

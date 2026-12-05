@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [2.3.1]
 
 ### Changed
 - New front-page README (highlights, screenshots, install); the full manual moved
