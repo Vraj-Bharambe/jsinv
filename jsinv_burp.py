@@ -487,6 +487,17 @@ if BURP:
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
                            RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
 
+    def _cap_height(fm):
+        f = fm.getFont()
+        return f.createGlyphVector(fm.getFontRenderContext(), "H").getVisualBounds().getHeight()
+
+    def _cap_pad(comp, font):
+        """(top, bottom) padding that centres capital letters, not the font's
+        ascent box: monospace fonts otherwise sit visibly higher in a row."""
+        fm = comp.getFontMetrics(font)
+        shift = int(round(_cap_height(fm) - (fm.getAscent() - fm.getDescent())))
+        return (shift, 0) if shift > 0 else (0, -shift)
+
     def _chip(g, x, h, text, font, fg, fill=None, edge=None, dashed=False, dot=None):
         """A rounded chip, vertically centred in a row h high; returns its width."""
         fm = g.getFontMetrics(font)
@@ -513,7 +524,7 @@ if BURP:
             tx += 13
         g.setFont(font)
         g.setColor(fg)
-        g.drawString(text, tx, y + (ch - fm.getHeight()) // 2 + fm.getAscent())
+        g.drawString(text, tx, y + int(round((ch + _cap_height(fm)) / 2.0)))
         return w
 
     class SeverityRenderer(DefaultTableCellRenderer):
@@ -550,10 +561,10 @@ if BURP:
                 g.setFont(self.getFont())
                 g.setColor(self.getForeground())
                 g.drawString(self.getText(), 12,
-                             (self.getHeight() - fm.getHeight()) // 2 + fm.getAscent())
+                             int(round((self.getHeight() + _cap_height(fm)) / 2.0)))
             else:
                 _chip(g, 8, self.getHeight(), self.word, self.bold, self.color,
-                      fill=_alpha(self.color, 44), dot=self.color)
+                      fill=_alpha(self.color, 56), dot=self.color)
             g.dispose()
 
     class CveRenderer(DefaultTableCellRenderer):
@@ -564,6 +575,7 @@ if BURP:
             DefaultTableCellRenderer.getTableCellRendererComponent(
                 self, table, value, sel, focus, row, col)
             self.cves = [c for c in str(value or "").split(", ") if c]
+            self.sel = sel
             self.setText("")
             self.setToolTipText(", ".join(self.cves) if len(self.cves) > 1 else None)
             return self
@@ -577,12 +589,15 @@ if BURP:
                 fg = _ui_color("Label.foreground", Color.BLACK)
                 bg = _ui_color("Panel.background", Color.WHITE)
                 edge = _mix(bg, fg, 0.30)
+                main, extra = _mix(fg, bg, 0.12), muted_color()
+                if self.sel:   # on the selection colour, follow its foreground
+                    main = extra = self.getForeground()
+                    edge = _alpha(main, 120)
                 h = self.getHeight()
-                x = 8 + _chip(g, 8, h, self.cves[0], mono_font(12), _mix(fg, bg, 0.12),
-                              edge=edge) + 5
+                x = 8 + _chip(g, 8, h, self.cves[0], mono_font(12), main, edge=edge) + 5
                 if len(self.cves) > 1:
                     _chip(g, x, h, "+%d" % (len(self.cves) - 1), mono_font(12),
-                          muted_color(), edge=edge, dashed=True)
+                          extra, edge=edge, dashed=True)
             g.dispose()
 
     class CellRenderer(DefaultTableCellRenderer):
@@ -597,8 +612,10 @@ if BURP:
         def getTableCellRendererComponent(self, table, value, sel, focus, row, col):
             DefaultTableCellRenderer.getTableCellRendererComponent(
                 self, table, value, sel, focus, row, col)
-            self.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 10))
-            self.setFont(mono_font(12) if self.mono else table.getFont())
+            font = mono_font(12) if self.mono else table.getFont()
+            top, bottom = _cap_pad(self, font)
+            self.setBorder(BorderFactory.createEmptyBorder(top, 8, bottom, 10))
+            self.setFont(font)
             text = str(value) if value is not None else ""
             if not sel and (self.muted or text in ("-", "")):
                 self.setForeground(muted_color())
@@ -679,7 +696,7 @@ if BURP:
             _aa(g)
             w, h = self.getWidth(), self.getHeight()
             c = sev_color(self.key)
-            g.setColor(_alpha(c, 30))
+            g.setColor(_alpha(c, 40))
             g.fillRoundRect(0, 0, w - 1, h - 1, 10, 10)
             g.setColor(_alpha(c, 90))
             g.drawRoundRect(0, 0, w - 1, h - 1, 10, 10)

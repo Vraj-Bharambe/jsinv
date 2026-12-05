@@ -2,6 +2,17 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Changed
+- Burp tab: severity pills and count cards are more saturated, and CVE chips on the
+  selected row follow the selection colour.
+- README: the Burp tab screenshot is captured in Burp's own dark theme.
+
+### Fixed
+- Burp tab: monospace text (versions, CVEs, locations) sat a few pixels higher than
+  the rest of the row; every cell now centres on the capital letters.
+
 ## [2.3.1]
 
 ### Changed
