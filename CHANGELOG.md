@@ -12,6 +12,13 @@ Notable changes per release, newest first.
   organisations' domains in the 2.2.0 notes were replaced.
 - The panel's Burp step shows "Synced …" without being cut off; per-host and kept
   counts moved to its tooltip.
+- **The Burp tab now looks like the browser panel.** Severity count cards with a
+  coloured edge replace the small dot legend (which cut "Critical" to "Critica"),
+  severities are tinted pills, and the CVEs column shows the most severe CVE as a chip
+  plus a "+N" chip, with the full list in its tooltip. Rows are taller. Light and dark
+  Burp themes both use the browser's palette.
+- README: step-by-step Burp Suite install (Jython, adding the extension, the retire.js
+  database, self-test, browser sync) and a new Burp tab screenshot.
 
 ### Fixed
 - **Burp tab header showed raw `<html><b>…` text** instead of the severity counts:

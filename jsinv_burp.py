@@ -63,7 +63,7 @@ try:
                                    DefaultTableCellRenderer)
     from javax.swing.event import DocumentListener
     from java.awt import (BorderLayout, Dimension, Font, Color, RenderingHints,
-                          FlowLayout)
+                          FlowLayout, BasicStroke)
     from java.util import ArrayList, Comparator
     from java.net import URL
     BURP = True
@@ -337,7 +337,15 @@ if BURP:
                 n = len(r["vulns"])
                 return "%s (%d)" % (top, n) if n > 1 else top
             if col == 3:
-                cves = sorted(set(v["cve"] for v in r["vulns"] if v["cve"]))
+                # Most severe first (newest first within a tier): the cell shows
+                # the first one as a chip, like the browser panel.
+                best = {}
+                for v in r["vulns"]:
+                    if v["cve"]:
+                        rank = core.severity_rank(v["severity"])
+                        best[v["cve"]] = min(rank, best.get(v["cve"], rank))
+                cves = sorted(best, reverse=True)
+                cves.sort(key=lambda c: best[c])
                 return ", ".join(cves)
             if col == 4:
                 return r["confidence"]
@@ -470,48 +478,112 @@ if BURP:
         btn.addActionListener(lambda e: menu.show(btn, 0, btn.getHeight()))
         return btn
 
-    class DotIcon(Icon):
-        def __init__(self, color, size=8):
-            self.color, self.size = color, size
+    def _alpha(c, a):
+        return Color(c.getRed(), c.getGreen(), c.getBlue(), a)
 
-        def paintIcon(self, c, g, x, y):
-            g = g.create()
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-                               RenderingHints.VALUE_ANTIALIAS_ON)
-            g.setColor(self.color)
-            g.fillOval(x, y + (self.getIconHeight() - self.size) // 2, self.size, self.size)
-            g.dispose()
+    def _aa(g):
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                           RenderingHints.VALUE_ANTIALIAS_ON)
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                           RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
 
-        def getIconWidth(self):
-            return self.size
-
-        def getIconHeight(self):
-            return self.size + 2
+    def _chip(g, x, h, text, font, fg, fill=None, edge=None, dashed=False, dot=None):
+        """A rounded chip, vertically centred in a row h high; returns its width."""
+        fm = g.getFontMetrics(font)
+        pad = 8 if dot is None else 9
+        inner = fm.stringWidth(text) + (dot is not None and 13 or 0)
+        w, ch = inner + pad * 2, min(h - 6, fm.getHeight() + 6)
+        y = (h - ch) // 2
+        if fill is not None:
+            arc = ch if dot is not None else 8
+            g.setColor(fill)
+            g.fillRoundRect(x, y, w, ch, arc, arc)
+        if edge is not None:
+            g2 = g.create()
+            if dashed:
+                g2.setStroke(BasicStroke(1.0, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND,
+                                         10.0, [3.0, 3.0], 0.0))
+            g2.setColor(edge)
+            g2.drawRoundRect(x, y, w - 1, ch - 1, 8, 8)
+            g2.dispose()
+        tx = x + pad
+        if dot is not None:
+            g.setColor(dot)
+            g.fillOval(tx, y + (ch - 7) // 2, 7, 7)
+            tx += 13
+        g.setFont(font)
+        g.setColor(fg)
+        g.drawString(text, tx, y + (ch - fm.getHeight()) // 2 + fm.getAscent())
+        return w
 
     class SeverityRenderer(DefaultTableCellRenderer):
-        """Coloured dot + bold word; '-' rows stay quiet."""
+        """A tinted pill with a dot and the word, like the browser panel; '-' rows
+        stay quiet. Painted, not HTML: Burp renders JLabel HTML as literal text."""
 
         def getTableCellRendererComponent(self, table, value, sel, focus, row, col):
             DefaultTableCellRenderer.getTableCellRendererComponent(
                 self, table, value, sel, focus, row, col)
             text = str(value or "-")
-            key = text.split(" (")[0].lower()
-            color = sev_color(key)
+            self.word = text.split(" (")[0]
+            self.color = sev_color(self.word.lower())
+            self.bold = table.getFont().deriveFont(Font.BOLD)
+            self.setIcon(None)
             self.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 6))
-            if color is None:
-                self.setIcon(None)
+            if self.color is None:
                 self.setText(u"—")
                 if not sel:
                     self.setForeground(muted_color())
-                self.setFont(table.getFont())
+                self.setToolTipText(None)
             else:
-                self.setIcon(DotIcon(color))
-                self.setIconTextGap(7)
-                self.setText(text)
-                self.setFont(table.getFont().deriveFont(Font.BOLD))
-                if not sel:
-                    self.setForeground(color)
+                self.setText("")
+                n = text[len(self.word):].strip(" ()")
+                self.setToolTipText("%s - %s advisories" % (self.word, n) if n else self.word)
             return self
+
+        def paintComponent(self, g):
+            g = g.create()
+            g.setColor(self.getBackground())
+            g.fillRect(0, 0, self.getWidth(), self.getHeight())
+            _aa(g)
+            if self.color is None:
+                fm = g.getFontMetrics(self.getFont())
+                g.setFont(self.getFont())
+                g.setColor(self.getForeground())
+                g.drawString(self.getText(), 12,
+                             (self.getHeight() - fm.getHeight()) // 2 + fm.getAscent())
+            else:
+                _chip(g, 8, self.getHeight(), self.word, self.bold, self.color,
+                      fill=_alpha(self.color, 44), dot=self.color)
+            g.dispose()
+
+    class CveRenderer(DefaultTableCellRenderer):
+        """Most severe CVE as an outlined chip plus a dashed '+N' chip, as in the
+        browser panel; the whole list is in the tooltip."""
+
+        def getTableCellRendererComponent(self, table, value, sel, focus, row, col):
+            DefaultTableCellRenderer.getTableCellRendererComponent(
+                self, table, value, sel, focus, row, col)
+            self.cves = [c for c in str(value or "").split(", ") if c]
+            self.setText("")
+            self.setToolTipText(", ".join(self.cves) if len(self.cves) > 1 else None)
+            return self
+
+        def paintComponent(self, g):
+            g = g.create()
+            g.setColor(self.getBackground())
+            g.fillRect(0, 0, self.getWidth(), self.getHeight())
+            if self.cves:
+                _aa(g)
+                fg = _ui_color("Label.foreground", Color.BLACK)
+                bg = _ui_color("Panel.background", Color.WHITE)
+                edge = _mix(bg, fg, 0.30)
+                h = self.getHeight()
+                x = 8 + _chip(g, 8, h, self.cves[0], mono_font(12), _mix(fg, bg, 0.12),
+                              edge=edge) + 5
+                if len(self.cves) > 1:
+                    _chip(g, x, h, "+%d" % (len(self.cves) - 1), mono_font(12),
+                          muted_color(), edge=edge, dashed=True)
+            g.dispose()
 
     class CellRenderer(DefaultTableCellRenderer):
         """Padding everywhere; monospace where alignment is the task; muted extras."""
@@ -573,6 +645,53 @@ if BURP:
                 g.setColor(c)
                 g.fillRoundRect(x, 0, seg, h, h, h)
                 x += seg + gap
+            g.dispose()
+
+    class SevCard(JPanel):
+        """One severity count as a tinted card with an accent edge, big number and
+        word, like the browser panel's summary cards."""
+
+        def __init__(self, key, word):
+            JPanel.__init__(self)
+            self.key, self.word, self.count = key, word, 0
+            self.setOpaque(False)
+            self.setToolTipText(word)
+
+        def set_count(self, n):
+            self.count = n
+            self.repaint()
+
+        def _fonts(self):
+            base = UIManager.getFont("Label.font") or Font("Dialog", Font.PLAIN, 13)
+            return base.deriveFont(Font.BOLD, base.getSize2D() + 7), base
+
+        def getPreferredSize(self):
+            big, small = self._fonts()
+            fmb, fms = self.getFontMetrics(big), self.getFontMetrics(small)
+            w = max(fmb.stringWidth(str(self.count)), fms.stringWidth(self.word))
+            return Dimension(max(96, w + 30), fmb.getHeight() + fms.getHeight() + 8)
+
+        def getMaximumSize(self):
+            return self.getPreferredSize()
+
+        def paintComponent(self, g):
+            g = g.create()
+            _aa(g)
+            w, h = self.getWidth(), self.getHeight()
+            c = sev_color(self.key)
+            g.setColor(_alpha(c, 30))
+            g.fillRoundRect(0, 0, w - 1, h - 1, 10, 10)
+            g.setColor(_alpha(c, 90))
+            g.drawRoundRect(0, 0, w - 1, h - 1, 10, 10)
+            g.setColor(c)
+            g.fillRoundRect(0, 0, 4, h, 4, 4)
+            big, small = self._fonts()
+            fmb, fms = g.getFontMetrics(big), g.getFontMetrics(small)
+            g.setFont(big)
+            g.drawString(str(self.count), 14, 3 + fmb.getAscent())
+            g.setFont(small)
+            g.setColor(_ui_color("Label.foreground", Color.BLACK))
+            g.drawString(self.word, 14, 3 + fmb.getHeight() + fms.getAscent() - 1)
             g.dispose()
 
     class FilterListener(DocumentListener):
@@ -873,29 +992,22 @@ if BURP:
             summary = JPanel()
             summary.setLayout(BoxLayout(summary, BoxLayout.Y_AXIS))
             summary.setOpaque(False)
-            legend = JPanel(FlowLayout(FlowLayout.RIGHT, 14, 0))
+            legend = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0))
             legend.setOpaque(False)
-            self.sev_labels = {}
+            self.sev_cards = {}
             for key, word in (("critical", "Critical"), ("high", "High"),
                               ("medium", "Medium"), ("low", "Low"),
                               ("clean", "No known issue")):
-                # Plain labels only: Burp renders JLabel HTML as literal text.
-                item = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0))
-                item.setOpaque(False)
-                num = JLabel("0", DotIcon(sev_color(key)), SwingConstants.LEFT)
-                num.setIconTextGap(6)
-                num.setFont(num.getFont().deriveFont(Font.BOLD))
-                label = JLabel(u"\u00a0" + word)
-                label.setForeground(muted_color())
-                item.add(num)
-                item.add(label)
-                self.sev_labels[key] = (item, num)
-                legend.add(item)
+                # Painted cards, not HTML: Burp renders JLabel HTML as literal text.
+                card = SevCard(key, word)
+                self.sev_cards[key] = card
+                legend.add(card)
             self.triage = TriageBar()
+            self.triage.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0))
             summary.add(legend)
-            summary.add(Box.createVerticalStrut(7))
+            summary.add(Box.createVerticalStrut(8))
             summary.add(self.triage)
-            summary.setMaximumSize(Dimension(560, 40))
+            summary.setMaximumSize(Dimension(720, 80))
             head.add(summary)
             controls.add(head)
 
@@ -999,8 +1111,8 @@ if BURP:
                 self.table.setRowSorter(sorter)
             except Exception:
                 pass
-            self.table.setRowHeight(max(26, self.table.getFontMetrics(
-                self.table.getFont()).getHeight() + 10))
+            self.table.setRowHeight(max(32, self.table.getFontMetrics(
+                self.table.getFont()).getHeight() + 14))
             self.table.setShowVerticalLines(False)
             self.table.setShowHorizontalLines(True)
             self.table.setGridColor(line_color())
@@ -1015,7 +1127,9 @@ if BURP:
                 col.setPreferredWidth(widths.get(i, 100))
                 if i == 2:
                     col.setCellRenderer(SeverityRenderer())
-                elif i in (1, 3, 8):
+                elif i == 3:
+                    col.setCellRenderer(CveRenderer())
+                elif i in (1, 8):
                     col.setCellRenderer(CellRenderer(mono=True, muted=(i != 1)))
                 elif i == 5:
                     col.setCellRenderer(CellRenderer(mono=True, muted=True, right=True))
@@ -1103,10 +1217,11 @@ if BURP:
             for r in self.model.rows:
                 top = core.max_severity(r["vulns"]) if r["vulns"] else ""
                 counts[top if top in counts else "clean"] += 1
-            for key, (item, num) in self.sev_labels.items():
-                item.setVisible(counts[key] > 0)
-                num.setText(str(counts[key]))
+            for key, card in self.sev_cards.items():
+                card.setVisible(counts[key] > 0)
+                card.set_count(counts[key])
             self.triage.set_counts(counts)
+            self.sev_cards["clean"].getParent().revalidate()
 
         def getTabCaption(self):
             return "JS Components"
