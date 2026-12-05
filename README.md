@@ -39,7 +39,7 @@ that severity.
 
 ## Burp Suite extension
 
-<img src="docs/screenshots/burp-tab.png" width="100%" alt="The jsinv tab in Burp Suite: capture switches, menus, the active scan row, and findings sorted by severity">
+<img src="docs/screenshots/burp-tab.png" width="100%" alt="The jsinv tab in Burp Suite: severity count cards, the active scan row, findings sorted by severity with their CVEs, and the evidence for the selected component">
 
 Passive over all proxy traffic, plus an active pass that re-walks a host with your live
 session, hunting manifests, service workers, sourcemaps and lazy chunks. Findings land in
@@ -48,13 +48,44 @@ extension.
 
 ## Install
 
-Download from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest):
+Download from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest).
+
+### Browser extension
 
 | File | For | How |
 |---|---|---|
 | `jsinv-chromium.zip` | Chrome, Edge, Brave | Unzip, open `chrome://extensions`, turn on Developer mode, **Load unpacked** |
 | `jsinv-firefox.xpi` | Firefox, Zen | `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on** |
-| `jsinv-cli.zip` | Burp Suite and the CLI | **Burp:** Extensions › Add › Python › `jsinv_burp.py`, with `jsinv_core.py` beside it (needs Jython 2.7 set in Burp). **CLI:** Python 3, no dependencies |
+
+### Burp Suite extension
+
+Works in Burp Suite Professional and Community. It is written in Python, so Burp runs
+it through Jython.
+
+1. **Give Burp a Python runtime (once).** Download the
+   [Jython standalone 2.7 JAR](https://www.jython.org/download), then in Burp open
+   **Settings › Extensions › Python environment** and select the JAR.
+2. **Unzip `jsinv-cli.zip`.** Keep `jsinv_burp.py` and `jsinv_core.py` in the same
+   folder: the extension imports the core from beside itself.
+3. **Add the extension.** **Extensions › Installed › Add**, set *Extension type* to
+   **Python**, choose `jsinv_burp.py`, then **Next**. A **JS Components** tab appears.
+4. **Turn on CVE mapping.** Put the retire.js database beside `jsinv_burp.py` and it
+   loads on every start (or use **Databases › Load retire.js DB…** once):
+
+   ```bash
+   curl -sO https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json
+   ```
+
+   An `osv-npm/` folder or `snyk.json` in the same folder is picked up too.
+5. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
+   **Import › Proxy history** to analyse what Burp already captured.
+6. **Optional: send findings to the browser.** **Tools › Browser sync**, then
+   **Tools › Copy browser pairing code**, and paste the code into the browser
+   extension's Settings under **Burp connection**.
+
+### Command line
+
+Python 3, no dependencies. It is in `jsinv-cli.zip` too.
 
 ```bash
 python3 jsinv.py --selftest                       # 66 checks, all should pass
