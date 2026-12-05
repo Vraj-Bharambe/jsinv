@@ -138,7 +138,7 @@ jobs:
           HITS=$(grep -rhoE 'https?://[a-z0-9.-]+' --include='*.py' --include='*.js' --include='*.md' . \
             | sed 's|https\?://||' | sort -u \
             | grep -vE '^(127\.0\.0\.1|localhost|[a-z0-9.-]*\.tld|example\.(com|org)|.*\.local)$' \
-            | grep -vE '^(raw\.)?githubusercontent\.com|^github\.com|^osv-vulnerabilities\.storage\.googleapis\.com|^cdnjs\.cloudflare\.com|^unpkg\.com|^cdn\.jsdelivr\.net|^repo1\.maven\.org|^security\.snyk\.io|^getbootstrap\.com|^datatables\.net|^hammerjs\.github\.io|^blog\.jquery\.com|^jquery\.org|^www\.python\.org|^docs\..*|^addons\.mozilla\.org' || true)
+            | grep -vE '^(raw\.)?githubusercontent\.com|^github\.com|^osv-vulnerabilities\.storage\.googleapis\.com|^cdnjs\.cloudflare\.com|^unpkg\.com|^cdn\.jsdelivr\.net|^repo1\.maven\.org|^security\.snyk\.io|^getbootstrap\.com|^datatables\.net|^hammerjs\.github\.io|^blog\.jquery\.com|^jquery\.org|^www\.python\.org|^docs\..*|^addons\.mozilla\.org|^img\.shields\.io|^osv\.dev' || true)
           if [ -n "$HITS" ]; then
             echo "::warning::unexpected hostnames found, check they are not from an engagement:"
             echo "$HITS"

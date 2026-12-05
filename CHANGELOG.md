@@ -1,6 +1,20 @@
 # Changelog
 
-Notable changes per release. Dates are the tag date.
+Notable changes per release, newest first.
+
+## [Unreleased]
+
+### Changed
+- New front-page README (highlights, screenshots, install); the full manual moved
+  unchanged to `docs/GUIDE.md`, with its stale counts, placeholder clone URL and
+  old button names corrected.
+- Examples and self-test data use placeholder domains only; two real
+  organisations' domains in the 2.2.0 notes were replaced.
+- The panel's Burp step shows "Synced …" without being cut off; per-host and kept
+  counts moved to its tooltip.
+
+### Removed
+- Three unreferenced screenshots from the old design.
 
 ## [2.3.0]
 
@@ -74,8 +88,8 @@ the reproduction for each, are in `docs/audit-2026-12.md`.
   page's own scripts and the marker is a constant in the MAIN world. The comment
   now describes the real trust boundary and how it is contained.
 - **CLI scope widened to a whole public suffix.** Scope was the last two labels
-  of the hostname, so a target on `app.client.co.in` put every `*.co.in` host in
-  scope, `hdfcbank.co.in` included; likewise `co.uk`, `com.au`, `gov.uk`. Scope
+  of the hostname, so a target on `app.target.co.in` put every `*.co.in` host in
+  scope, `unrelated-bank.co.in` included; likewise `co.uk`, `com.au`, `gov.uk`. Scope
   is now the exact host plus its subdomains, which needs no public-suffix list,
   and `--allow-domain` widens it deliberately.
 - **`--no-redirect-scope` did nothing.** It gated only the log line while scope
