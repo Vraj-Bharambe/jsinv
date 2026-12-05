@@ -16,7 +16,7 @@ suite.
 
 ```bash
 git clone https://github.com/Vraj-Bharambe/jsinv.git && cd jsinv
-python3 jsinv.py --selftest        # verify the engine: 62 checks
+python3 jsinv.py --selftest        # verify the engine: 66 checks
 python3 build_ext.py               # build both browser extensions into dist/
 ```
 
@@ -38,7 +38,7 @@ build_windows.bat  builds a standalone jsinv.exe
 Three front-ends, one detection engine. The CLI and the Burp extension import
 `jsinv_core.py` directly; the Chromium extension cannot (it is JavaScript), so its
 rules are **generated** from the same tables rather than retyped. All three run the
-identical regression suite - 62 checks - and that is the parity contract.
+identical regression suite - 66 checks - and that is the parity contract.
 
 ## Why it is built this way
 
@@ -66,7 +66,7 @@ executed, dead code paths).
 ## Start here
 
 ```bash
-python3 jsinv.py --selftest          # 62 regression checks, all should pass
+python3 jsinv.py --selftest          # 66 regression checks, all should pass
 ```
 
 Every case in that suite is a bug that was found and fixed. Run it after any
@@ -199,7 +199,7 @@ can hand off to a full crawl.
 
 Databases update in one click (step 1 in the panel, or Settings) and re-score
 everything already collected, so there is no need to rescan. **Run self-test** in
-Settings runs the same 62 checks as
+Settings runs the same 66 checks as
 `jsinv.py --selftest`, and **Diagnostics** says plainly why a scan produced nothing.
 
 One honest limitation: MV3 service workers are killed when idle, so on a cold start
