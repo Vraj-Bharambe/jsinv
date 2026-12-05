@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="16" height="16">
+  <!-- 16px cut: heavier stem and a bigger flag so both survive the pixel grid. -->
+  <rect width="128" height="128" rx="26" fill="#FFC83D"/>
+  <path d="M74 60v30c0 16-9 24-26 24h-4" fill="none" stroke="#14171c" stroke-width="26" stroke-linecap="round"/>
+  <circle cx="74" cy="28" r="18" fill="#E0243B"/>
+</svg>

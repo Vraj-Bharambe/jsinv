@@ -124,6 +124,38 @@ handled once in `platform.js`, which the Chromium end-to-end test exercises.
 `build_ext.py` also runs a portability lint that fails on engine-specific API use
 and on the manifest mistakes that make an add-on install and then do nothing.
 
+### The panel, left to right
+
+The popup is four numbered steps in the order the work is done, then the results:
+
+1. **Databases** downloads the latest retire.js and OSV npm data straight from
+   their publishers and loads them, in one click. The step says when they were
+   last updated and turns amber after a week. The OSV npm archive is over 200 MB,
+   so the first update takes a few minutes; it carries on in the background if
+   the panel closes. Offline hosts can still load the files by hand in Settings.
+2. **Scan** rescans the page; its menu holds **Deep scan**.
+3. **Burp** pulls findings from the Burp extension (below).
+4. **Export** offers the Markdown report, CSV, JSON, and the CLI hand-off.
+
+The severity tiles under the steps are also filters: click **High** to see only
+High, click it again to see everything.
+
+### Burp findings in the browser
+
+The Burp extension can serve what it found to the browser extension, so components
+Burp saw (including ones only an active scan reached) appear beside the page you
+have open, tagged **Burp**.
+
+1. In Burp: **Tools ▾ › Browser sync**, then **Tools ▾ › Copy browser pairing code**.
+2. In the extension's Settings, paste the code into **Burp connection**.
+
+The browser pulls every minute and whenever the panel opens. Findings are matched
+to the page by host, and they are **kept until you clear them** (Burp step menu or
+Settings): restarting Burp or the browser, or Burp's table being cleared, does not
+remove them. The endpoint is read-only, listens on `127.0.0.1:27850` only, needs
+the pairing token, rejects foreign `Host` headers (DNS rebinding) and sends no CORS
+headers, so a web page cannot read it. Sync is off until you turn it on.
+
 ### Two things that bite on Firefox specifically
 
 **Site access is opt-in.** Firefox treats Manifest V3 host permissions as
@@ -368,6 +400,10 @@ normal for production builds, not a failure.
 - Active scan sends **GET only** - no state-changing requests.
 - "Guess chunks" defaults off: it generates many 404s by design. Leave it off
   where a WAF or rate limiting would react.
+- **Tools › Browser sync** opens the read-only loopback endpoint the browser
+  extension pulls from (see *Burp findings in the browser*). It stays off until
+  switched on, remembers its state and token across Burp restarts, and closes its
+  port when the extension unloads.
 
 ## Operational caveats
 

@@ -2,6 +2,31 @@
 
 Notable changes per release. Dates are the tag date.
 
+## [2.3.0]
+
+### Added
+- **Burp → browser sync.** The Burp extension serves its findings on a
+  token-gated, read-only `127.0.0.1` endpoint (Tools › Browser sync); the browser
+  extension pairs with it once and pulls every minute and on panel open. Burp's
+  findings join the page's own by host, tagged **Burp**, and are kept until
+  cleared by hand.
+- **One-click database update** in the panel and in Settings: downloads and loads
+  the latest retire.js and OSV npm data and shows when each was last updated.
+
+### Changed
+- The panel is a left-to-right workflow (Databases → Scan → Burp → Export); the
+  severity tiles double as filters, replacing the All / Vulnerable / Versioned
+  toggles; export formats moved into one menu; Self-test lives in Settings only.
+- **Burp tab redesigned.** A header with the status line and a severity summary
+  bar; one toolbar (Capture switches, then Import, Databases, Export and Tools
+  menus, and the filter); active scan on its own row. The table leads with a
+  coloured Severity column, sorts by it by default, uses monospace for versions,
+  CVEs and locations, and follows Burp's light or dark theme.
+- **Browser panel and settings restyled** for light and dark, with a new logo
+  (the dot of the "j" is the red flag) and a 32 px icon for high-DPI toolbars.
+- `tests/sync_server_test.py` holds the Burp sync endpoint to its refusals
+  (token, Host header, read-only, no CORS); CI and both check scripts run it.
+
 ## [2.2.0]
 
 A full audit of all three front ends, and every finding from it. Details, with
