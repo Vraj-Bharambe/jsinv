@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [2.3.2]
 
 ### Added
 - **The browser extension comes with `git clone`.** `extension/chromium/` and
