@@ -281,7 +281,7 @@ function renderSteps() {
   } else if (b.error) {
     setSub("burpSub", `Offline · ${b.total || 0} kept`, "err", b.error);
   } else if (b.lastOk) {
-    setSub("burpSub", `Synced ${ago(b.lastOk)} · ${b.here || 0} here`, "ok");
+    setSub("burpSub", `Synced ${ago(b.lastOk)}`, "ok", `Synced ${ago(b.lastOk)} · ${b.here || 0} finding(s) for this host · ${b.total} kept in all`);
   } else {
     setSub("burpSub", "Waiting for first sync");
   }

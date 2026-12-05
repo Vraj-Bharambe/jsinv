@@ -368,6 +368,16 @@ export function detectPath(url) {
   return out;
 }
 
+const GEN_PREFIX = /^\s*(?:powered|built|made|generated|created)\s+(?:by|with|using)\s+/i;
+const GEN_STOP = /\s+v?\.?\d|\s+ver(?:sion)?\b|\s+[-|(\u2013]|[;,|(]/i;
+/** "Powered by Slider Revolution 5.4.8.1 - ..." -> "Slider Revolution". Twin of core generator_name(). */
+const generatorName = (content) => {
+  const rest = String(content || "").replace(GEN_PREFIX, "").trim();
+  let name = rest.split(GEN_STOP)[0].trim();
+  if (!name || name.length > 40) name = rest.split(/\s+/)[0] || "";
+  return name;
+};
+
 /** meta generator and ng-version, which only appear in HTML. */
 export function detectHtmlExtras(body, url) {
   const out = [];
@@ -376,7 +386,7 @@ export function detectHtmlExtras(body, url) {
     const val = m[1];
     const mv = /([0-9]+(?:\.[0-9]+){0,3})/.exec(val);
     const [line, col] = lineCol(body, m.index);
-    out.push(finding(val.split(/\s+/)[0], mv ? mv[1] : "", url, line, col,
+    out.push(finding(generatorName(val), mv ? mv[1] : "", url, line, col,
       val.slice(0, 120), "meta-generator", "high"));
   }
   for (const m of allMatches(G.NG_VERSION, body)) {
