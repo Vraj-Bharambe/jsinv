@@ -57,7 +57,7 @@ Download from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releas
 | `jsinv-cli.zip` | Burp Suite and the CLI | **Burp:** Extensions › Add › Python › `jsinv_burp.py`, with `jsinv_core.py` beside it (needs Jython 2.7 set in Burp). **CLI:** Python 3, no dependencies |
 
 ```bash
-python3 jsinv.py --selftest                       # 62 checks, all should pass
+python3 jsinv.py --selftest                       # 66 checks, all should pass
 python3 jsinv.py -u https://app.target.tld/ --md report.md
 ```
 
