@@ -6,14 +6,13 @@
 // with its detection method) so a finding can be written up without leaving here.
 
 import { severityLabel, severityRank, maxSeverity } from "./detect.js";
-import { runSelftest } from "./selftest.js";
 import { api, ENGINE, hasHostAccess } from "./platform.js";
 
 const $ = (id) => document.getElementById(id);
 const SEV_KEYS = ["critical", "high", "medium", "low"];
 
-let state = { rows: [], assets: [], redirects: [], origin: "", dbInfo: null, errors: [] };
-let view = "all";
+let state = { rows: [], assets: [], redirects: [], origin: "", dbInfo: null, errors: [], burp: null };
+let sevFilter = "";   // "" = everything; otherwise a severity key or "clean"
 let tabId = null;
 const open = new Set();
 
@@ -40,6 +39,22 @@ function sevOf(row) {
   return row.vulns && row.vulns.length ? maxSeverity(row.vulns) : "";
 }
 
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const d = Math.round(s / 86400);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
+function setSub(id, text, tone = "", title = "") {
+  const el = $(id);
+  el.textContent = text;
+  el.title = title || text;
+  el.className = "step-sub" + (tone ? ` is-${tone}` : "");
+}
+
 // ---------------------------------------------------------------- rendering
 function renderTriage(rows) {
   const counts = { critical: 0, high: 0, medium: 0, low: 0, clean: 0 };
@@ -57,19 +72,26 @@ function renderTriage(rows) {
     .map((k) => `<span class="seg-${k}" style="width:${(counts[k] / total) * 100}%"></span>`)
     .join("");
 
-  const parts = SEV_KEYS.filter((k) => counts[k] > 0).map((k) =>
-    `<span><i class="dot dot-${k}"></i><b>${counts[k]}</b> ${severityLabel(k)}</span>`);
-  if (counts.clean) {
-    parts.push(`<span><i class="dot dot-clean"></i><b>${counts.clean}</b> no known issue</span>`);
-  }
+  const tile = (k, label) =>
+    `<button class="stat stat-${k}" data-sev="${k}" aria-pressed="${sevFilter === k}" ` +
+    `title="Show only ${label}"><b>${counts[k]}</b>${label}</button>`;
+  const parts = SEV_KEYS.filter((k) => counts[k] > 0).map((k) => tile(k, severityLabel(k)));
+  if (counts.clean) parts.push(tile("clean", "No known issue"));
   legend.innerHTML = parts.join("") ||
-    '<span>No components identified on this page yet.</span>';
+    '<span class="stat stat-empty">No components identified on this page yet.</span>';
+  for (const b of legend.querySelectorAll(".stat[data-sev]")) {
+    b.addEventListener("click", () => {
+      sevFilter = sevFilter === b.dataset.sev ? "" : b.dataset.sev;
+      render();
+    });
+  }
+  // A filter on a severity that has since disappeared would hide everything.
+  if (sevFilter && !counts[sevFilter]) sevFilter = "";
   $("triage").hidden = rows.length === 0;
 }
 
 function rowMatches(r, q) {
-  if (view === "vuln" && !(r.vulns && r.vulns.length)) return false;
-  if (view === "versioned" && !r.version) return false;
+  if (sevFilter && (sevOf(r) || "clean") !== sevFilter) return false;
   if (!q) return true;
   const hay = [r.component, r.version, ...(r.methods || []),
     ...(r.vulns || []).map((v) => `${v.cve} ${v.id} ${v.summary}`),
@@ -132,12 +154,14 @@ function render() {
       a.component.toLowerCase().localeCompare(b.component.toLowerCase()));
 
   renderTriage(state.rows);
+  $("showing").textContent = state.rows.length && rows.length !== state.rows.length
+    ? `${rows.length} of ${state.rows.length}` : "";
 
   const list = $("list");
   if (!rows.length) {
     list.innerHTML = state.rows.length
       ? `<div class="state"><strong>Nothing matches that filter</strong>` +
-        `Clear the filter, or switch back to All.</div>`
+        `Clear the search, or click the highlighted tile again to show everything.</div>`
       : emptyState();
     return;
   }
@@ -150,14 +174,21 @@ function render() {
     const cveText = cves.length
       ? cves.join(", ")
       : (r.vulns && r.vulns.length ? `${r.vulns.length} advisory` : "");
+    const chips = cves.length
+      ? `<span class="chip">${esc(cves[0])}</span>` +
+        (cves.length > 1 ? `<span class="chip chip-more">+${cves.length - 1}</span>` : "")
+      : (cveText ? `<span class="chip">${esc(cveText)}</span>` : "");
     return (
       `<div class="row${isOpen ? " is-open" : ""}" data-key="${esc(key)}">` +
       `<button class="row-head" data-idx="${i}" aria-expanded="${isOpen}">` +
       `<span class="sev sev-${esc(sev || "none")}">${sev ? esc(severityLabel(sev)) : "—"}</span>` +
-      `<span class="name" title="${esc(r.component)}">${esc(r.component)}</span>` +
+      `<span class="name-cell"><span class="name" title="${esc(r.component)}">${esc(r.component)}</span>` +
+      ((r.origins || []).includes("burp") ? `<span class="src" title="Also found by Burp">Burp</span>` : "") +
+      `</span>` +
       `<span class="ver${r.version ? "" : " ver-none"}">${esc(r.version || "no version")}</span>` +
-      `<span class="cves" title="${esc(cveText)}">${esc(cveText)}</span>` +
-      `<span class="conf">${esc(r.confidence)}</span>` +
+      `<span class="cves" title="${esc(cveText)}">${chips}</span>` +
+      `<span class="conf conf-${esc(r.confidence)}" title="Confidence: ${esc(r.confidence)}">` +
+      `<i></i><i></i><i></i><span class="sr">${esc(r.confidence)}</span></span>` +
       `</button>` +
       (isOpen ? `<div class="detail">${renderDetail(r)}</div>` : "") +
       `</div>`);
@@ -185,14 +216,13 @@ function emptyState() {
   }
   return `<div class="state"><strong>Nothing scanned yet</strong>` +
     `Reload the page with this panel closed, then reopen it. ` +
-    `Press Rescan to force a fresh sweep.</div>`;
+    `Press Scan to force a fresh sweep.</div>`;
 }
 
 function renderStatus() {
   $("origin").textContent = state.origin || "No page";
   if (backgroundDead) {
     $("substatus").textContent = "background not responding";
-    $("dbstate").textContent = "";
     return;
   }
   const bits = [];
@@ -205,12 +235,59 @@ function renderStatus() {
   // Say so rather than silently under-reporting: these are assets the extension
   // declined to request because they sit outside the page's origin.
   if (state.outOfScope > 0) bits.push(`${state.outOfScope} skipped, off-origin`);
+  if (state.burp && state.burp.here) bits.push(`${state.burp.here} from Burp`);
   $("substatus").textContent = bits.join(" · ");
+  renderSteps();
+}
 
-  const info = state.dbInfo || { labels: [], counts: {} };
-  $("dbstate").textContent = info.labels.length
-    ? "Databases: " + info.labels.map((l) => `${l} (${info.counts[l] || 0})`).join(", ")
-    : "No vulnerability database loaded — open Settings to add one";
+const DB_NAMES = { retire: "retire.js", osv: "OSV", snyk: "Snyk" };
+const STALE_MS = 7 * 86400 * 1000;
+
+function renderSteps() {
+  // 1 - databases
+  const info = state.dbInfo || { labels: [], counts: {}, updated: {}, job: {} };
+  const job = info.job || {};
+  const updated = info.updated || {};
+  const errs = Object.keys(job.errors || {});
+  $("updateDb").disabled = !!job.running;
+  $("updateDb").parentElement.classList.toggle("is-busy", !!job.running);
+  $("updateDb").title = ["Download and load the latest retire.js and OSV databases", "",
+    ...info.labels.map((l) => `${DB_NAMES[l] || l}: ${info.counts[l] || 0} records` +
+      (updated[l] ? `, ${updated[l].via === "download" ? "downloaded" : "loaded from file"} ` +
+        ago(updated[l].updated) : ""))].join("\n");
+  if (job.running) {
+    setSub("dbSub", job.note || "Updating…");
+  } else if (errs.length) {
+    setSub("dbSub", `${errs.map((k) => DB_NAMES[k] || k).join(", ")} failed: ${job.errors[errs[0]]}`, "err");
+  } else if (!info.labels.length) {
+    setSub("dbSub", "None loaded · click to download", "warn");
+  } else {
+    const times = info.labels.map((l) => updated[l] && updated[l].updated).filter(Boolean);
+    const oldest = times.length ? Math.min(...times) : 0;
+    if (!oldest) setSub("dbSub", `${info.labels.map((l) => DB_NAMES[l] || l).join(" + ")} loaded`, "ok");
+    else setSub("dbSub", `Updated ${ago(oldest)}`, Date.now() - oldest > STALE_MS ? "warn" : "ok");
+  }
+
+  // 2 - scan
+  if (!$("rescan").disabled) {
+    setSub("scanSub", state.scanning > 0 ? "Scanning…" : `${state.assets.length} files analysed`);
+  }
+  $("rescan").parentElement.classList.toggle("is-busy", state.scanning > 0 || $("rescan").disabled);
+
+  // 3 - Burp
+  const b = state.burp || {};
+  if (!b.paired || !b.enabled) {
+    setSub("burpSub", b.total ? `Paused · ${b.total} kept` : "Not connected · click to set up");
+  } else if (b.error) {
+    setSub("burpSub", `Offline · ${b.total || 0} kept`, "err", b.error);
+  } else if (b.lastOk) {
+    setSub("burpSub", `Synced ${ago(b.lastOk)} · ${b.here || 0} here`, "ok");
+  } else {
+    setSub("burpSub", "Waiting for first sync");
+  }
+  $("burpClearSub").textContent = b.total
+    ? `Removes ${b.total} kept finding${b.total === 1 ? "" : "s"} from every host`
+    : "Nothing kept yet";
 }
 
 // ---------------------------------------------------------------- exports
@@ -324,6 +401,30 @@ function exportCli() {
 // ---------------------------------------------------------------- wiring
 let backgroundDead = false;
 
+// ---------------------------------------------------------------- menus
+function closeMenus(except) {
+  for (const m of document.querySelectorAll(".menu")) {
+    if (m === except) continue;
+    m.hidden = true;
+    const t = document.querySelector(`[data-menu="${m.id}"]`);
+    if (t) t.setAttribute("aria-expanded", "false");
+  }
+  disarmClear();
+}
+
+for (const trigger of document.querySelectorAll("[data-menu]")) {
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const menu = $(trigger.dataset.menu);
+    closeMenus(menu);
+    menu.hidden = !menu.hidden;
+    trigger.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) menu.querySelector("button").focus();
+  });
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) closeMenus(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
+
 async function refresh() {
   let resp;
   try {
@@ -392,59 +493,114 @@ async function init() {
     return;
   }
   await refresh();
-  // The service worker keeps scanning after the popup opens; follow along.
-  const poll = setInterval(async () => {
+  follow();
+  // Pull from Burp on open, so what Burp found since the last minute shows now.
+  if (state.burp && state.burp.enabled && state.burp.paired) {
+    await api.runtime.sendMessage({ type: "burpSync" }).catch(() => null);
     await refresh();
-    if (!state.scanning) clearInterval(poll);
-  }, 900);
-  setTimeout(() => clearInterval(poll), 30_000);
+  }
+}
+
+/** Keep refreshing while the background is busy scanning or updating databases. */
+let following = false;
+async function follow() {
+  if (following) return;
+  following = true;
+  const until = Date.now() + 10 * 60_000;
+  try {
+    do {
+      await new Promise((r) => setTimeout(r, 900));
+      await refresh();
+    } while (Date.now() < until &&
+      (state.scanning > 0 || (state.dbInfo && state.dbInfo.job && state.dbInfo.job.running)));
+  } finally {
+    following = false;
+  }
 }
 
 $("filter").addEventListener("input", render);
 
-for (const btn of document.querySelectorAll(".toggle")) {
-  btn.addEventListener("click", () => {
-    for (const b of document.querySelectorAll(".toggle")) b.classList.remove("is-active");
-    btn.classList.add("is-active");
-    view = btn.dataset.view;
-    render();
-  });
-}
+// 1 - databases: one click downloads and loads both free sources.
+$("updateDb").addEventListener("click", async () => {
+  const resp = await api.runtime.sendMessage({ type: "updateDbs", kinds: ["retire", "osv"] });
+  if (resp && resp.ok) state.dbInfo = resp.dbInfo;
+  renderSteps();
+  follow();
+});
 
+// 2 - scan
 $("rescan").addEventListener("click", async () => {
   $("rescan").disabled = true;
-  $("rescan").textContent = "Rescanning";
+  setSub("scanSub", "Rescanning…");
+  renderSteps();
   await api.runtime.sendMessage({ type: "rescan", tabId });
   setTimeout(async () => {
-    await refresh();
     $("rescan").disabled = false;
-    $("rescan").textContent = "Rescan";
+    await refresh();
+    follow();
   }, 1800);
 });
 
 $("deep").addEventListener("click", async () => {
-  $("deep").disabled = true;
-  $("deep").textContent = "Scanning";
+  closeMenus();
+  $("rescan").disabled = true;
+  setSub("scanSub", "Deep scanning…");
+  renderSteps();
   await api.runtime.sendMessage({ type: "deepScan", tabId });
+  $("rescan").disabled = false;
   await refresh();
-  $("deep").disabled = false;
-  $("deep").textContent = "Deep scan";
 });
+
+// 3 - Burp
+const openBurpSettings = () => {
+  api.runtime.openOptionsPage();
+  window.close();
+};
+
+async function burpSyncNow() {
+  closeMenus();
+  const b = state.burp || {};
+  if (!b.paired || !b.enabled) return openBurpSettings();
+  setSub("burpSub", "Syncing…");
+  $("burpBtn").parentElement.classList.add("is-busy");
+  await api.runtime.sendMessage({ type: "burpSync" });
+  $("burpBtn").parentElement.classList.remove("is-busy");
+  await refresh();
+}
+
+$("burpBtn").addEventListener("click", burpSyncNow);
+$("burpSyncNow").addEventListener("click", burpSyncNow);
+$("burpSettings").addEventListener("click", openBurpSettings);
+
+// Clearing deletes what was kept on purpose, so it takes a second click.
+let clearArmed = false;
+function disarmClear() {
+  clearArmed = false;
+  $("burpClear").classList.remove("is-armed");
+  $("burpClear").querySelector("b").textContent = "Clear Burp findings";
+}
+$("burpClear").addEventListener("click", async (e) => {
+  e.stopPropagation();
+  if (!clearArmed) {
+    clearArmed = true;
+    $("burpClear").classList.add("is-armed");
+    $("burpClear").querySelector("b").textContent = "Click again to clear";
+    return;
+  }
+  await api.runtime.sendMessage({ type: "clearBurp" });
+  closeMenus();
+  await refresh();
+});
+
+// 4 - export
+for (const [id, fn] of [["exportJson", exportJson], ["exportCsv", exportCsv],
+  ["exportMd", exportMd], ["exportCli", exportCli]]) {
+  $(id).addEventListener("click", () => {
+    closeMenus();
+    fn();
+  });
+}
 
 $("options").addEventListener("click", () => api.runtime.openOptionsPage());
-$("exportJson").addEventListener("click", exportJson);
-$("exportCsv").addEventListener("click", exportCsv);
-$("exportMd").addEventListener("click", exportMd);
-$("exportCli").addEventListener("click", exportCli);
-
-$("selftest").addEventListener("click", () => {
-  const { passed, failed, lines } = runSelftest();
-  $("triage").hidden = true;
-  $("list").innerHTML =
-    `<div class="log">${esc(lines.join("\n"))}</div>`;
-  $("substatus").textContent = failed
-    ? `${failed} REGRESSIONS — this extension will under-report`
-    : `${passed} checks pass — detection matches the Python engine exactly`;
-});
 
 init();

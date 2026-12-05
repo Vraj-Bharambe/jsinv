@@ -13,15 +13,29 @@ function say(el, text, isError = false) {
   el.classList.toggle("is-error", isError);
 }
 
+function ago(ms) {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const d = Math.round(s / 86400);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
 function renderDbState(info) {
+  const updated = info.updated || {};
+  const job = info.job || {};
   for (const kind of ["retire", "osv", "snyk"]) {
     const box = $(`db-${kind}`);
     if (!box) continue;
     const loaded = info.labels.includes(kind);
     box.classList.toggle("is-loaded", loaded);
-    box.querySelector(".db-state").textContent = loaded
-      ? `loaded — ${info.counts[kind] || 0} records`
-      : "not loaded";
+    const when = updated[kind] ? ` · updated ${ago(updated[kind].updated)}` : "";
+    box.querySelector(".db-state").textContent = job.running && job.kind === kind
+      ? (job.note || "Updating…")
+      : loaded ? `Loaded · ${(info.counts[kind] || 0).toLocaleString("en")} records${when}` : "Not loaded";
+    const btn = box.querySelector("button.update");
+    if (btn) btn.disabled = !!job.running;
   }
 }
 
@@ -248,5 +262,94 @@ $("diag").addEventListener("click", async () => {
   out.textContent = lines.join("\n");
 });
 
+// ---------------------------------------------------------------- one-click update
+for (const btn of document.querySelectorAll("button.update")) {
+  btn.addEventListener("click", async () => {
+    const kind = btn.dataset.kind;
+    let resp = await api.runtime.sendMessage({ type: "updateDbs", kinds: [kind] });
+    say($("dbmsg"), `Downloading ${kind === "osv" ? "OSV" : "retire.js"} from its publisher…`);
+    // The download runs in the background; follow it here until it finishes.
+    do {
+      renderDbState(resp.dbInfo);
+      await new Promise((r) => setTimeout(r, 1000));
+      resp = await api.runtime.sendMessage({ type: "dbInfo" });
+    } while (resp && resp.ok && resp.dbInfo.job && resp.dbInfo.job.running);
+    renderDbState(resp.dbInfo);
+    const err = resp.dbInfo.job && resp.dbInfo.job.errors && resp.dbInfo.job.errors[kind];
+    say($("dbmsg"), err
+      ? `Update failed: ${err}. Offline? Download the file with the command above and load it by hand.`
+      : `${kind === "osv" ? "OSV" : "retire.js"} is up to date: ${resp.dbInfo.counts[kind] || 0} records. ` +
+        `Everything already collected has been re-scored.`, !!err);
+  });
+}
+
+// ---------------------------------------------------------------- Burp
+function renderBurp(b, pairingValid) {
+  const el = $("burpStatus");
+  el.closest("section").classList.toggle("is-linked", !!(b.enabled && b.lastOk && !b.error));
+  el.textContent = !pairingValid ? "Not connected"
+    : !b.enabled ? `Paused · ${b.total} kept`
+    : b.error ? b.error
+    : b.lastOk ? `Synced ${ago(b.lastOk)} · ${b.total} kept`
+    : "Waiting for first sync";
+  el.classList.toggle("is-error", !!(b.enabled && b.error));
+}
+
+async function loadBurp() {
+  const resp = await api.runtime.sendMessage({ type: "getSettings" });
+  if (!resp || !resp.ok) return;
+  $("burpPairing").value = resp.settings.burpPairing || "";
+  $("burpSync").checked = !!resp.settings.burpSync;
+  renderBurp(resp.burp, resp.pairingValid);
+}
+
+async function saveBurp() {
+  const code = $("burpPairing").value.trim();
+  const valid = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/?#[0-9a-f]{16,128}$/i.test(code);
+  if (code && !valid) {
+    say($("burpmsg"), "That is not a pairing code. In Burp: Tools › Copy browser pairing code.", true);
+    return;
+  }
+  // Pasting a valid code is the intent to connect; switch sync on with it.
+  if (valid && document.activeElement === $("burpPairing")) $("burpSync").checked = true;
+  say($("burpmsg"), "Connecting…");
+  const resp = await api.runtime.sendMessage({ type: "setSettings",
+    settings: { burpPairing: code, burpSync: $("burpSync").checked && valid } });
+  if (resp && resp.ok) {
+    $("burpSync").checked = resp.settings.burpSync;
+    renderBurp(resp.burp, valid);
+    say($("burpmsg"), !resp.settings.burpSync ? "Sync is off. Kept findings stay until you clear them."
+      : resp.burp.error ? "" : `Connected. ${resp.burp.total} Burp finding(s) kept.`);
+  }
+}
+
+$("burpPairing").addEventListener("change", saveBurp);
+$("burpSync").addEventListener("change", saveBurp);
+$("burpNow").addEventListener("click", async () => {
+  say($("burpmsg"), "Syncing…");
+  const resp = await api.runtime.sendMessage({ type: "burpSync" });
+  const st = await api.runtime.sendMessage({ type: "getSettings" });
+  renderBurp(resp.burp, st.pairingValid);
+  say($("burpmsg"), resp.burp.error ? "" : `${resp.burp.total} Burp finding(s) kept.`);
+});
+
+let clearArmed = false;
+$("burpClearAll").addEventListener("click", async () => {
+  if (!clearArmed) {
+    clearArmed = true;
+    $("burpClearAll").textContent = "Click again to clear";
+    setTimeout(() => {
+      clearArmed = false;
+      $("burpClearAll").textContent = "Clear Burp findings";
+    }, 4000);
+    return;
+  }
+  const resp = await api.runtime.sendMessage({ type: "clearBurp" });
+  const st = await api.runtime.sendMessage({ type: "getSettings" });
+  renderBurp(resp.burp, st.pairingValid);
+  say($("burpmsg"), "Burp findings cleared.");
+});
+
 refreshDbState();
 loadSettings();
+loadBurp();

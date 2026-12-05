@@ -83,6 +83,11 @@ if python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py bu
 else
   bad "python compile"; cat /tmp/jsinv-pyc.log
 fi
+if python3 tests/sync_server_test.py > /tmp/jsinv-sync.log 2>&1; then
+  ok "Burp sync endpoint: $(tail -1 /tmp/jsinv-sync.log)"
+else
+  bad "Burp sync endpoint"; cat /tmp/jsinv-sync.log
+fi
 rm -rf __pycache__ 2>/dev/null || true
 
 step "7. JavaScript parses"

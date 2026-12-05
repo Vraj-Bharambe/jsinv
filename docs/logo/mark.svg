@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- jsinv mark: the dot of the JS "j" is the vulnerability flag. -->
+  <rect width="128" height="128" rx="30" fill="#FFC83D"/>
+  <path d="M75 56v35c0 15-9 23-24 23h-6" fill="none" stroke="#14171c" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="75" cy="28" r="14" fill="#E0243B"/>
+</svg>

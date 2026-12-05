@@ -89,5 +89,6 @@ jobs:
             sign the `.xpi` through AMO, or use a build where signature
             enforcement can be disabled.
 
-            Vulnerability databases are not bundled. The README has the one-line
-            downloads for retire.js and OSV.
+            Vulnerability databases are not bundled. In the extension, step 1
+            (Databases) downloads and loads the latest retire.js and OSV in one
+            click; the README has the command-line downloads.
