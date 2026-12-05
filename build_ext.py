@@ -43,6 +43,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "jsinv-ext")
 DIST = os.path.join(HERE, "dist")
+# Ready-to-load copies of the builds, committed so a plain `git clone` can load the
+# extension with no build step. Generated: never edit them by hand.
+LOADABLE = os.path.join(HERE, "extension")
+LOADABLE_TARGETS = ("chromium", "firefox")
 
 VERSION = "2.3.1"
 GECKO_ID = "jsinv@local.tool"
@@ -280,11 +284,44 @@ def build(target, out_dir):
     return manifest
 
 
+def tree_files(root):
+    out = {}
+    for base, _dirs, files in os.walk(root):
+        for fn in files:
+            full = os.path.join(base, fn)
+            with open(full, "rb") as f:
+                out[os.path.relpath(full, root).replace(os.sep, "/")] = f.read()
+    return out
+
+
+def sync_loadable(dist, check):
+    """Make extension/<target> equal dist/jsinv-<target>. Returns the stale targets."""
+    stale = []
+    for target in LOADABLE_TARGETS:
+        built, kept = os.path.join(dist, "jsinv-" + target), os.path.join(LOADABLE, target)
+        fresh, old = tree_files(built), tree_files(kept) if os.path.isdir(kept) else {}
+        changed = sorted(n for n in set(fresh) | set(old) if fresh.get(n) != old.get(n))
+        if not changed:
+            print("  ok   extension/%s matches the build" % target)
+            continue
+        stale.append(target)
+        if check:
+            print("  FAIL extension/%s is stale: %s" % (target, ", ".join(changed[:6])))
+        else:
+            if os.path.isdir(kept):
+                shutil.rmtree(kept)
+            shutil.copytree(built, kept)
+            print("  ok   extension/%s refreshed (%d file(s) changed)" % (target, len(changed)))
+    return stale
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--lint-only", action="store_true")
     ap.add_argument("--out", default=DIST)
+    ap.add_argument("--check", action="store_true",
+                    help="fail if the committed extension/ folders do not match the source")
     args = ap.parse_args()
 
     print("portability lint (%s)" % SRC)
@@ -311,6 +348,11 @@ def main():
                 m["browser_specific_settings"]["gecko"]["id"])
         print("  %-9s -> %s\n            background: %s%s"
               % (target, out, bg, extra))
+
+    print("\nready-to-load folders (committed, so a clone needs no build)")
+    if sync_loadable(args.out, args.check) and args.check:
+        print("  run `python build_ext.py` and commit extension/")
+        return 1
 
     # Zip each build. Firefox accepts a zip (or .xpi) in about:debugging, and a
     # .xpi is what AMO signing takes if the add-on needs to survive a restart.
