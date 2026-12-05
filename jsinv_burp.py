@@ -879,11 +879,18 @@ if BURP:
             for key, word in (("critical", "Critical"), ("high", "High"),
                               ("medium", "Medium"), ("low", "Low"),
                               ("clean", "No known issue")):
-                lbl = JLabel("", DotIcon(sev_color(key)), SwingConstants.LEFT)
-                lbl.setIconTextGap(6)
-                lbl.putClientProperty("word", word)
-                self.sev_labels[key] = lbl
-                legend.add(lbl)
+                # Plain labels only: Burp renders JLabel HTML as literal text.
+                item = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0))
+                item.setOpaque(False)
+                num = JLabel("0", DotIcon(sev_color(key)), SwingConstants.LEFT)
+                num.setIconTextGap(6)
+                num.setFont(num.getFont().deriveFont(Font.BOLD))
+                label = JLabel(u"\u00a0" + word)
+                label.setForeground(muted_color())
+                item.add(num)
+                item.add(label)
+                self.sev_labels[key] = (item, num)
+                legend.add(item)
             self.triage = TriageBar()
             summary.add(legend)
             summary.add(Box.createVerticalStrut(7))
@@ -1096,10 +1103,9 @@ if BURP:
             for r in self.model.rows:
                 top = core.max_severity(r["vulns"]) if r["vulns"] else ""
                 counts[top if top in counts else "clean"] += 1
-            for key, lbl in self.sev_labels.items():
-                lbl.setVisible(counts[key] > 0)
-                lbl.setText(u"<html><b>%d</b>&nbsp;%s</html>"
-                            % (counts[key], lbl.getClientProperty("word")))
+            for key, (item, num) in self.sev_labels.items():
+                item.setVisible(counts[key] > 0)
+                num.setText(str(counts[key]))
             self.triage.set_counts(counts)
 
         def getTabCaption(self):
