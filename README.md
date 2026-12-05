@@ -48,14 +48,15 @@ extension.
 
 ## Install
 
-Download from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest).
+Download from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest),
+or `git clone` this repo: the browser extension is in it ready to load, no build step.
 
 ### Browser extension
 
-| File | For | How |
+| Browser | From a clone | From the release |
 |---|---|---|
-| `jsinv-chromium.zip` | Chrome, Edge, Brave | Unzip, open `chrome://extensions`, turn on Developer mode, **Load unpacked** |
-| `jsinv-firefox.xpi` | Firefox, Zen | `about:debugging#/runtime/this-firefox`, **Load Temporary Add-on** |
+| Chrome, Edge, Brave | `chrome://extensions` › Developer mode › **Load unpacked** › the `extension/chromium` folder | Unzip `jsinv-chromium.zip` and load that folder the same way |
+| Firefox, Zen | `about:debugging#/runtime/this-firefox` › **Load Temporary Add-on** › `extension/firefox/manifest.json` | Load `jsinv-firefox.xpi` the same way |
 
 ### Burp Suite extension
 

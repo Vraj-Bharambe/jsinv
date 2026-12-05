@@ -307,6 +307,25 @@ if BURP:
             self.rows = []
             self.view = []
             self.filter_text = ""
+            # "In-scope only": url -> bool, or None for everything. A view filter:
+            # rows outside scope are hidden, never deleted, and return when it is off.
+            self.scope = None
+
+        def in_scope(self, r, cache):
+            if self.scope is None:
+                return True
+            for loc in r["locations"]:
+                url = (loc.get("file") or "").split(" -> ")[0].strip()
+                if url not in cache:
+                    cache[url] = self.scope(url)
+                if cache[url]:
+                    return True
+            return False
+
+        def scoped_rows(self):
+            """Rows that pass the scope filter: what exports, issues and sync use."""
+            cache = {}
+            return [r for r in self.rows if self.in_scope(r, cache)]
 
         def getRowCount(self):
             return len(self.view)
@@ -363,7 +382,10 @@ if BURP:
 
         def reindex(self):
             self.view = []
+            cache = {}
             for i, r in enumerate(self.rows):
+                if not self.in_scope(r, cache):
+                    continue
                 if not self.filter_text:
                     self.view.append(i)
                     continue
@@ -1034,7 +1056,8 @@ if BURP:
             # Default OFF on purpose: with it ON and Burp's Target>Scope empty,
             # isInScope() is false for everything and imports silently discard
             # the entire history. That looked like "the button does nothing".
-            self.cb_scope = JCheckBox("In-scope only", False)
+            self.cb_scope = JCheckBox("In-scope only", False,
+                                      actionPerformed=lambda e: self._apply_scope())
             self.cb_maps = JCheckBox("Fetch .map", True)
             self.cb_issues = JCheckBox("Auto-raise issues", True)
             self.cb_debug = JCheckBoxMenuItem("Debug log", False)
@@ -1182,10 +1205,34 @@ if BURP:
             self._refresh_triage()
             self._refresh_hosts()
 
+        # ------------------------------------------------------------ scope
+        def _url_in_scope(self, url):
+            try:
+                return bool(self._cb.isInScope(URL(url)))
+            except Exception:
+                return False
+
+        def _apply_scope(self):
+            """Hide (not delete) findings outside Burp's Target > Scope, and show them again."""
+            on = self.cb_scope.isSelected()
+            self.model.scope = self._url_in_scope if on else None
+            self._refresh_ui()
+            if on:
+                shown, total = len(self.model.scoped_rows()), len(self.model.rows)
+                self.log("[*] In-scope only: showing %d of %d components; the other %d are "
+                         "hidden, not deleted, and come back when you untick it"
+                         % (shown, total, total - shown))
+                if total and not shown:
+                    self.log("[!] nothing collected is in Burp's Target > Scope. "
+                             "Is the scope set?")
+            else:
+                self.log("[*] In-scope only off: showing all %d components"
+                         % len(self.model.rows))
+
         # ------------------------------------------------------------ browser sync
         def _sync_payload(self):
             with self.lock:
-                rows = core.rows_to_json(self.model.rows)
+                rows = core.rows_to_json(self.model.scoped_rows())
             return {"tool": "jsinv-burp", "core": core.__version__,
                     "generated": time.strftime("%Y-%m-%dT%H:%M:%S"), "rows": rows}
 
@@ -1231,7 +1278,7 @@ if BURP:
 
         def _refresh_triage(self):
             counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "clean": 0}
-            for r in self.model.rows:
+            for r in self.model.scoped_rows():
                 top = core.max_severity(r["vulns"]) if r["vulns"] else ""
                 counts[top if top in counts else "clean"] += 1
             for key, card in self.sev_cards.items():
@@ -1264,8 +1311,12 @@ if BURP:
                     self.active_done, self.active_found)
             if getattr(self, "sync", None) is not None:
                 extra += u"  ·  browser sync on :%d" % self.sync.port
-            return u"%s  ·  %d components  ·  %d responses analysed%s" % (
-                state, len(self.model.rows), len(self.seen_urls), extra)
+            total = len(self.model.rows)
+            shown = len(self.model.scoped_rows()) if self.model.scope else total
+            count = (u"%d of %d components in scope" % (shown, total) if shown != total
+                     else u"%d components" % total)
+            return u"%s  ·  %s  ·  %d responses analysed%s" % (
+                state, count, len(self.seen_urls), extra)
 
         def _set_status(self, text=None):
             msg = (text or self._status_text()).strip()
@@ -2010,7 +2061,7 @@ if BURP:
 
         # ------------------------------------------------------------ export
         def _sorted_rows(self):
-            return sorted(self.model.rows,
+            return sorted(self.model.scoped_rows(),
                           key=lambda r: (r["component"].lower(),
                                          core.ver_key(r["version"] or "0")))
 

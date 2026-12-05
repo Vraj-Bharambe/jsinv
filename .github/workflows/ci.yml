@@ -55,7 +55,8 @@ jobs:
           test -n "$PY" && test "$PY" = "$JS"
 
       - name: Extension portability lint and build
-        run: python3 build_ext.py
+        # --check also fails if the committed extension/ folders are stale.
+        run: python3 build_ext.py --check
 
       - name: JavaScript parses
         run: node tests/parse-check.mjs
