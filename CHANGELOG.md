@@ -4,12 +4,24 @@ Notable changes per release, newest first.
 
 ## [Unreleased]
 
+### Added
+- **The browser extension comes with `git clone`.** `extension/chromium/` and
+  `extension/firefox/` are the build output, committed and ready to load with no
+  build step. `build_ext.py` refreshes them; `build_ext.py --check` (run by CI)
+  fails if they drift from `jsinv-ext/`.
+
 ### Changed
 - Burp tab: severity pills and count cards are more saturated, and CVE chips on the
   selected row follow the selection colour.
 - README: the Burp tab screenshot is captured in Burp's own dark theme.
 
 ### Fixed
+- **Burp: ticking "In-scope only" left already-collected out-of-scope findings in
+  the table.** It only filtered new traffic. It now also hides existing findings
+  outside Burp's Target › Scope, and unticking brings them back (nothing is
+  deleted). Severity counts, the status line, exports, "Send to Burp Issues" and
+  browser sync follow the same filter. The status line shows "N of M components
+  in scope", and the log warns if nothing collected is in scope.
 - Burp tab: monospace text (versions, CVEs, locations) sat a few pixels higher than
   the rest of the row; every cell now centres on the capital letters.
 

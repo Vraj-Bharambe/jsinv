@@ -1,0 +1,430 @@
+// vulndb.js - vulnerability databases and severity merging.
+//
+// Mirrors jsinv_core.py's RetireDB / OsvDB / SnykDB / VulnStore so the browser
+// extension reports the same severities as the CLI and the Burp extension.
+//
+// Severity is normalised to Critical / High / Medium / Low across every source:
+// retire.js says "high", the GitHub Advisory Database (via OSV) says "MODERATE",
+// Snyk says "critical", and some records carry only a CVSS score. Where two
+// sources disagree the HIGHER severity wins - under-reporting severity in a
+// pentest report is the worse error.
+//
+// Snyk's database is proprietary and not publicly downloadable, so none ships
+// here: SnykDB ingests output you generate yourself with `snyk test --json`.
+
+import { npmName, verGe, verLt, verKey, makeVuln, normalizeSeverity, severityRank,
+  severityLabel, cvssBaseScore } from "./detect.js";
+
+const VER_TOKEN = "§§version§§";
+
+/** retire.js jsrepository JSON: extra signatures plus CVE mapping. */
+export class RetireDB {
+  constructor(data) {
+    this.data = {};
+    this.filecontent = [];
+    this.filename = [];
+    this.uri = [];
+    this.index = new Map();
+    this.count = 0;
+    for (const [name, entry] of Object.entries(data || {})) {
+      if (name.startsWith("-")) continue;
+      this.data[name] = entry;
+      this.count++;
+      for (const v of RetireDB.variants(name)) {
+        if (!this.index.has(v)) this.index.set(v, name);
+      }
+      const ex = entry.extractors || {};
+      for (const [key, bucket] of [["filecontent", this.filecontent],
+                                   ["filename", this.filename], ["uri", this.uri]]) {
+        for (const pat of ex[key] || []) {
+          const re = RetireDB.compile(pat);
+          if (re) bucket.push([name, re]);
+        }
+      }
+    }
+  }
+
+  static variants(name) {
+    const n = name.trim().toLowerCase();
+    return new Set([n, n.replace(".js", ""), n.replace(/ /g, "-"),
+                    n.replace(/ /g, ""), n.replace(/-/g, ""), n.replace(/_/g, "-")]
+      .filter(Boolean));
+  }
+
+  static compile(pattern) {
+    try {
+      return new RegExp(pattern.split(VER_TOKEN).join("([0-9][0-9a-z_.\\-]+)"), "i");
+    } catch {
+      return null; // retire ships a few patterns JS cannot compile; skip them
+    }
+  }
+
+  /** Map a display name (Lodash, jQuery Migrate) onto a retire.js key. */
+  resolve(name) {
+    if (this.data[name]) return name;
+    for (const v of RetireDB.variants(name)) {
+      if (this.index.has(v)) return this.index.get(v);
+    }
+    return null;
+  }
+
+  vulnsFor(component, version) {
+    const key = this.resolve(component);
+    const entry = key ? this.data[key] : null;
+    if (!entry || !version) return [];
+    const out = [];
+    for (const v of entry.vulnerabilities || []) {
+      const below = v.below, above = v.atOrAbove;
+      if (below && !verLt(version, below)) continue;
+      if (above && !verGe(version, above)) continue;
+      const ident = v.identifiers || {};
+      out.push(makeVuln(v.severity, (ident.CVE || []).join(", "),
+        ident.summary || ident.bug || "", {
+          below: below || "", atOrAbove: above || "",
+          info: (v.info || [""])[0], source: "retire", id: ident.githubID || "",
+        }));
+    }
+    return out;
+  }
+
+  /** retire.js content/filename/uri signatures, used as extra detection. */
+  scan(url, body) {
+    const out = [];
+    const mk = (name, ver, line, col, evidence, method) => ({
+      component: name, version: ver, file: url, line, col, evidence, method,
+      confidence: ver ? "high" : "medium", vulns: [],
+    });
+    if (body) {
+      for (const [name, re] of this.filecontent) {
+        const m = re.exec(body);
+        if (m) {
+          const ver = m[1] || "";
+          const line = (body.slice(0, m.index).match(/\n/g) || []).length + 1;
+          out.push(mk(name, ver, line, m.index - body.lastIndexOf("\n", m.index - 1),
+            body.slice(Math.max(0, m.index - 30), m.index + 110).replace(/\s+/g, " ").trim(),
+            "retire:content"));
+        }
+      }
+    }
+    const base = (url || "").split("?")[0].split("/").pop() || "";
+    for (const [name, re] of this.filename) {
+      const m = re.exec(base);
+      if (m) out.push(mk(name, m[1] || "", 1, 1, base, "retire:filename"));
+    }
+    for (const [name, re] of this.uri) {
+      const m = re.exec(url || "");
+      if (m) out.push(mk(name, m[1] || "", 1, 1, (url || "").slice(0, 160), "retire:uri"));
+    }
+    return out;
+  }
+}
+
+/**
+ * OSV.dev data (Google Open Source Vulnerabilities; aggregates GHSA).
+ * Free, no authentication, and bulk-downloadable:
+ *   curl -sO https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
+ */
+export class OsvDB {
+  constructor(records) {
+    this.byPackage = new Map();
+    this.count = 0;
+    if (Array.isArray(records)) for (const r of records) this.addRecord(r);
+    else if (records && records.vulns) for (const r of records.vulns) this.addRecord(r);
+    else if (records) this.addRecord(records);
+  }
+
+  /**
+   * Shrink an OSV record to what severity lookup actually needs.
+   *
+   * The published archives carry long `details` markdown, references, credits and
+   * non-npm ecosystems. Keeping all of that would put hundreds of megabytes into
+   * IndexedDB and make every service-worker wake-up slow. Pruning on import takes
+   * a ~20,000-advisory npm archive down to a few megabytes.
+   * Returns null when the record affects no npm package.
+   */
+  static compact(rec) {
+    if (!rec || typeof rec !== "object" || !rec.id) return null;
+    const affected = [];
+    for (const aff of rec.affected || []) {
+      const pkg = aff.package || {};
+      const eco = (pkg.ecosystem || "").toLowerCase();
+      if (!pkg.name || (eco && eco !== "npm")) continue;
+      const ranges = [];
+      for (const rng of aff.ranges || []) {
+        const events = (rng.events || []).filter((e) =>
+          "introduced" in e || "fixed" in e || "last_affected" in e);
+        if (events.length) ranges.push({ type: rng.type, events });
+      }
+      const entry = { package: { name: pkg.name, ecosystem: "npm" } };
+      if (ranges.length) entry.ranges = ranges;
+      // Keep the version list whenever there is no range to match on, however
+      // long it is. Dropping it past 400 left records with neither ranges nor
+      // versions: stored, counted in the import total, and unable to ever match.
+      if (Array.isArray(aff.versions) && (!ranges.length || aff.versions.length <= 400)) {
+        entry.versions = aff.versions;
+      }
+      affected.push(entry);
+    }
+    if (!affected.length) return null;
+    const dbs = rec.database_specific || {};
+    const out = {
+      id: rec.id,
+      aliases: (rec.aliases || []).filter((a) => String(a).startsWith("CVE-")),
+      summary: (rec.summary || rec.details || "").slice(0, 240),
+      affected,
+    };
+    if (dbs.severity) out.database_specific = { severity: dbs.severity };
+    const cvss = (rec.severity || []).find((x) => (x.type || "").toUpperCase().startsWith("CVSS"));
+    if (cvss) out.severity = [{ type: cvss.type, score: cvss.score }];
+    return out;
+  }
+
+  addRecord(rec) {
+    if (!rec || typeof rec !== "object" || !rec.id) return;
+    for (const aff of rec.affected || []) {
+      const pkg = aff.package || {};
+      const name = pkg.name;
+      const eco = (pkg.ecosystem || "").toLowerCase();
+      if (!name || (eco && eco !== "npm")) continue;
+      const key = name.toLowerCase();
+      if (!this.byPackage.has(key)) this.byPackage.set(key, []);
+      this.byPackage.get(key).push([rec, aff]);
+      this.count++;
+    }
+  }
+
+  /** True if `version` falls inside this affected range. */
+  static affects(aff, version) {
+    const versions = aff.versions || [];
+    if (versions.length && versions.includes(version)) return true;
+    const ranges = aff.ranges || [];
+    if (!ranges.length) return versions.length ? versions.includes(version) : false;
+    for (const rng of ranges) {
+      const type = (rng.type || "").toUpperCase();
+      if (type && type !== "SEMVER" && type !== "ECOSYSTEM") continue;
+      let introduced = null, fixed = null, lastAffected = null;
+      for (const ev of rng.events || []) {
+        if ("introduced" in ev) introduced = ev.introduced;
+        if ("fixed" in ev) fixed = ev.fixed;
+        if ("last_affected" in ev) lastAffected = ev.last_affected;
+      }
+      if (introduced === null || introduced === "0" || verGe(version, introduced)) {
+        if (fixed && verGe(version, fixed)) continue;
+        if (lastAffected && JSON.stringify(verKey(version)) > JSON.stringify(verKey(lastAffected))) {
+          if (!verLt(version, lastAffected) && version !== lastAffected) continue;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static severityOf(rec) {
+    const dbs = rec.database_specific || {};
+    let score = null, vector = "";
+    for (const s of rec.severity || []) {
+      if ((s.type || "").toUpperCase().startsWith("CVSS")) {
+        vector = s.score || "";
+        break;
+      }
+    }
+    for (const key of ["cvss_score", "score"]) {
+      if (typeof dbs[key] === "number") {
+        score = dbs[key];
+        break;
+      }
+    }
+    if (score == null && vector) score = cvssBaseScore(vector);
+    return [normalizeSeverity(dbs.severity, score, vector), score, vector];
+  }
+
+  static fixedVersion(aff) {
+    for (const rng of aff.ranges || []) {
+      for (const ev of rng.events || []) if ("fixed" in ev) return ev.fixed;
+    }
+    return "";
+  }
+
+  vulnsFor(component, version) {
+    if (!version) return [];
+    const entries = this.byPackage.get(npmName(component).toLowerCase()) || [];
+    const out = [], seen = new Set();
+    for (const [rec, aff] of entries) {
+      if (seen.has(rec.id) || !OsvDB.affects(aff, version)) continue;
+      seen.add(rec.id);
+      const [sev, score, vector] = OsvDB.severityOf(rec);
+      const cves = (rec.aliases || []).filter((a) => String(a).startsWith("CVE-"));
+      out.push(makeVuln(sev, cves.join(", "), rec.summary || rec.details || "", {
+        below: OsvDB.fixedVersion(aff), source: "osv", id: rec.id,
+        cvssScore: score, cvssVector: vector,
+      }));
+    }
+    return out;
+  }
+}
+
+/**
+ * Snyk data. Snyk's database is proprietary and NOT publicly downloadable, so
+ * nothing is bundled. Supported inputs, all generated with your own Snyk access:
+ *   - `snyk test --json > snyk.json`
+ *   - a Snyk API response ({vulnerabilities: [...]})
+ *   - a hand-maintained {package: [vulns]} map
+ */
+export class SnykDB {
+  constructor(data) {
+    this.byPackage = new Map();
+    this.count = 0;
+    if (data) this.ingest(data);
+  }
+
+  ingest(data) {
+    let records = [];
+    if (Array.isArray(data)) {
+      records = data;
+    } else if (data && typeof data === "object") {
+      if (Array.isArray(data.vulnerabilities)) records = data.vulnerabilities;
+      else if (data.issues && Array.isArray(data.issues.vulnerabilities)) {
+        records = data.issues.vulnerabilities;
+      } else {
+        for (const [pkg, list] of Object.entries(data)) {
+          if (Array.isArray(list)) for (const v of list) this.add(pkg, v);
+        }
+        return this.count;
+      }
+    }
+    for (const v of records) {
+      const pkg = v.packageName || v.package || v.moduleName || "";
+      if (pkg) this.add(pkg, v);
+    }
+    return this.count;
+  }
+
+  add(pkg, v) {
+    const key = String(pkg).toLowerCase();
+    if (!this.byPackage.has(key)) this.byPackage.set(key, []);
+    this.byPackage.get(key).push(v);
+    this.count++;
+  }
+
+  /** Snyk records carry semver ranges; support the common simple forms. */
+  static versionAffected(v, version) {
+    const rng = v.semver || {};
+    let specs = rng && typeof rng === "object" ? rng.vulnerable : null;
+    if (typeof specs === "string") specs = [specs];
+    if (!specs || !specs.length) {
+      const fixed = v.fixedIn || [];
+      // Neither a range nor a fixed version: the record cannot say which versions
+      // are affected. Claiming "all of them" put a false Critical in front of a
+      // client, which costs more than a missed Low.
+      return fixed.length ? fixed.some((f) => verLt(version, f)) : false;
+    }
+    for (const spec of specs) {
+      let ok = true;
+      for (const part of String(spec).trim().split(/\s+/)) {
+        const m = /^(<=|>=|<|>|=)?\s*v?([0-9][\w.\-+]*)$/.exec(part);
+        if (!m) { ok = false; break; }
+        const op = m[1] || "=", ref = m[2];
+        const cmp = JSON.stringify(verKey(version)) === JSON.stringify(verKey(ref));
+        if (op === "<" && !verLt(version, ref)) ok = false;
+        else if (op === "<=" && !(verLt(version, ref) || cmp)) ok = false;
+        else if (op === ">" && (verLt(version, ref) || cmp)) ok = false;
+        else if (op === ">=" && !verGe(version, ref)) ok = false;
+        else if (op === "=" && !cmp) ok = false;
+        if (!ok) break;
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  vulnsFor(component, version) {
+    if (!version) return [];
+    const entries = this.byPackage.get(npmName(component).toLowerCase()) || [];
+    const out = [];
+    for (const v of entries) {
+      if (!SnykDB.versionAffected(v, version)) continue;
+      const ident = v.identifiers || {};
+      const fixed = (v.fixedIn || []).slice().sort((a, b) =>
+        JSON.stringify(verKey(a)) < JSON.stringify(verKey(b)) ? -1 : 1);
+      out.push(makeVuln(v.severity, (ident.CVE || []).join(", "),
+        v.title || v.description || "", {
+          below: fixed[0] || "", info: v.url || "", source: "snyk",
+          id: v.id || "", cvssScore: v.cvssScore,
+        }));
+    }
+    return out;
+  }
+}
+
+/**
+ * Merges several databases behind one lookup, de-duplicated by CVE (falling back
+ * to the advisory id). On a severity disagreement the higher rating wins.
+ */
+export class VulnStore {
+  constructor() {
+    this.sources = [];
+  }
+
+  add(label, db) {
+    if (db) this.sources.push([label, db]);
+    return this;
+  }
+
+  get size() {
+    return this.sources.length;
+  }
+
+  labels() {
+    return this.sources.map(([l]) => l);
+  }
+
+  /** retire.js signatures contribute detection, not just severity. */
+  scanSignatures(url, body) {
+    const out = [];
+    for (const [, db] of this.sources) {
+      if (typeof db.scan === "function") {
+        try {
+          out.push(...db.scan(url, body));
+        } catch { /* a malformed DB must not break scanning */ }
+      }
+    }
+    return out;
+  }
+
+  vulnsFor(component, version) {
+    const merged = new Map();
+    for (const [label, db] of this.sources) {
+      let found = [];
+      try {
+        found = db.vulnsFor(component, version) || [];
+      } catch {
+        continue;
+      }
+      for (const raw of found) {
+        const v = { ...raw, source: raw.source || label };
+        // Key on the FIRST CVE, not the joined string: one source listing
+        // "CVE-A, CVE-B" and another listing "CVE-A" are the same advisory and
+        // must not produce two rows.
+        const cves = (v.cve || "").split(",").map((c) => c.trim().toUpperCase()).filter(Boolean);
+        const key = cves[0] || `id:${v.id || (v.summary || "").slice(0, 40)}`;
+        const prev = merged.get(key);
+        if (!prev) {
+          merged.set(key, v);
+          continue;
+        }
+        if (severityRank(v.severity) < severityRank(prev.severity)) {
+          prev.severity = v.severity;
+          prev.severity_label = severityLabel(v.severity);
+        }
+        if (!prev.below && v.below) prev.below = v.below;
+        if (!prev.summary && v.summary) prev.summary = v.summary;
+        if ((v.cve || "").length > (prev.cve || "").length) prev.cve = v.cve;
+        const srcs = new Set([...(prev.source || "").split("+"), v.source].filter(Boolean));
+        prev.source = [...srcs].sort().join("+");
+      }
+    }
+    return [...merged.values()].sort((a, b) =>
+      severityRank(a.severity) - severityRank(b.severity) ||
+      (a.cve || "").localeCompare(b.cve || ""));
+  }
+}
