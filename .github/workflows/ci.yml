@@ -68,6 +68,10 @@ jobs:
       - name: Python compiles (including the Jython extension)
         run: python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py
 
+      - name: Burp sync endpoint refuses what it must
+        # Any web page can reach 127.0.0.1; token, Host and read-only checks are the boundary.
+        run: python3 tests/sync_server_test.py
+
       - uses: actions/upload-artifact@v4
         with:
           name: extension-packages

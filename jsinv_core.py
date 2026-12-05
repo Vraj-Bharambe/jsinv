@@ -34,9 +34,10 @@ Design rules learned the hard way, do not regress them:
 
 import io
 import json
+import math
 import re
 
-__version__ = "2.0.0"
+__version__ = "2.3.0"
 
 # --------------------------------------------------------------------------- py2/3
 try:
@@ -361,6 +362,9 @@ def finding(component, version, path, line, col, evidence, method, confidence):
 
 # =========================================================================== detect
 DEFAULT_SCAN_LIMIT = 4000000
+# Ceiling on distinct versions reported per signature. Two or three copies of one
+# library in a bundle is normal; a dozen means a runaway pattern, not a finding.
+MAX_SIG_VERSIONS = 12
 
 
 def detect(text, path, do_presence=True, scan_limit=None):
@@ -377,13 +381,20 @@ def detect(text, path, do_presence=True, scan_limit=None):
         ln, col = line_col(text, pos)
         out.append(finding(name, ver, path, ln, col, snippet(text, pos), method, conf))
 
-    # 1. library signatures
+    # 1. library signatures. EVERY distinct version, not just the first match: a
+    # concatenated vendor bundle routinely ships two copies of one library, and
+    # taking only the first hid the vulnerable one entirely (R1).
     for name, rx in SIG_COMPILED:
-        m = rx.search(text)
-        if m:
+        vers_seen = set()
+        for m in rx.finditer(text):
             groups = [g for g in m.groups() if g]
             ver = ".".join(groups) if len(groups) > 1 else (groups[0] if groups else "")
+            if ver in vers_seen:
+                continue
+            vers_seen.add(ver)
             add(name, ver, m.start(), "signature", "high" if ver else "medium")
+            if len(vers_seen) >= MAX_SIG_VERSIONS:
+                break
 
     # 2. embedded package.json fragments, both key orders
     for m in RE_PKG_JSON.finditer(text):
@@ -615,7 +626,70 @@ _SEV_ALIASES = {
     "low": "low", "minor": "low",
     "info": "info", "informational": "info", "none": "info", "negligible": "info",
 }
-RE_CVSS_SCORE = re.compile(r'\b([0-9]|10)(?:\.[0-9])?\b')
+
+# CVSS v3.0/v3.1 base-score metric weights, from the specification.
+_CVSS_W = {
+    "AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2},
+    "AC": {"L": 0.77, "H": 0.44},
+    "UI": {"N": 0.85, "R": 0.62},
+    "C": {"H": 0.56, "L": 0.22, "N": 0.0},
+    "I": {"H": 0.56, "L": 0.22, "N": 0.0},
+    "A": {"H": 0.56, "L": 0.22, "N": 0.0},
+}
+# Privileges Required is weighted differently when Scope is Changed.
+_CVSS_PR = {"U": {"N": 0.85, "L": 0.62, "H": 0.27},
+            "C": {"N": 0.85, "L": 0.68, "H": 0.50}}
+
+
+def _cvss_roundup(value):
+    """The spec's Roundup: round to one decimal, always upward.
+
+    Plain math.ceil(x * 10) / 10 misreports scores that land exactly on a tenth,
+    because the float is a hair above or below it.
+    """
+    i = int(round(value * 100000))
+    if i % 10000 == 0:
+        return i / 100000.0
+    return (math.floor(i / 10000.0) + 1) / 10.0
+
+
+def cvss_base_score(vector):
+    """CVSS v3.x base score from a vector string, or None if unparseable.
+
+    OSV and GHSA records very often carry only the vector and no numeric score.
+    Without this, a 9.8 Critical was reported with no severity at all and sorted
+    below Info, which is the worst place for it to land.
+    """
+    if not vector:
+        return None
+    parts = {}
+    for item in str(vector).split("/"):
+        if ":" in item:
+            k, v = item.split(":", 1)
+            parts[k.strip().upper()] = v.strip().upper()
+    if "AV" not in parts:
+        return None
+    scope = parts.get("S", "U")
+    try:
+        av = _CVSS_W["AV"][parts["AV"]]
+        ac = _CVSS_W["AC"][parts["AC"]]
+        pr = _CVSS_PR[scope][parts["PR"]]
+        ui = _CVSS_W["UI"][parts["UI"]]
+        conf = _CVSS_W["C"][parts["C"]]
+        integ = _CVSS_W["I"][parts["I"]]
+        avail = _CVSS_W["A"][parts["A"]]
+    except KeyError:
+        return None
+    iss = 1.0 - ((1.0 - conf) * (1.0 - integ) * (1.0 - avail))
+    if scope == "C":
+        impact = 7.52 * (iss - 0.029) - 3.25 * ((iss - 0.02) ** 15)
+    else:
+        impact = 6.42 * iss
+    if impact <= 0:
+        return 0.0
+    exploitability = 8.22 * av * ac * pr * ui
+    raw = (impact + exploitability) * (1.08 if scope == "C" else 1.0)
+    return _cvss_roundup(min(raw, 10.0))
 
 
 def severity_from_cvss(score):
@@ -652,9 +726,11 @@ def normalize_severity(value, cvss_score=None, cvss_vector=None):
         return severity_from_cvss(float(v))
     except (TypeError, ValueError):
         pass
-    if cvss_vector:
-        # no score given, only a vector: cannot compute properly, leave unknown
-        return ""
+    # a CVSS vector, either passed explicitly or handed to us as the value itself
+    for vec in (cvss_vector, value):
+        sev = severity_from_cvss(cvss_base_score(vec))
+        if sev:
+            return sev
     return ""
 
 
@@ -968,13 +1044,14 @@ class OsvDB(object):
         for s in rec.get("severity") or []:
             if (s.get("type") or "").upper().startswith("CVSS"):
                 vector = s.get("score") or ""
-                m = re.search(r'/?(?:CVSS:[\d.]+/)?.*', vector or "")
                 break
         # a numeric score may live in database_specific on some feeds
         for key in ("cvss_score", "score"):
             if isinstance(dbs.get(key), (int, float)):
                 score = dbs[key]
                 break
+        if score is None and vector:
+            score = cvss_base_score(vector)
         return normalize_severity(sev, score, vector), score, vector
 
     @staticmethod
@@ -1073,7 +1150,10 @@ class SnykDB(object):
             fixed = v.get("fixedIn") or []
             if fixed:
                 return any(ver_lt(version, f) for f in fixed)
-            return True
+            # Neither a range nor a fixed version: the record cannot say which
+            # versions are affected. Claiming "all of them" put a false Critical
+            # in front of a client, which costs more than a missed Low.
+            return False
         for spec in specs:
             spec = str(spec).strip()
             ok = True
@@ -1159,7 +1239,11 @@ class VulnStore(object):
             for v in found:
                 v = dict(v)
                 v["source"] = v.get("source") or label
-                key = (v.get("cve") or "").upper() or ("id:" + (v.get("id") or v.get("summary", "")[:40]))
+                # Key on the FIRST CVE, not the joined string: one source listing
+                # "CVE-A, CVE-B" and another listing "CVE-A" are the same advisory
+                # and must not produce two rows.
+                cves = [c.strip().upper() for c in (v.get("cve") or "").split(",") if c.strip()]
+                key = cves[0] if cves else ("id:" + (v.get("id") or v.get("summary", "")[:40]))
                 prev = merged.get(key)
                 if prev is None:
                     merged[key] = v
@@ -1168,6 +1252,8 @@ class VulnStore(object):
                 if severity_rank(v["severity"]) < severity_rank(prev["severity"]):
                     prev["severity"] = v["severity"]
                     prev["severity_label"] = severity_label(v["severity"])
+                if len(v.get("cve") or "") > len(prev.get("cve") or ""):
+                    prev["cve"] = v["cve"]
                 if not prev.get("below") and v.get("below"):
                     prev["below"] = v["below"]
                 if not prev.get("summary") and v.get("summary"):
@@ -1471,6 +1557,14 @@ SELFTEST = [
      [("lit-html", "")], []),
     ("query ver", "https://t.tld/assets/app.css?ver=2.3.1", "url",
      [("asset:app.css", "2.3.1")], []),
+    # regression: only the FIRST match per signature was reported, so a vendor
+    # bundle carrying two copies of a library hid the vulnerable one entirely.
+    ("two versions, one file",
+     'jQuery.fn.jquery="3.7.1";' + ("x;" * 200) + 'jQuery.fn.jquery="1.12.4";', "text",
+     [("jQuery", "3.7.1"), ("jQuery", "1.12.4")], []),
+    ("two banners, one file",
+     '/*! jQuery v1.7.2 */\nvar a=1;\n/*! jQuery v3.7.1 */', "text",
+     [("jQuery", "1.7.2"), ("jQuery", "3.7.1")], []),
 ]
 
 # Redirect extraction cases: (label, body, expected targets).
@@ -1508,6 +1602,14 @@ SEVERITY_SELFTEST = [
     ("cvss 5.3 numeric", "5.3", "Medium"),
     ("cvss 3.1 numeric", "3.1", "Low"),
     ("unknown stays blank", "", "-"),
+    # regression: records carrying only a CVSS vector scored as unknown, so a 9.8
+    # Critical printed "-" and sorted below Info. Expected values are the
+    # published base scores for these vectors.
+    ("cvss vector 9.8", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "Critical"),
+    ("cvss vector 7.4", "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H", "High"),
+    ("cvss vector 6.1 scope", "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", "Medium"),
+    ("cvss vector 3.3", "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N", "Low"),
+    ("cvss garbage ignored", "AV:X/AC:ZZ", "-"),
 ]
 
 # OSV range semantics: introduced/fixed events, and last_affected.
@@ -1599,6 +1701,26 @@ def run_selftest():
             passed += 1
             lines.append("ok    %-26s %s" % (label, (hits[0]["cve"] + " " +
                                                      hits[0]["severity_label"]) if hits else "not vulnerable"))
+
+    # An OSV record with no database_specific.severity, only a CVSS vector. This
+    # is the shape that used to report "-" for a 9.8 Critical.
+    vec_db = OsvDB()
+    vec_db.add_record({
+        "id": "GHSA-vector-only", "aliases": ["CVE-2024-0001"],
+        "summary": "Vector-only advisory",
+        "severity": [{"type": "CVSS_V3",
+                      "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+        "affected": [{"package": {"name": "lodash", "ecosystem": "npm"},
+                      "ranges": [{"type": "SEMVER", "events": [
+                          {"introduced": "0"}, {"fixed": "5.0.0"}]}]}]})
+    vec_hits = vec_db.vulns_for("Lodash", "4.17.15")
+    if len(vec_hits) == 1 and vec_hits[0]["severity"] == "critical":
+        passed += 1
+        lines.append("ok    %-26s %s from vector" % ("osv vector-only severity",
+                                                     vec_hits[0]["severity_label"]))
+    else:
+        failed += 1
+        lines.append("FAIL  %-26s got %s" % ("osv vector-only severity", vec_hits))
 
     snyk = _snyk_fixture()
     for label, version, should_hit in (("snyk semver vulnerable", "1.12.4", True),

@@ -53,14 +53,17 @@ import jsinv_core as core          # noqa: E402
 
 try:
     from burp import (IBurpExtender, IHttpListener, ITab, IScanIssue,
-                      IContextMenuFactory)
+                      IContextMenuFactory, IExtensionStateListener)
     from javax.swing import (JPanel, JTable, JScrollPane, JButton, JCheckBox, JLabel,
                              JTextField, JSplitPane, JTextArea, JFileChooser, JMenuItem,
                              JComboBox, JTabbedPane, BoxLayout, BorderFactory,
-                             SwingUtilities)
-    from javax.swing.table import AbstractTableModel, TableRowSorter
+                             SwingUtilities, JPopupMenu, JCheckBoxMenuItem, JSeparator,
+                             SwingConstants, UIManager, Box, Icon, RowSorter, SortOrder)
+    from javax.swing.table import (AbstractTableModel, TableRowSorter,
+                                   DefaultTableCellRenderer)
     from javax.swing.event import DocumentListener
-    from java.awt import BorderLayout, Dimension, Font
+    from java.awt import (BorderLayout, Dimension, Font, Color, RenderingHints,
+                          FlowLayout)
     from java.util import ArrayList, Comparator
     from java.net import URL
     BURP = True
@@ -199,6 +202,101 @@ def guess_webpack_chunks(body, limit=500):
 
 
 # ===================================================================== Burp glue
+# =========================================================================== browser sync
+# The browser extension pulls Burp's findings from here, so the inventory Burp built
+# shows up beside the page you are looking at. Read-only, loopback-only, token-gated:
+# any web page can send a request to 127.0.0.1 too, but it cannot read the reply
+# (no CORS headers are ever sent) and it cannot present the token.
+try:
+    from BaseHTTPServer import BaseHTTPRequestHandler, HTTPServer
+    from SocketServer import ThreadingMixIn
+except ImportError:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from socketserver import ThreadingMixIn
+import binascii                                                      # noqa: E402
+import hmac                                                          # noqa: E402
+import json                                                          # noqa: E402
+
+SYNC_PORT = 27850
+SYNC_HOSTS = ("127.0.0.1", "localhost")
+
+
+def new_sync_token():
+    return binascii.hexlify(os.urandom(18)).decode("ascii")
+
+
+def _same(a, b):
+    a, b = str(a or ""), str(b or "")
+    try:
+        return hmac.compare_digest(a, b)
+    except AttributeError:   # very old 2.7 builds
+        return len(a) == len(b) and sum(ord(x) ^ ord(y) for x, y in zip(a, b)) == 0
+
+
+class _SyncHTTP(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class SyncServer(object):
+    """GET /v1/findings with header X-Jsinv-Token -> {"rows": [...]} (core.rows_to_json)."""
+
+    def __init__(self, token, payload, port=SYNC_PORT):
+        self.token, self.payload, self.port = token, payload, port
+        self.httpd = None
+
+    def pairing_code(self):
+        return "http://127.0.0.1:%d#%s" % (self.port, self.token)
+
+    def start(self):
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send(self, code, obj):
+                body = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                # Host check defeats DNS rebinding: a hostile name resolved to
+                # 127.0.0.1 still arrives with its own Host header.
+                host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+                if host not in SYNC_HOSTS:
+                    return self._send(403, {"error": "bad host"})
+                if not _same(self.headers.get("X-Jsinv-Token"), server.token):
+                    return self._send(401, {"error": "bad token"})
+                if self.path.split("?")[0] != "/v1/findings":
+                    return self._send(404, {"error": "not found"})
+                try:
+                    return self._send(200, server.payload())
+                except Exception as exc:
+                    return self._send(500, {"error": str(exc)})
+
+            def do_POST(self):
+                self._send(405, {"error": "read-only"})
+
+            do_PUT = do_DELETE = do_OPTIONS = do_POST
+
+        self.httpd = _SyncHTTP(("127.0.0.1", self.port), Handler)
+        t = threading.Thread(target=self.httpd.serve_forever)
+        t.setDaemon(True)
+        t.start()
+        return self
+
+    def stop(self):
+        if self.httpd is not None:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+            self.httpd = None
+
+
 if BURP:
 
     COLS = ["Component", "Version", "Severity", "CVEs", "Conf", "Hits",
@@ -229,7 +327,7 @@ if BURP:
             except Exception:
                 return ""
             if col == 0:
-                return ("! " if r["vulns"] else "") + r["component"]
+                return r["component"]
             if col == 1:
                 return r["version"] or "-"
             if col == 2:
@@ -300,6 +398,182 @@ if BURP:
             ra = core.severity_rank(str(a).split(" (")[0])
             rb = core.severity_rank(str(b).split(" (")[0])
             return (ra > rb) - (ra < rb)
+
+    # ------------------------------------------------------------ look
+    # Colours follow whatever theme Burp is in (light or dark) instead of being
+    # hard-coded, and every severity keeps its word so colour is never the only cue.
+    def _ui_color(key, fallback):
+        c = UIManager.getColor(key)
+        return c if c is not None else fallback
+
+    def _is_dark():
+        bg = _ui_color("Panel.background", Color.WHITE)
+        return (bg.getRed() * 299 + bg.getGreen() * 587 + bg.getBlue() * 114) / 1000 < 128
+
+    def _mix(a, b, t):
+        """a blended toward b by t (0..1)."""
+        return Color(int(a.getRed() + (b.getRed() - a.getRed()) * t),
+                     int(a.getGreen() + (b.getGreen() - a.getGreen()) * t),
+                     int(a.getBlue() + (b.getBlue() - a.getBlue()) * t))
+
+    SEV_COLORS_DARK = {"critical": Color(0xff5c7a), "high": Color(0xff9d4d),
+                       "medium": Color(0xf2d367), "low": Color(0x7fc4d6),
+                       "clean": Color(0x5fd49a)}
+    SEV_COLORS_LIGHT = {"critical": Color(0xc2183c), "high": Color(0xb25a00),
+                        "medium": Color(0x8a6d00), "low": Color(0x27697c),
+                        "clean": Color(0x1a7a4d)}
+
+    def sev_color(key):
+        return (SEV_COLORS_DARK if _is_dark() else SEV_COLORS_LIGHT).get(key)
+
+    def muted_color():
+        fg = _ui_color("Label.foreground", Color.BLACK)
+        bg = _ui_color("Panel.background", Color.WHITE)
+        return _mix(fg, bg, 0.45)
+
+    def line_color():
+        fg = _ui_color("Label.foreground", Color.BLACK)
+        bg = _ui_color("Panel.background", Color.WHITE)
+        return _mix(bg, fg, 0.14)
+
+    def mono_font(size=12):
+        for name in ("JetBrains Mono", "Cascadia Mono", "Consolas", "Menlo"):
+            f = Font(name, Font.PLAIN, size)
+            if f.getFamily() == name:
+                return f
+        return Font("Monospaced", Font.PLAIN, size)
+
+    def section_label(text):
+        lbl = JLabel(text.upper())
+        lbl.setFont(lbl.getFont().deriveFont(Font.BOLD, 10.5))
+        lbl.setForeground(muted_color())
+        lbl.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 8))
+        return lbl
+
+    def vsep():
+        sep = JSeparator(SwingConstants.VERTICAL)
+        sep.setMaximumSize(Dimension(12, 22))
+        sep.setPreferredSize(Dimension(12, 22))
+        return sep
+
+    def menu_button(text, items):
+        """A toolbar button that opens a small menu. items: (label, handler) or None."""
+        btn = JButton(text + u"  ▾")
+        menu = JPopupMenu()
+        for it in items:
+            if it is None:
+                menu.addSeparator()
+            elif isinstance(it, JMenuItem):
+                menu.add(it)
+            else:
+                menu.add(JMenuItem(it[0], actionPerformed=it[1]))
+        btn.addActionListener(lambda e: menu.show(btn, 0, btn.getHeight()))
+        return btn
+
+    class DotIcon(Icon):
+        def __init__(self, color, size=8):
+            self.color, self.size = color, size
+
+        def paintIcon(self, c, g, x, y):
+            g = g.create()
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                               RenderingHints.VALUE_ANTIALIAS_ON)
+            g.setColor(self.color)
+            g.fillOval(x, y + (self.getIconHeight() - self.size) // 2, self.size, self.size)
+            g.dispose()
+
+        def getIconWidth(self):
+            return self.size
+
+        def getIconHeight(self):
+            return self.size + 2
+
+    class SeverityRenderer(DefaultTableCellRenderer):
+        """Coloured dot + bold word; '-' rows stay quiet."""
+
+        def getTableCellRendererComponent(self, table, value, sel, focus, row, col):
+            DefaultTableCellRenderer.getTableCellRendererComponent(
+                self, table, value, sel, focus, row, col)
+            text = str(value or "-")
+            key = text.split(" (")[0].lower()
+            color = sev_color(key)
+            self.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 6))
+            if color is None:
+                self.setIcon(None)
+                self.setText(u"—")
+                if not sel:
+                    self.setForeground(muted_color())
+                self.setFont(table.getFont())
+            else:
+                self.setIcon(DotIcon(color))
+                self.setIconTextGap(7)
+                self.setText(text)
+                self.setFont(table.getFont().deriveFont(Font.BOLD))
+                if not sel:
+                    self.setForeground(color)
+            return self
+
+    class CellRenderer(DefaultTableCellRenderer):
+        """Padding everywhere; monospace where alignment is the task; muted extras."""
+
+        def __init__(self, mono=False, muted=False, right=False):
+            DefaultTableCellRenderer.__init__(self)
+            self.mono, self.muted = mono, muted
+            if right:
+                self.setHorizontalAlignment(SwingConstants.RIGHT)
+
+        def getTableCellRendererComponent(self, table, value, sel, focus, row, col):
+            DefaultTableCellRenderer.getTableCellRendererComponent(
+                self, table, value, sel, focus, row, col)
+            self.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 10))
+            self.setFont(mono_font(12) if self.mono else table.getFont())
+            text = str(value) if value is not None else ""
+            if not sel and (self.muted or text in ("-", "")):
+                self.setForeground(muted_color())
+            self.setToolTipText(text if len(text) > 30 else None)
+            return self
+
+    class TriageBar(JPanel):
+        """Proportional severity strip - the same verdict the browser popup shows."""
+
+        ORDER = ("critical", "high", "medium", "low", "clean")
+
+        def __init__(self):
+            JPanel.__init__(self)
+            self.counts = {}
+            self.setOpaque(False)
+            self.setPreferredSize(Dimension(320, 6))
+            self.setMaximumSize(Dimension(10000, 6))
+
+        def set_counts(self, counts):
+            self.counts = counts
+            self.repaint()
+
+        def paintComponent(self, g):
+            g = g.create()
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                               RenderingHints.VALUE_ANTIALIAS_ON)
+            w, h = self.getWidth(), self.getHeight()
+            total = sum(self.counts.values())
+            if not total:
+                g.setColor(line_color())
+                g.fillRoundRect(0, 0, w, h, h, h)
+                g.dispose()
+                return
+            keys = [k for k in self.ORDER if self.counts.get(k)]
+            gap = 2
+            avail = w - gap * (len(keys) - 1)
+            x = 0
+            for i, k in enumerate(keys):
+                seg = avail - x + gap * i if i == len(keys) - 1 else \
+                    max(4, int(round(avail * self.counts[k] / float(total))))
+                c = sev_color(k)
+                if k == "clean":
+                    c = _mix(c, _ui_color("Panel.background", Color.WHITE), 0.55)
+                g.setColor(c)
+                g.fillRoundRect(x, 0, seg, h, h, h)
+                x += seg + gap
+            g.dispose()
 
     class FilterListener(DocumentListener):
         def __init__(self, cb):
@@ -427,7 +701,8 @@ if BURP:
         def getHttpService(self):
             return self._svc
 
-    class BurpExtender(IBurpExtender, IHttpListener, ITab, IContextMenuFactory):
+    class BurpExtender(IBurpExtender, IHttpListener, ITab, IContextMenuFactory,
+                       IExtensionStateListener):
 
         EXT_NAME = "JS Component Inventory"
         INTERESTING = (".js", ".mjs", ".cjs", ".map", ".css", ".json", ".html", ".htm")
@@ -457,12 +732,17 @@ if BURP:
             self.session_headers = {}
             self.last_rr = {}
             self.redirects = []
+            self.oversized = []           # files cut short by the scan limit
             self._pending_log = []
 
+            self.sync = None
             self._build_ui()
             self._autoload_retire()
             callbacks.registerHttpListener(self)
             callbacks.registerContextMenuFactory(self)
+            callbacks.registerExtensionStateListener(self)
+            if callbacks.loadExtensionSetting("sync_on") == "1":
+                self._sync_set(True)
             callbacks.addSuiteTab(self)
 
             worker = threading.Thread(target=self._passive_worker)
@@ -473,10 +753,10 @@ if BURP:
                      % (self.EXT_NAME, core.__version__, len(core.SIG_COMPILED),
                         len(core.MARKER_COMPILED)))
             self.log("    Passive fingerprinting is ON for all proxied traffic.")
-            self.log("    'Import Proxy History' analyses what Burp already captured.")
+            self.log("    Import > Proxy history analyses what Burp already captured.")
             self.log("    'Active Scan' re-walks a host with your live session and hunts")
             self.log("    manifests, service workers, sourcemaps and lazy chunks (GET only).")
-            self.log("    'Self-test' proves this extension detects exactly what the CLI does.")
+            self.log("    Tools > Self-test proves this extension detects exactly what the CLI does.")
 
         def _autoload_extra(self, d):
             """Pick up OSV and Snyk data sitting beside the retire DB."""
@@ -544,7 +824,7 @@ if BURP:
                     except Exception as exc:
                         self.log("[!] retire DB at %s: %s" % (d, exc))
             self.log("[*] no retire.js DB found - CVE mapping is OFF. Put "
-                     "jsrepository-v2.json beside this script, or use Load retire.js DB.")
+                     "jsrepository-v2.json beside this script, or use Databases > Load retire.js DB.")
 
         # ------------------------------------------------------------ UI
         def _build_ui(self):
@@ -552,9 +832,68 @@ if BURP:
             controls = JPanel()
             controls.setLayout(BoxLayout(controls, BoxLayout.Y_AXIS))
 
-            r1 = JPanel()
-            r1.setLayout(BoxLayout(r1, BoxLayout.X_AXIS))
-            r1.setBorder(BorderFactory.createEmptyBorder(6, 6, 2, 6))
+            def row(top, bottom, line=True):
+                p = JPanel()
+                p.setLayout(BoxLayout(p, BoxLayout.X_AXIS))
+                pad = BorderFactory.createEmptyBorder(top, 12, bottom, 12)
+                p.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 0, 1, 0, line_color()), pad)
+                    if line else pad)
+                p.setAlignmentX(0.0)
+                return p
+
+            def field(text, cols, width):
+                f = JTextField(text, cols)
+                f.setMaximumSize(Dimension(width, 28))
+                f.setHorizontalAlignment(SwingConstants.RIGHT)
+                f.setFont(mono_font(12))
+                return f
+
+            def small(text):
+                lbl = JLabel(text)
+                lbl.setForeground(muted_color())
+                lbl.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 4))
+                return lbl
+
+            # -- header: what this is, what it is doing, how bad it looks
+            head = row(12, 10)
+            titles = JPanel()
+            titles.setLayout(BoxLayout(titles, BoxLayout.Y_AXIS))
+            titles.setOpaque(False)
+            title = JLabel("JS Component Inventory")
+            title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 3))
+            self.status = JLabel("idle - 0 components / 0 responses")
+            self.status.setForeground(muted_color())
+            titles.add(title)
+            titles.add(Box.createVerticalStrut(2))
+            titles.add(self.status)
+            head.add(titles)
+            head.add(Box.createHorizontalGlue())
+
+            summary = JPanel()
+            summary.setLayout(BoxLayout(summary, BoxLayout.Y_AXIS))
+            summary.setOpaque(False)
+            legend = JPanel(FlowLayout(FlowLayout.RIGHT, 14, 0))
+            legend.setOpaque(False)
+            self.sev_labels = {}
+            for key, word in (("critical", "Critical"), ("high", "High"),
+                              ("medium", "Medium"), ("low", "Low"),
+                              ("clean", "No known issue")):
+                lbl = JLabel("", DotIcon(sev_color(key)), SwingConstants.LEFT)
+                lbl.setIconTextGap(6)
+                lbl.putClientProperty("word", word)
+                self.sev_labels[key] = lbl
+                legend.add(lbl)
+            self.triage = TriageBar()
+            summary.add(legend)
+            summary.add(Box.createVerticalStrut(7))
+            summary.add(self.triage)
+            summary.setMaximumSize(Dimension(560, 40))
+            head.add(summary)
+            controls.add(head)
+
+            # -- toolbar: capture switches, then everything that loads or leaves
+            r1 = row(8, 8)
             self.cb_passive = JCheckBox("Passive", True)
             # Default OFF on purpose: with it ON and Burp's Target>Scope empty,
             # isInScope() is false for everything and imports silently discard
@@ -562,97 +901,206 @@ if BURP:
             self.cb_scope = JCheckBox("In-scope only", False)
             self.cb_maps = JCheckBox("Fetch .map", True)
             self.cb_issues = JCheckBox("Auto-raise issues", True)
-            self.cb_debug = JCheckBox("Debug log", False)
-            for c in (self.cb_passive, self.cb_scope, self.cb_maps, self.cb_issues,
-                      self.cb_debug):
+            self.cb_debug = JCheckBoxMenuItem("Debug log", False)
+            self.cb_sync = JCheckBoxMenuItem(
+                "Browser sync", False,
+                actionPerformed=lambda e: self._sync_set(self.cb_sync.isSelected()))
+            r1.add(section_label("Capture"))
+            for c in (self.cb_passive, self.cb_scope, self.cb_maps, self.cb_issues):
                 r1.add(c)
-            r1.add(JButton("Import Proxy History",
-                           actionPerformed=lambda e: self._import(True)))
-            r1.add(JButton("Import Site Map",
-                           actionPerformed=lambda e: self._import(False)))
-            r1.add(JButton("Load retire.js DB...", actionPerformed=self.on_load_db))
-            r1.add(JButton("Load OSV...", actionPerformed=self.on_load_osv))
-            r1.add(JButton("Load Snyk JSON...", actionPerformed=self.on_load_snyk))
-            r1.add(JButton("Diagnostics", actionPerformed=self.on_diagnostics))
-            r1.add(JButton("Self-test", actionPerformed=self.on_selftest))
+            r1.add(vsep())
+            r1.add(menu_button("Import", [
+                ("Proxy history", lambda e: self._import(True)),
+                ("Site map", lambda e: self._import(False))]))
+            r1.add(Box.createHorizontalStrut(6))
+            r1.add(menu_button("Databases", [
+                ("Load retire.js DB...", self.on_load_db),
+                ("Load OSV...", self.on_load_osv),
+                ("Load Snyk JSON...", self.on_load_snyk)]))
+            r1.add(Box.createHorizontalStrut(6))
+            r1.add(menu_button("Export", [
+                ("Send to Burp Issues", self.on_push_issues),
+                None,
+                ("CSV...", self.on_export_csv),
+                ("Markdown...", self.on_export_md)]))
+            r1.add(Box.createHorizontalStrut(6))
+            r1.add(menu_button("Tools", [
+                ("Self-test", lambda e: self._to_log(self.on_selftest, e)),
+                ("Diagnostics", lambda e: self._to_log(self.on_diagnostics, e)),
+                self.cb_debug,
+                None,
+                self.cb_sync,
+                ("Copy browser pairing code", self.on_copy_pairing),
+                None,
+                ("Clear results", self.on_clear)]))
+            r1.add(Box.createHorizontalGlue())
+            r1.add(small("Filter"))
+            self.filter_field = JTextField("", 18)
+            self.filter_field.setMaximumSize(Dimension(260, 28))
+            self.filter_field.putClientProperty("JTextField.placeholderText",
+                                                "component, version, method, file")
+            self.filter_field.getDocument().addDocumentListener(
+                FilterListener(lambda: self.model.set_filter(self.filter_field.getText())))
+            r1.add(self.filter_field)
             controls.add(r1)
 
-            r2 = JPanel()
-            r2.setLayout(BoxLayout(r2, BoxLayout.X_AXIS))
-            r2.setBorder(BorderFactory.createEmptyBorder(2, 6, 6, 6))
-            r2.add(JLabel("Active scan host: "))
+            # -- active scan: its own row, because it is the one thing that sends traffic
+            r2 = row(8, 8)
+            r2.add(section_label("Active scan"))
             self.host_box = JComboBox()
             self.host_box.setEditable(True)
-            self.host_box.setMaximumSize(Dimension(300, 26))
+            self.host_box.setMaximumSize(Dimension(320, 28))
+            self.host_box.setPreferredSize(Dimension(280, 28))
             r2.add(self.host_box)
-            r2.add(JButton("Refresh", actionPerformed=lambda e: self._refresh_hosts()))
-            r2.add(JLabel(" threads "))
-            self.f_threads = JTextField("8", 3)
-            self.f_threads.setMaximumSize(Dimension(42, 26))
+            r2.add(Box.createHorizontalStrut(4))
+            refresh = JButton(u"↻", actionPerformed=lambda e: self._refresh_hosts())
+            refresh.setToolTipText("Refresh hosts from Proxy history")
+            r2.add(refresh)
+            r2.add(small("threads"))
+            self.f_threads = field("8", 3, 46)
             r2.add(self.f_threads)
-            r2.add(JLabel(" depth "))
-            self.f_depth = JTextField("4", 2)
-            self.f_depth.setMaximumSize(Dimension(38, 26))
+            r2.add(small("depth"))
+            self.f_depth = field("4", 2, 40)
             r2.add(self.f_depth)
-            r2.add(JLabel(" max req "))
-            self.f_max = JTextField("1500", 5)
-            self.f_max.setMaximumSize(Dimension(58, 26))
+            r2.add(small("max req"))
+            self.f_max = field("1500", 5, 64)
             r2.add(self.f_max)
+            r2.add(Box.createHorizontalStrut(8))
             self.cb_manifests = JCheckBox("Manifests/SW", True)
             self.cb_chunks = JCheckBox("Guess chunks", False)
             r2.add(self.cb_manifests)
             r2.add(self.cb_chunks)
-            self.btn_start = JButton("Start Active Scan", actionPerformed=self.on_start_active)
-            self.btn_stop = JButton("Stop", actionPerformed=self.on_stop_active)
+            r2.add(Box.createHorizontalGlue())
+            self.btn_start = JButton(u"▶  Start active scan",
+                                     actionPerformed=self.on_start_active)
+            self.btn_start.setFont(self.btn_start.getFont().deriveFont(Font.BOLD))
+            self.btn_start.putClientProperty("JButton.buttonType", "default")
+            self.btn_stop = JButton(u"■  Stop", actionPerformed=self.on_stop_active)
             self.btn_stop.setEnabled(False)
             r2.add(self.btn_start)
+            r2.add(Box.createHorizontalStrut(6))
             r2.add(self.btn_stop)
             controls.add(r2)
 
-            r3 = JPanel()
-            r3.setLayout(BoxLayout(r3, BoxLayout.X_AXIS))
-            r3.setBorder(BorderFactory.createEmptyBorder(0, 6, 6, 6))
-            r3.add(JButton("Send to Issues", actionPerformed=self.on_push_issues))
-            r3.add(JButton("Export CSV", actionPerformed=self.on_export_csv))
-            r3.add(JButton("Export Markdown", actionPerformed=self.on_export_md))
-            r3.add(JButton("Clear", actionPerformed=self.on_clear))
-            r3.add(JLabel("   Filter: "))
-            self.filter_field = JTextField("", 16)
-            self.filter_field.setMaximumSize(Dimension(220, 26))
-            self.filter_field.getDocument().addDocumentListener(
-                FilterListener(lambda: self.model.set_filter(self.filter_field.getText())))
-            r3.add(self.filter_field)
-            self.status = JLabel("   idle - 0 components / 0 responses")
-            r3.add(self.status)
-            controls.add(r3)
-
+            # -- results
             self.table = JTable(self.model)
             self.table.setAutoCreateRowSorter(True)
             try:
                 sorter = TableRowSorter(self.model)
                 sorter.setComparator(2, SeverityComparator())
+                sorter.setSortKeys([RowSorter.SortKey(2, SortOrder.ASCENDING)])
                 self.table.setRowSorter(sorter)
             except Exception:
                 pass
+            self.table.setRowHeight(max(26, self.table.getFontMetrics(
+                self.table.getFont()).getHeight() + 10))
+            self.table.setShowVerticalLines(False)
+            self.table.setShowHorizontalLines(True)
+            self.table.setGridColor(line_color())
+            self.table.setIntercellSpacing(Dimension(0, 1))
+            self.table.setFillsViewportHeight(True)
+            cm = self.table.getColumnModel()
+            # Model order stays as COLS (exports and sorting key off it); the view
+            # leads with severity, which is the primary key in a triage tool.
+            widths = {0: 210, 1: 90, 2: 110, 3: 240, 4: 70, 5: 50, 6: 150, 7: 110, 8: 320}
+            for i in range(len(COLS)):
+                col = cm.getColumn(i)
+                col.setPreferredWidth(widths.get(i, 100))
+                if i == 2:
+                    col.setCellRenderer(SeverityRenderer())
+                elif i in (1, 3, 8):
+                    col.setCellRenderer(CellRenderer(mono=True, muted=(i != 1)))
+                elif i == 5:
+                    col.setCellRenderer(CellRenderer(mono=True, muted=True, right=True))
+                elif i == 0:
+                    col.setCellRenderer(CellRenderer())
+                else:
+                    col.setCellRenderer(CellRenderer(muted=True))
+            self.table.moveColumn(2, 0)
             self.table.getSelectionModel().addListSelectionListener(
                 lambda e: self.on_select(e))
 
             self.detail = JTextArea()
             self.detail.setEditable(False)
-            self.detail.setFont(Font("Monospaced", Font.PLAIN, 12))
+            self.detail.setFont(mono_font(12))
+            self.detail.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12))
+            self.detail.setText("Select a component to see its evidence and advisories.")
             self.logpane = JTextArea()
             self.logpane.setEditable(False)
-            self.logpane.setFont(Font("Monospaced", Font.PLAIN, 12))
+            self.logpane.setFont(mono_font(12))
+            self.logpane.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12))
 
-            tabs = JTabbedPane()
-            tabs.addTab("Evidence", JScrollPane(self.detail))
-            tabs.addTab("Log", JScrollPane(self.logpane))
+            self.tabs = JTabbedPane()
+            self.tabs.addTab("Evidence", JScrollPane(self.detail))
+            self.tabs.addTab("Log", JScrollPane(self.logpane))
 
-            split = JSplitPane(JSplitPane.VERTICAL_SPLIT, JScrollPane(self.table), tabs)
+            table_scroll = JScrollPane(self.table)
+            table_scroll.setBorder(BorderFactory.createEmptyBorder())
+            split = JSplitPane(JSplitPane.VERTICAL_SPLIT, table_scroll, self.tabs)
             split.setResizeWeight(0.62)
+            split.setBorder(BorderFactory.createEmptyBorder())
             self.panel.add(controls, BorderLayout.NORTH)
             self.panel.add(split, BorderLayout.CENTER)
+            self._refresh_triage()
             self._refresh_hosts()
+
+        # ------------------------------------------------------------ browser sync
+        def _sync_payload(self):
+            with self.lock:
+                rows = core.rows_to_json(self.model.rows)
+            return {"tool": "jsinv-burp", "core": core.__version__,
+                    "generated": time.strftime("%Y-%m-%dT%H:%M:%S"), "rows": rows}
+
+        def _sync_set(self, on):
+            if self.sync is not None:
+                self.sync.stop()
+                self.sync = None
+            if on:
+                token = self._cb.loadExtensionSetting("sync_token") or new_sync_token()
+                self._cb.saveExtensionSetting("sync_token", token)
+                try:
+                    self.sync = SyncServer(token, self._sync_payload).start()
+                    self.log("[*] browser sync on: 127.0.0.1:%d (Tools > Copy browser "
+                             "pairing code, paste it in the extension settings)" % SYNC_PORT)
+                except Exception as exc:
+                    self.log("[!] browser sync could not listen on 127.0.0.1:%d: %s"
+                             % (SYNC_PORT, exc))
+                    on = False
+            else:
+                self.log("[*] browser sync off")
+            self._cb.saveExtensionSetting("sync_on", "1" if on else "0")
+            self.cb_sync.setSelected(on)
+            self._set_status()
+
+        def on_copy_pairing(self, event):
+            from java.awt import Toolkit
+            from java.awt.datatransfer import StringSelection
+            if self.sync is None:
+                self._sync_set(True)
+            if self.sync is not None:
+                Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                    StringSelection(self.sync.pairing_code()), None)
+                self.log("[*] pairing code copied to the clipboard")
+
+        def extensionUnloaded(self):
+            # Without this a reloaded extension finds its own old port still bound.
+            if self.sync is not None:
+                self.sync.stop()
+
+        def _to_log(self, handler, event):
+            self.tabs.setSelectedIndex(1)
+            handler(event)
+
+        def _refresh_triage(self):
+            counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "clean": 0}
+            for r in self.model.rows:
+                top = core.max_severity(r["vulns"]) if r["vulns"] else ""
+                counts[top if top in counts else "clean"] += 1
+            for key, lbl in self.sev_labels.items():
+                lbl.setVisible(counts[key] > 0)
+                lbl.setText(u"<html><b>%d</b>&nbsp;%s</html>"
+                            % (counts[key], lbl.getClientProperty("word")))
+            self.triage.set_counts(counts)
 
         def getTabCaption(self):
             return "JS Components"
@@ -671,22 +1119,25 @@ if BURP:
                 pass
 
         def _status_text(self):
-            state = "ACTIVE SCAN running" if self.active_running else "idle"
+            state = "Active scan running" if self.active_running else "Idle"
             extra = ""
             if self.active_running or self.active_done:
-                extra = " | active: %d requests, %d usable responses" % (
+                extra = u"  ·  active: %d requests, %d usable responses" % (
                     self.active_done, self.active_found)
-            return "   %s - %d components / %d responses%s" % (
+            if getattr(self, "sync", None) is not None:
+                extra += u"  ·  browser sync on :%d" % self.sync.port
+            return u"%s  ·  %d components  ·  %d responses analysed%s" % (
                 state, len(self.model.rows), len(self.seen_urls), extra)
 
         def _set_status(self, text=None):
-            msg = text or self._status_text()
+            msg = (text or self._status_text()).strip()
             SwingUtilities.invokeLater(lambda: self.status.setText(msg))
 
         def _refresh_ui(self):
             try:
                 self.model.reindex()
                 self.status.setText(self._status_text())
+                self._refresh_triage()
             except Exception as exc:
                 self.log("[!] ui: %s" % exc)
 
@@ -949,6 +1400,15 @@ if BURP:
                             target = str(URL(URL(url), location))
                         except Exception:
                             target = None
+                        # _discover applies the scope filter to links; a Location
+                        # header must get the same test, or a target redirect
+                        # walks the authenticated scanner onto an out-of-scope
+                        # host while the UI still says "In-scope only".
+                        if (target and self.cb_scope.isSelected()
+                                and not self._cb.isInScope(URL(target))):
+                            self.log("[*] redirect target out of scope, not "
+                                     "followed: %s" % target)
+                            target = None
                         if target and target not in chain:
                             chain.append(url)
                             with self.lock:
@@ -1026,19 +1486,30 @@ if BURP:
             local_seen = set(seeds)
             seen_lock = threading.Lock()
             counter = [0]
+            # Workers that are mid-fetch and may still enqueue more work. Exiting
+            # on an empty queue alone collapsed the pool: while the first worker
+            # waited on the seed response, every other worker timed out and quit
+            # for good, so the scan ran single-threaded and could finish early
+            # with URLs still queued - while logging "active scan done".
+            in_flight = [0]
 
             def worker():
                 while not self.stop_flag.is_set():
                     try:
                         url, d = q.get(True, 3)
                     except Exception:
-                        return
-                    try:
                         with seen_lock:
-                            if counter[0] >= max_req:
-                                self.stop_flag.set()
-                                return
-                            counter[0] += 1
+                            idle = in_flight[0] == 0
+                        if idle and q.empty():
+                            return
+                        continue
+                    with seen_lock:
+                        if counter[0] >= max_req:
+                            self.stop_flag.set()
+                            return
+                        counter[0] += 1
+                        in_flight[0] += 1
+                    try:
                         res = self._fetch(url)
                         self.active_done += 1
                         if self.active_done % 10 == 0:
@@ -1061,6 +1532,11 @@ if BURP:
                             q.put((nxt, d + 1))
                     except Exception as exc:
                         self.log("[!] active worker: %s" % exc)
+                    finally:
+                        # must drop to zero only once this worker can no longer
+                        # enqueue, or the others exit while work is still coming
+                        with seen_lock:
+                            in_flight[0] -= 1
 
             pool = []
             for _ in range(threads):
@@ -1129,6 +1605,13 @@ if BURP:
         def _analyze(self, url, body, mime, rr, origin):
             if not body or not self._interesting(url, mime):
                 return
+            # R4: nothing fails silently. detect() cuts the text at this limit,
+            # so anything past it is invisible unless we say so.
+            if len(body) > core.DEFAULT_SCAN_LIMIT:
+                with self.lock:
+                    self.oversized.append(url)
+                self.log("[!] %s is %d B: only the first %d B were scanned"
+                         % (url[:90], len(body), core.DEFAULT_SCAN_LIMIT))
             findings = core.detect_path(url)
             is_map = (url.split("?")[0].endswith(".map")
                       or body.lstrip()[:14].startswith('{"version":3'))
@@ -1325,7 +1808,7 @@ if BURP:
                     elif js_like == 0:
                         self.log("=> PROBLEM: no JS/HTML responses in history.")
                     else:
-                        self.log("=> history looks usable - press Import Proxy History.")
+                        self.log("=> history looks usable - use Import > Proxy history.")
                     self.log("--- end ---")
                 except Exception as exc:
                     self.log("[!] diagnostics: %s" % exc)

@@ -12,8 +12,8 @@
 // Snyk's database is proprietary and not publicly downloadable, so none ships
 // here: SnykDB ingests output you generate yourself with `snyk test --json`.
 
-import { npmName, verGe, verLt, verKey, makeVuln, normalizeSeverity, severityRank, severityLabel }
-  from "./detect.js";
+import { npmName, verGe, verLt, verKey, makeVuln, normalizeSeverity, severityRank,
+  severityLabel, cvssBaseScore } from "./detect.js";
 
 const VER_TOKEN = "§§version§§";
 
@@ -157,7 +157,10 @@ export class OsvDB {
       }
       const entry = { package: { name: pkg.name, ecosystem: "npm" } };
       if (ranges.length) entry.ranges = ranges;
-      if (Array.isArray(aff.versions) && aff.versions.length <= 400) {
+      // Keep the version list whenever there is no range to match on, however
+      // long it is. Dropping it past 400 left records with neither ranges nor
+      // versions: stored, counted in the import total, and unable to ever match.
+      if (Array.isArray(aff.versions) && (!ranges.length || aff.versions.length <= 400)) {
         entry.versions = aff.versions;
       }
       affected.push(entry);
@@ -231,7 +234,8 @@ export class OsvDB {
         break;
       }
     }
-    return [normalizeSeverity(dbs.severity, score), score, vector];
+    if (score == null && vector) score = cvssBaseScore(vector);
+    return [normalizeSeverity(dbs.severity, score, vector), score, vector];
   }
 
   static fixedVersion(aff) {
@@ -309,7 +313,10 @@ export class SnykDB {
     if (typeof specs === "string") specs = [specs];
     if (!specs || !specs.length) {
       const fixed = v.fixedIn || [];
-      return fixed.length ? fixed.some((f) => verLt(version, f)) : true;
+      // Neither a range nor a fixed version: the record cannot say which versions
+      // are affected. Claiming "all of them" put a false Critical in front of a
+      // client, which costs more than a missed Low.
+      return fixed.length ? fixed.some((f) => verLt(version, f)) : false;
     }
     for (const spec of specs) {
       let ok = true;
@@ -395,8 +402,11 @@ export class VulnStore {
       }
       for (const raw of found) {
         const v = { ...raw, source: raw.source || label };
-        const key = (v.cve || "").toUpperCase() ||
-          `id:${v.id || (v.summary || "").slice(0, 40)}`;
+        // Key on the FIRST CVE, not the joined string: one source listing
+        // "CVE-A, CVE-B" and another listing "CVE-A" are the same advisory and
+        // must not produce two rows.
+        const cves = (v.cve || "").split(",").map((c) => c.trim().toUpperCase()).filter(Boolean);
+        const key = cves[0] || `id:${v.id || (v.summary || "").slice(0, 40)}`;
         const prev = merged.get(key);
         if (!prev) {
           merged.set(key, v);
@@ -408,6 +418,7 @@ export class VulnStore {
         }
         if (!prev.below && v.below) prev.below = v.below;
         if (!prev.summary && v.summary) prev.summary = v.summary;
+        if ((v.cve || "").length > (prev.cve || "").length) prev.cve = v.cve;
         const srcs = new Set([...(prev.source || "").split("+"), v.source].filter(Boolean));
         prev.source = [...srcs].sort().join("+");
       }

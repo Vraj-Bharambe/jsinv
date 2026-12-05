@@ -20,6 +20,7 @@ import {
   consolidate, sourcemapUrl, extractRedirects, maxSeverity, severityLabel,
 } from "./detect.js";
 import { RetireDB, OsvDB, SnykDB, VulnStore } from "./vulndb.js";
+import { readZipJson } from "./zip.js";
 import { api } from "./platform.js";
 
 const SKIP_EXT = /\.(png|jpe?g|gif|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|zip|gz|avif|webp)(\?|$)/i;
@@ -32,6 +33,12 @@ const MANIFEST_PATHS = [
   "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
 ];
 const MAX_BODY = 12 * 1024 * 1024;
+// Parallel fetches for discovered assets. Chromium allows 6 per host anyway, so
+// going higher only queues them in the network stack.
+const FETCH_CONCURRENCY = 6;
+// Per-tab ceiling on raw findings. Without one a long session on a heavy SPA
+// grows the array, and the session-storage blob, without limit.
+const MAX_FINDINGS = 50_000;
 const RE_NEXT_BUILDID = /"buildId"\s*:\s*"([\w-]{1,60})"/;
 
 // ------------------------------------------------------------------ state
@@ -43,7 +50,59 @@ const wrLog = [];
 let settings = {
   autoScan: true, fetchMaps: true, probeManifests: true,
   minConfidence: "low", scanLimit: 4_000_000,
+  sameOriginOnly: true, allowHosts: "",
+  burpSync: false, burpPairing: "",
 };
+
+/**
+ * May the extension ORIGINATE a request to this URL?
+ *
+ * Only for URLs the extension discovered itself - manifest entries, blind .map
+ * probes, client-side redirect targets, the collector's script list. Traffic the
+ * browser already made is observed, not originated, and is always scanned.
+ *
+ * Without this the target decided where an authenticated scanner went: a page
+ * carrying location="https://elsewhere.tld/x.js" made the extension fetch that
+ * host with credentials, which on an engagement is a scope violation nobody
+ * authorised. The CLI has had --allow-domain since the start; this is the same
+ * rule, enforced in the same place.
+ */
+function inScope(url, state) {
+  if (!settings.sameOriginOnly) return true;
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+  if (!state.origin) return true;                 // origin not established yet
+  if (u.origin === state.origin) return true;
+  const host = u.hostname.toLowerCase();
+  for (const raw of String(settings.allowHosts || "").split(/[\s,]+/)) {
+    const s = raw.trim().toLowerCase().replace(/^\*\./, "");
+    if (s && (host === s || host.endsWith("." + s))) return true;
+  }
+  return false;
+}
+
+/** Scan a URL the extension discovered itself. Scope-checked; see inScope(). */
+async function analyzeDiscovered(tabId, url, depth = 0) {
+  const state = tabState(tabId);
+  if (!inScope(url, state)) {
+    state.outOfScope = (state.outOfScope || 0) + 1;
+    return;
+  }
+  await analyzeUrl(tabId, url, depth);
+}
+
+/** Run jobs with a small concurrency limit instead of strictly one at a time. */
+async function inBatches(items, limit, fn) {
+  const list = [...items];
+  while (list.length) {
+    await Promise.all(list.splice(0, limit).map((x) => fn(x)));
+  }
+}
 
 /** Record a committed document, ignoring a repeat of the same URL. */
 function noteNavigation(tabId, url) {
@@ -163,6 +222,239 @@ function rescoreAll() {
   }
 }
 
+// ------------------------------------------------------------------ one-click databases
+// The two free sources, fetched straight from their publishers. Snyk stays a manual
+// load: its data is proprietary and never downloadable.
+const DB_SOURCES = {
+  retire: "https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json",
+  osv: "https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip",
+};
+let dbJob = { running: false, kind: "", note: "", errors: {} };
+
+async function dbMeta() {
+  return (await api.storage.local.get("dbMeta")).dbMeta || {};
+}
+
+async function stampDb(kind, via) {
+  const meta = await dbMeta();
+  if (via) meta[kind] = { updated: Date.now(), via };
+  else delete meta[kind];
+  await api.storage.local.set({ dbMeta: meta });
+}
+
+async function fullDbInfo() {
+  return { ...dbInfo, updated: await dbMeta(), job: { ...dbJob } };
+}
+
+// Progress goes to storage.session as it changes: the popup reads it, and the API
+// call itself keeps a Chromium service worker alive through a long download.
+let lastJobWrite = 0;
+function jobNote(note) {
+  dbJob.note = note;
+  if (Date.now() - lastJobWrite > 1500) {
+    lastJobWrite = Date.now();
+    api.storage.session.set({ dbJob }).catch(() => {});
+  }
+}
+
+async function downloadBlob(url, label) {
+  const resp = await fetch(url, { cache: "no-store", credentials: "omit" });
+  if (!resp.ok) throw new Error(`download failed: HTTP ${resp.status}`);
+  const total = Number(resp.headers.get("content-length")) || 0;
+  const reader = resp.body.getReader();
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    jobNote(total
+      ? `${label}: download ${Math.round((got / total) * 100)}%`
+      : `${label}: download ${(got / 1e6).toFixed(0)} MB`);
+  }
+  return new Blob(parts);
+}
+
+async function updateDatabases(kinds) {
+  if (dbJob.running) return;
+  dbJob = { running: true, kind: "", note: "Starting…", errors: {} };
+  try {
+    for (const kind of kinds) {
+      if (!DB_SOURCES[kind]) continue;
+      dbJob.kind = kind;
+      try {
+        const blob = await downloadBlob(DB_SOURCES[kind], kind === "osv" ? "OSV" : "retire.js");
+        let payload;
+        if (kind === "retire") {
+          payload = JSON.parse(await blob.text());
+          if (!new RetireDB(payload).count) throw new Error("file held no records");
+        } else {
+          payload = [];
+          let n = 0;
+          for await (const rec of readZipJson(blob, () => {})) {
+            const list = Array.isArray(rec) ? rec : [rec];
+            for (const one of list) {
+              const compact = OsvDB.compact(one);
+              if (compact) payload.push(compact);
+            }
+            if (++n % 2000 === 0) jobNote(`OSV: reading ${n.toLocaleString("en")}`);
+          }
+          if (!payload.length) throw new Error("archive held no npm advisories");
+        }
+        jobNote(`${kind === "osv" ? "OSV" : "retire.js"}: saving`);
+        await idbPut(kind, payload);
+        await stampDb(kind, "download");
+      } catch (e) {
+        dbJob.errors[kind] = String((e && e.message) || e);
+      }
+    }
+    await rebuildVulnStore();
+    rescoreAll();
+    for (const tabId of tabs.keys()) badge(tabId);
+  } finally {
+    dbJob.running = false;
+    dbJob.kind = "";
+    dbJob.note = "";
+    api.storage.session.set({ dbJob }).catch(() => {});
+  }
+}
+
+// ------------------------------------------------------------------ Burp sync
+// Burp's findings are pulled from the Burp extension's loopback endpoint and kept in
+// storage.local until the user clears them: Burp restarting, the browser
+// restarting, or the target going away does not lose what was found.
+const CONF_RANK = { high: 0, medium: 1, low: 2 };
+const MAX_BURP_LOCATIONS = 200;
+let burpState = { lastOk: 0, lastTry: 0, error: "", total: 0 };
+
+/** "http://127.0.0.1:27850#<token>" - the code Burp copies to the clipboard. */
+function parsePairing(code) {
+  const m = String(code || "").trim()
+    .match(/^(http:\/\/(?:127\.0\.0\.1|localhost):\d{2,5})\/?#([0-9a-f]{16,128})$/i);
+  return m ? { url: m[1], token: m[2] } : null;
+}
+
+const locKey = (l) => `${l.file}|${l.line}|${l.col}|${l.method}`;
+
+function locHost(loc) {
+  try {
+    return new URL(String((loc && loc.file) || "").split(" -> ")[0]).host;
+  } catch {
+    return "";
+  }
+}
+
+/** Fold one Burp payload into the kept store; nothing already kept is dropped. */
+function mergeBurp(store, rows) {
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || typeof r.component !== "string" || !r.component) continue;
+    const version = typeof r.version === "string" ? r.version : "";
+    const key = `${r.component.toLowerCase()}|${version}`;
+    const cur = store[key] || (store[key] = {
+      component: r.component, version, confidence: "low",
+      methods: [], locations: [], burpVulns: [],
+    });
+    if (CONF_RANK[r.confidence] < CONF_RANK[cur.confidence]) cur.confidence = r.confidence;
+    cur.methods = [...new Set([...cur.methods, ...(r.methods || []).map(String)])];
+    const seen = new Set(cur.locations.map(locKey));
+    for (const l of r.locations || []) {
+      if (cur.locations.length >= MAX_BURP_LOCATIONS) break;
+      if (!l || typeof l.file !== "string") continue;
+      const loc = { file: l.file, line: l.line | 0, col: l.col | 0,
+        evidence: String(l.evidence || "").slice(0, 400), method: String(l.method || "burp") };
+      if (!seen.has(locKey(loc))) {
+        seen.add(locKey(loc));
+        cur.locations.push(loc);
+      }
+    }
+    if (Array.isArray(r.vulnerabilities) && r.vulnerabilities.length) {
+      cur.burpVulns = r.vulnerabilities;
+    }
+  }
+  return store;
+}
+
+async function syncBurp() {
+  const pair = parsePairing(settings.burpPairing);
+  if (!settings.burpSync || !pair) return burpState;
+  burpState.lastTry = Date.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 5000);
+  try {
+    const resp = await fetch(`${pair.url}/v1/findings`, {
+      headers: { "X-Jsinv-Token": pair.token },
+      cache: "no-store", credentials: "omit", signal: ctl.signal,
+    });
+    if (resp.status === 401) throw new Error("Burp rejected the pairing code. Copy it again from Burp.");
+    if (!resp.ok) throw new Error(`Burp answered HTTP ${resp.status}`);
+    const data = await resp.json();
+    const store = (await api.storage.local.get("burpRows")).burpRows || {};
+    mergeBurp(store, data.rows);
+    await api.storage.local.set({ burpRows: store });
+    burpState = { ...burpState, lastOk: Date.now(), error: "", total: Object.keys(store).length };
+  } catch (e) {
+    burpState.error = e && e.name === "AbortError" ? "Burp did not answer in time"
+      : /fetch|network/i.test(String(e)) ? "Burp is not reachable. Is Tools > Browser sync on?"
+      : String((e && e.message) || e);
+  } finally {
+    clearTimeout(timer);
+  }
+  await api.storage.local.set({ burpState });
+  return burpState;
+}
+
+let burpLoaded = false;
+const BURP_MSGS = new Set(["getInventory", "dbInfo", "getSettings", "setSettings",
+  "burpSync", "clearBurp"]);
+async function loadBurpState() {
+  burpLoaded = true;
+  scheduleBurp();
+  const got = await api.storage.local.get(["burpState", "burpRows"]);
+  if (got.burpState) burpState = got.burpState;
+  burpState.total = Object.keys(got.burpRows || {}).length;
+}
+
+function scheduleBurp() {
+  if (!api.alarms) return;
+  if (settings.burpSync && parsePairing(settings.burpPairing)) {
+    api.alarms.create("burpSync", { periodInMinutes: 1 });
+  } else {
+    api.alarms.clear("burpSync");
+  }
+}
+
+if (api.alarms) {
+  api.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name !== "burpSync") return;
+    await loadSettings();
+    await syncBurp();
+  });
+}
+
+/** Kept Burp rows that were seen on this page's host, scored with the local databases. */
+async function burpRowsFor(origin) {
+  let host = "";
+  try { host = new URL(origin).host; } catch { return []; }
+  const store = (await api.storage.local.get("burpRows")).burpRows || {};
+  const out = [];
+  for (const r of Object.values(store)) {
+    const locations = r.locations.filter((l) => locHost(l) === host);
+    if (!locations.length) continue;
+    let vulns = r.version && vulndb.size ? vulndb.vulnsFor(r.component, r.version) : [];
+    if (!vulns.length) vulns = r.burpVulns || [];
+    out.push({ ...r, locations, vulns });
+  }
+  return out;
+}
+
+function burpInfo(here) {
+  return {
+    enabled: !!settings.burpSync, paired: !!parsePairing(settings.burpPairing),
+    lastOk: burpState.lastOk, error: burpState.error, total: burpState.total, here,
+  };
+}
+
 // ------------------------------------------------------------------ fetching
 async function fetchText(url) {
   try {
@@ -219,6 +511,13 @@ function kindOf(url, ctype = "") {
 function addFindings(state, findings, origin) {
   if (!findings || !findings.length) return;
   for (const f of findings) {
+    if (state.findings.length >= MAX_FINDINGS) {
+      if (!state.findingsCapped) {
+        state.findingsCapped = true;
+        state.errors.push(`findings capped at ${MAX_FINDINGS}; inventory is incomplete`);
+      }
+      return;
+    }
     f.origin = f.origin || origin;
     if (vulndb.size && f.version && (!f.vulns || !f.vulns.length)) {
       f.vulns = vulndb.vulnsFor(f.component, f.version);
@@ -247,6 +546,13 @@ async function analyzeUrl(tabId, url, depth = 0) {
     }
     const kind = kindOf(url, type);
     state.assets.push({ url, kind, bytes: body.length, status });
+    // R4: nothing fails silently. detect() cuts the text at scanLimit, so
+    // anything past that point is invisible unless the popup says so.
+    if (body.length > settings.scanLimit) {
+      state.errors.push(
+        `${url}: ${body.length} B, only the first ${settings.scanLimit} B scanned `
+        + "(raise the scan limit in Settings)");
+    }
 
     addFindings(state, detectPath(url), "static");
 
@@ -275,19 +581,22 @@ async function analyzeUrl(tabId, url, depth = 0) {
       const target = declared
         ? new URL(declared, url).href
         : url.split("?")[0] + ".map";
-      if (!state.seen.has(target)) await analyzeUrl(tabId, target, depth + 1);
+      if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
     }
 
     // manifests and service workers list assets the user never triggered
     if (kind === "json" || /sw\.js|service-worker|precache/i.test(url)) {
+      const targets = [];
       for (const asset of manifestAssets(body)) {
         try {
           const abs = new URL(asset, url).href;
-          if (ASSET_EXT.test(abs) && !state.seen.has(abs)) {
-            await analyzeUrl(tabId, abs, depth + 1);
-          }
+          if (ASSET_EXT.test(abs) && !state.seen.has(abs)) targets.push(abs);
         } catch { /* ignore malformed entries */ }
       }
+      // A manifest can list hundreds of chunks. One at a time made a scan take
+      // several times longer than the network required.
+      await inBatches(targets, FETCH_CONCURRENCY,
+        (abs) => analyzeDiscovered(tabId, abs, depth + 1));
     }
 
     // Next.js build manifest, from the buildId in __NEXT_DATA__
@@ -296,7 +605,7 @@ async function analyzeUrl(tabId, url, depth = 0) {
       const root = new URL(url).origin;
       for (const suffix of ["_buildManifest.js", "_ssgManifest.js"]) {
         const u = `${root}/_next/static/${nx[1]}/${suffix}`;
-        if (!state.seen.has(u)) await analyzeUrl(tabId, u, depth + 1);
+        if (!state.seen.has(u)) await analyzeDiscovered(tabId, u, depth + 1);
       }
     }
 
@@ -309,7 +618,9 @@ async function analyzeUrl(tabId, url, depth = 0) {
           noteRedirect(tabId, url, "client", target);
           // Follow it: no HTTP client does, so without this the scan stops at a
           // one-line "redirecting..." page and never reaches the real application.
-          if (!state.seen.has(target.split("#")[0])) await analyzeUrl(tabId, target, depth + 1);
+          if (!state.seen.has(target.split("#")[0])) {
+            await analyzeDiscovered(tabId, target, depth + 1);
+          }
         } catch { /* ignore */ }
       }
     }
@@ -339,31 +650,42 @@ function manifestAssets(body) {
 
 async function probeManifests(tabId, origin) {
   if (!settings.probeManifests || !origin) return;
-  for (const path of MANIFEST_PATHS) {
-    await analyzeUrl(tabId, origin + path, 1);
-  }
+  // 16 blind probes one after another cost 16 round trips before the badge
+  // could update. They are independent, so run them a few at a time.
+  await inBatches(MANIFEST_PATHS, FETCH_CONCURRENCY,
+    (path) => analyzeDiscovered(tabId, origin + path, 1));
 }
 
 // ------------------------------------------------------------------ persistence
 let persistTimer = null;
+// Every tab waiting to be written. A single pending tabId meant the timer only
+// ever wrote the FIRST tab that asked: with two tabs scanning, the second one's
+// calls returned early, were never rescheduled, and its findings vanished the
+// next time MV3 recycled the worker.
+const persistDirty = new Set();
 
 function persist(tabId) {
   // Coalesce writes: analysis fires many small updates and storage.session is
   // slower than the scan loop.
+  persistDirty.add(tabId);
   if (persistTimer) return Promise.resolve();
   persistTimer = setTimeout(async () => {
     persistTimer = null;
-    try {
-      const s = tabs.get(tabId);
-      if (!s) return;
-      await api.storage.session.set({
-        [`tab:${tabId}`]: {
-          origin: s.origin, findings: s.findings, assets: s.assets,
-          runtime: s.runtime, redirects: s.redirects, navigations: s.navigations || [],
-          errors: s.errors.slice(0, 20),
-        },
-      });
-    } catch { /* session storage is best-effort */ }
+    const due = [...persistDirty];
+    persistDirty.clear();
+    for (const id of due) {
+      try {
+        const s = tabs.get(id);
+        if (!s) continue;
+        await api.storage.session.set({
+          [`tab:${id}`]: {
+            origin: s.origin, findings: s.findings, assets: s.assets,
+            runtime: s.runtime, redirects: s.redirects, navigations: s.navigations || [],
+            errors: s.errors.slice(0, 20),
+          },
+        });
+      } catch { /* session storage is best-effort */ }
+    }
   }, 400);
   return Promise.resolve();
 }
@@ -389,17 +711,31 @@ async function restore(tabId) {
   }
 }
 
+const badgeTimers = new Map();
+
+/**
+ * Update the toolbar count.
+ *
+ * Debounced, because this used to run a full consolidate() after EVERY completed
+ * request: ~12 ms over 4,800 findings, repeated once per asset, which is seconds
+ * of pure rollup on a heavy page and grows as findings grow. It is a toolbar
+ * number, not a live readout, so a trailing update is plenty.
+ */
 function badge(tabId) {
-  const s = tabs.get(tabId);
-  if (!s) return;
-  const rows = consolidate(s.findings);
-  const vulnCount = rows.filter((r) => r.vulns.length).length;
-  const text = vulnCount ? String(vulnCount) : (rows.length ? String(rows.length) : "");
-  const color = vulnCount ? "#b3261e" : "#5f6368";
-  try {
-    api.action.setBadgeText({ tabId, text });
-    api.action.setBadgeBackgroundColor({ tabId, color });
-  } catch { /* tab may have closed */ }
+  if (badgeTimers.has(tabId)) return;
+  badgeTimers.set(tabId, setTimeout(() => {
+    badgeTimers.delete(tabId);
+    const s = tabs.get(tabId);
+    if (!s) return;
+    const rows = consolidate(s.findings);
+    const vulnCount = rows.filter((r) => r.vulns.length).length;
+    const text = vulnCount ? String(vulnCount) : (rows.length ? String(rows.length) : "");
+    const color = vulnCount ? "#b3261e" : "#5f6368";
+    try {
+      api.action.setBadgeText({ tabId, text });
+      api.action.setBadgeBackgroundColor({ tabId, color });
+    } catch { /* tab may have closed */ }
+  }, 300));
 }
 
 // ------------------------------------------------------------------ listeners
@@ -456,8 +792,10 @@ api.webRequest.onBeforeRedirect.addListener(
     wrLog.push(`redirect type=${details.type} tab=${details.tabId} ${details.statusCode} ${details.url} -> ${details.redirectUrl}`);
     if (wrLog.length > 200) wrLog.shift();
     if (details.tabId < 0) return;
-    const s = tabState(details.tabId);
-    s.redirects.push({ from: details.url, status: details.statusCode, to: details.redirectUrl });
+    // via noteRedirect, not a bare push: it drops the meaningless X -> X hops
+    // and caps the list, and a redirect loop on a half-broken SSO would
+    // otherwise append an entry per hop, for ever, into session storage.
+    noteRedirect(details.tabId, details.url, details.statusCode, details.redirectUrl);
     if (details.type === "main_frame" && settings.autoScan) {
       void analyzeUrl(details.tabId, details.url);
     }
@@ -497,6 +835,9 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
   (async () => {
     await loadSettings();
     if (!vulndb.size) await rebuildVulnStore();
+    // Only the messages that show Burp state pay for loading it; pageSeen and the
+    // collector run during a cold start, where every await risks the first page.
+    if (!burpLoaded && BURP_MSGS.has(msg && msg.type)) await loadBurpState();
 
     switch (msg && msg.type) {
       case "runtime": {
@@ -510,9 +851,12 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         s.findings = s.findings.filter((f) => f.origin !== "runtime");
         addFindings(s, findings, "runtime");
         if (settings.autoScan) {
-          for (const u of urls) {
-            if (ASSET_EXT.test(u) && !s.seen.has(u.split("#")[0])) void analyzeUrl(tabId, u);
-          }
+          // This list arrives over the page-visible postMessage channel, so any
+          // script on the page can shape it. analyzeDiscovered applies the scope
+          // check, which is what stops a hostile page choosing where an
+          // authenticated scanner goes. See bridge.js.
+          const fresh = urls.filter((u) => ASSET_EXT.test(u) && !s.seen.has(u.split("#")[0]));
+          void inBatches(fresh, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
         }
         badge(tabId);
         await persist(tabId);
@@ -558,16 +902,55 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
           methods: [...r.methods], origins: [...r.origins],
           hit_count: r.locations.length, locations: r.locations,
           vulns: r.vulns,
-          max_severity: severityLabel(maxSeverity(r.vulns)),
-          max_severity_rank: r.vulns.length ? maxSeverity(r.vulns) : "",
         }));
+        // Burp's kept findings for this host join the page's own, marked "burp".
+        const byKey = new Map(rows.map((r) => [`${r.component.toLowerCase()}|${r.version}`, r]));
+        const fromBurp = await burpRowsFor(s.origin);
+        for (const b of fromBurp) {
+          const key = `${b.component.toLowerCase()}|${b.version}`;
+          const cur = byKey.get(key);
+          if (cur) {
+            if (!cur.origins.includes("burp")) cur.origins.push("burp");
+            cur.methods = [...new Set([...cur.methods, ...b.methods])];
+            cur.locations = cur.locations.concat(b.locations);
+            if (!cur.vulns.length) cur.vulns = b.vulns;
+          } else {
+            const row = { component: b.component, version: b.version, confidence: b.confidence,
+              methods: b.methods, origins: ["burp"], locations: b.locations, vulns: b.vulns };
+            rows.push(row);
+            byKey.set(key, row);
+          }
+        }
+        for (const r of rows) {
+          r.hit_count = r.locations.length;
+          r.max_severity = severityLabel(maxSeverity(r.vulns));
+          r.max_severity_rank = r.vulns.length ? maxSeverity(r.vulns) : "";
+        }
         return respond({
           ok: true, rows,
           assets: s.assets, redirects: s.redirects, navigations: s.navigations || [],
-          scanning: s.scanning,
-          origin: s.origin, dbInfo, errors: s.errors.slice(0, 10),
-          runtimeSeen: !!s.runtime, settings,
+          scanning: s.scanning, outOfScope: s.outOfScope || 0,
+          origin: s.origin, dbInfo: await fullDbInfo(), errors: s.errors.slice(0, 10),
+          runtimeSeen: !!s.runtime, settings, burp: burpInfo(fromBurp.length),
         });
+      }
+
+      case "updateDbs": {
+        // Answer at once: the popup may close mid-download, the job carries on here.
+        void updateDatabases(msg.kinds || ["retire", "osv"]);
+        return respond({ ok: true, dbInfo: await fullDbInfo() });
+      }
+
+      case "burpSync": {
+        await syncBurp();
+        return respond({ ok: true, burp: burpInfo(0) });
+      }
+
+      case "clearBurp": {
+        await api.storage.local.remove("burpRows");
+        burpState = { ...burpState, total: 0 };
+        await api.storage.local.set({ burpState });
+        return respond({ ok: true, burp: burpInfo(0) });
       }
 
       case "rescan": {
@@ -592,16 +975,19 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
       }
 
       case "deepScan": {
-        // Re-probe manifests and re-fetch every asset the page reported, ignoring
-        // the seen-set. Finds chunks that only appear in a manifest.
+        // Re-probe manifests AND re-fetch every asset the page reported. The
+        // seen-set used to be refilled with exactly those assets first, which
+        // guaranteed every one of them was skipped: the button's headline job
+        // was a no-op and only new manifest chunks were ever scanned.
         const tabId = msg.tabId;
         const s = tabState(tabId);
-        s.seen = new Set(s.assets.map((a) => a.url.split("#")[0]));
+        const known = s.assets.map((a) => a.url);
+        s.seen = new Set();
         await probeManifests(tabId, s.origin);
+        await inBatches(known, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
         if (s.runtime) {
-          for (const u of s.runtime.scripts || []) {
-            if (ASSET_EXT.test(u)) await analyzeUrl(tabId, u);
-          }
+          const scripts = (s.runtime.scripts || []).filter((u) => ASSET_EXT.test(u));
+          await inBatches(scripts, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
         }
         badge(tabId);
         return respond({ ok: true, assets: s.assets.length });
@@ -611,10 +997,11 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         // msg.kind: retire | osv | snyk ; msg.payload: parsed JSON
         try {
           await idbPut(msg.kind, msg.payload);
-          const info = await rebuildVulnStore();
+          await rebuildVulnStore();
+          await stampDb(msg.kind, "file");
           rescoreAll();
           for (const tabId of tabs.keys()) badge(tabId);
-          return respond({ ok: true, dbInfo: info });
+          return respond({ ok: true, dbInfo: await fullDbInfo() });
         } catch (e) {
           return respond({ ok: false, error: String(e) });
         }
@@ -622,9 +1009,10 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
 
       case "clearDb": {
         await idbDelete(msg.kind);
-        const info = await rebuildVulnStore();
+        await rebuildVulnStore();
+        await stampDb(msg.kind, null);
         rescoreAll();
-        return respond({ ok: true, dbInfo: info });
+        return respond({ ok: true, dbInfo: await fullDbInfo() });
       }
 
       case "getDebug":
@@ -635,16 +1023,19 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
             navigations: st.navigations || [], seen: st.seen.size })) });
 
       case "dbInfo":
-        return respond({ ok: true, dbInfo });
+        return respond({ ok: true, dbInfo: await fullDbInfo(), burp: burpInfo(0) });
 
       case "setSettings": {
         settings = { ...settings, ...(msg.settings || {}) };
         await api.storage.local.set({ settings });
-        return respond({ ok: true, settings });
+        scheduleBurp();
+        if (settings.burpSync) await syncBurp();
+        return respond({ ok: true, settings, burp: burpInfo(0) });
       }
 
       case "getSettings":
-        return respond({ ok: true, settings });
+        return respond({ ok: true, settings, burp: burpInfo(0),
+          pairingValid: !!parsePairing(settings.burpPairing) });
 
       case "collectorError":
         return respond({ ok: true });

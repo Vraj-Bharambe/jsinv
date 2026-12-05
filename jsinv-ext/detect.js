@@ -18,11 +18,15 @@ import {
 } from "./rules.js";
 
 export const DEFAULT_SCAN_LIMIT = 4_000_000;
+// Ceiling on distinct versions reported per signature. Two or three copies of one
+// library in a bundle is normal; a dozen means a runaway pattern, not a finding.
+const MAX_SIG_VERSIONS = 12;
 
 // ---------------------------------------------------------------- compiled tables
-// Compiled once at module load. Each regex is used with .exec() on a fresh string,
-// and none carry /g, so there is no lastIndex state to leak between calls.
-const SIG_COMPILED = SIGNATURES.map(([n, p]) => [n, new RegExp(p, "i")]);
+// Compiled once at module load. Signatures carry /g because every distinct
+// version in a file must be reported, not just the first; allMatches() resets
+// lastIndex on entry and exit so no state leaks between calls.
+const SIG_COMPILED = SIGNATURES.map(([n, p]) => [n, new RegExp(p, "gi")]);
 const MARKER_COMPILED = MARKERS.map(([n, p]) => [n, new RegExp(p)]);
 const PRESENCE_COMPILED = PRESENCE.map(([n, p]) => [n, new RegExp(p)]);
 
@@ -60,12 +64,18 @@ const S = {
 /** Iterate all matches of a /g regex without leaking lastIndex. */
 function* allMatches(re, text) {
   re.lastIndex = 0;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    yield m;
-    if (m.index === re.lastIndex) re.lastIndex++; // guard zero-width matches
+  try {
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      yield m;
+      if (m.index === re.lastIndex) re.lastIndex++; // guard zero-width matches
+    }
+  } finally {
+    // try/finally, not a trailing statement: a caller that breaks out of the
+    // loop would otherwise leave lastIndex set and make the NEXT scan of this
+    // regex start mid-file. These regexes are module-level and reused forever.
+    re.lastIndex = 0;
   }
-  re.lastIndex = 0;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -145,7 +155,50 @@ export function severityFromCvss(score) {
   return "info";
 }
 
-export function normalizeSeverity(value, cvssScore = null) {
+// CVSS v3.0/v3.1 base-score metric weights, from the specification.
+// Mirrors jsinv_core.cvss_base_score(); SEVERITY_SELFTEST holds vector cases that
+// both engines must score identically, so this cannot drift unnoticed.
+const CVSS_W = {
+  AV: { N: 0.85, A: 0.62, L: 0.55, P: 0.2 },
+  AC: { L: 0.77, H: 0.44 },
+  UI: { N: 0.85, R: 0.62 },
+  C: { H: 0.56, L: 0.22, N: 0.0 },
+  I: { H: 0.56, L: 0.22, N: 0.0 },
+  A: { H: 0.56, L: 0.22, N: 0.0 },
+};
+// Privileges Required is weighted differently when Scope is Changed.
+const CVSS_PR = { U: { N: 0.85, L: 0.62, H: 0.27 }, C: { N: 0.85, L: 0.68, H: 0.50 } };
+
+/** The spec's Roundup: one decimal, always upward, without float drift. */
+function cvssRoundup(value) {
+  const i = Math.round(value * 100000);
+  return i % 10000 === 0 ? i / 100000 : (Math.floor(i / 10000) + 1) / 10;
+}
+
+/** CVSS v3.x base score from a vector string, or null if unparseable. */
+export function cvssBaseScore(vector) {
+  if (!vector) return null;
+  const parts = {};
+  for (const item of String(vector).split("/")) {
+    const at = item.indexOf(":");
+    if (at > 0) parts[item.slice(0, at).trim().toUpperCase()] = item.slice(at + 1).trim().toUpperCase();
+  }
+  if (!parts.AV) return null;
+  const scope = parts.S || "U";
+  const av = CVSS_W.AV[parts.AV], ac = CVSS_W.AC[parts.AC];
+  const pr = (CVSS_PR[scope] || {})[parts.PR], ui = CVSS_W.UI[parts.UI];
+  const c = CVSS_W.C[parts.C], i = CVSS_W.I[parts.I], a = CVSS_W.A[parts.A];
+  if ([av, ac, pr, ui, c, i, a].some((x) => x === undefined)) return null;
+  const iss = 1 - ((1 - c) * (1 - i) * (1 - a));
+  const impact = scope === "C"
+    ? 7.52 * (iss - 0.029) - 3.25 * ((iss - 0.02) ** 15)
+    : 6.42 * iss;
+  if (impact <= 0) return 0;
+  const exploitability = 8.22 * av * ac * pr * ui;
+  return cvssRoundup(Math.min((impact + exploitability) * (scope === "C" ? 1.08 : 1), 10));
+}
+
+export function normalizeSeverity(value, cvssScore = null, cvssVector = "") {
   const v = String(value == null ? "" : value).trim().toLowerCase();
   if (SEVERITY_ALIASES[v]) return SEVERITY_ALIASES[v];
   if (cvssScore != null) {
@@ -154,6 +207,11 @@ export function normalizeSeverity(value, cvssScore = null) {
   }
   const numeric = parseFloat(v);
   if (!Number.isNaN(numeric) && /^[0-9.]+$/.test(v)) return severityFromCvss(numeric);
+  // a CVSS vector, either passed explicitly or handed to us as the value itself
+  for (const vec of [cvssVector, value]) {
+    const s = severityFromCvss(cvssBaseScore(vec));
+    if (s) return s;
+  }
   return "";
 }
 
@@ -204,13 +262,18 @@ export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_L
     out.push(finding(name, ver, path, line, col, snippet(text, pos), method, conf));
   };
 
-  // 1. library signatures
+  // 1. library signatures. EVERY distinct version, not just the first match: a
+  // concatenated vendor bundle routinely ships two copies of one library, and
+  // taking only the first hid the vulnerable one entirely (R1).
   for (const [name, re] of SIG_COMPILED) {
-    const m = re.exec(text);
-    if (m) {
+    const versSeen = new Set();
+    for (const m of allMatches(re, text)) {
       const groups = m.slice(1).filter(Boolean);
       const ver = groups.length > 1 ? groups.join(".") : (groups[0] || "");
+      if (versSeen.has(ver)) continue;
+      versSeen.add(ver);
       add(name, ver, m.index, "signature", ver ? "high" : "medium");
+      if (versSeen.size >= MAX_SIG_VERSIONS) break;
     }
   }
 

@@ -300,6 +300,7 @@ class Scanner:
         self.grep_hits = []
         self.redirects = []
         self.truncated = False
+        self.oversized = []          # files cut short by --scan-bytes
         self.scopes = set()
         self.lock = threading.Lock()
         self.grep_rx = re.compile(args.grep, re.I) if args.grep else None
@@ -329,8 +330,13 @@ class Scanner:
         for pat in self.args.allow_domain or []:
             if re.search(pat, host):
                 return True
-        parts = host.split(".")
-        return (".".join(parts[-2:]) if len(parts) >= 2 else host) in self.scopes
+        # Exact host, or a subdomain of one already in scope. The old code took
+        # the last two labels as the "registrable domain", which is wrong for
+        # every multi-part suffix: a target on client.co.in put the whole of
+        # co.in in scope, including unrelated production sites. Getting this
+        # right in general needs the public suffix list; staying narrow needs
+        # nothing, and --allow-domain widens it deliberately.
+        return any(host == s or host.endswith("." + s) for s in self.scopes)
 
     def should_fetch(self, url, kind):
         if url in self.seen:
@@ -434,24 +440,33 @@ class Scanner:
             return
         print("[*] %d seed URLs" % len(queue))
 
+        # One continuous work queue, not a level-synchronous BFS. Submitting a
+        # whole depth level and waiting for all of it meant the pool idled at
+        # every boundary: with --threads 20 and three slow URLs in a level,
+        # seventeen threads sat doing nothing until the slowest one returned.
         with concurrent.futures.ThreadPoolExecutor(max_workers=self.args.threads) as pool:
-            level = queue
-            while level:
-                futures = [pool.submit(self.fetch_and_process, u, d) for u, d in level]
-                nxt = []
-                for fut in concurrent.futures.as_completed(futures):
-                    try:
-                        nxt.extend(fut.result() or [])
-                    except Exception as exc:
-                        log("[!] worker error: %s" % exc)
-                level = []
+            pending = set()
+
+            def submit_new(items):
                 with self.lock:
-                    for u, d in nxt:
+                    for u, d in items:
                         if d > self.args.depth and guess_kind(u) == "html":
                             continue
-                        if u not in self.seen and len(self.seen) < self.args.max_files * 10:
-                            self.seen.add(u)
-                            level.append((u, d))
+                        if u in self.seen or len(self.seen) >= self.args.max_files * 10:
+                            continue
+                        self.seen.add(u)
+                        pending.add(pool.submit(self.fetch_and_process, u, d))
+
+            for u, d in queue:          # seeds are already in self.seen
+                pending.add(pool.submit(self.fetch_and_process, u, d))
+            while pending:
+                done, pending = concurrent.futures.wait(
+                    pending, return_when=concurrent.futures.FIRST_COMPLETED)
+                for fut in done:
+                    try:
+                        submit_new(fut.result() or [])
+                    except Exception as exc:
+                        log("[!] worker error: %s" % exc)
 
     def load_browser_json(self):
         """Runtime components and the real resource list captured in the browser."""
@@ -491,17 +506,16 @@ class Scanner:
         return out
 
     def note_scope(self, url):
-        """Add a URL's registrable domain to the crawl scope."""
+        """Add a URL's host to the crawl scope. Subdomains of it are in scope."""
         try:
-            host = urlparse(url).netloc.split(":")[0].lower()
+            host = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
             if not host:
                 return None
-            parts = host.split(".")
-            reg = ".".join(parts[-2:]) if len(parts) >= 2 else host
             with self.lock:
-                new = reg not in self.scopes
-                self.scopes.add(reg)
-            return reg if new else None
+                new = not any(host == s or host.endswith("." + s) for s in self.scopes)
+                if new:
+                    self.scopes.add(host)
+            return host if new else None
         except Exception:
             return None
 
@@ -534,9 +548,14 @@ class Scanner:
         if final != url:
             # A redirect that lands on another domain (app.tld -> sso.idp.com) used
             # to fall outside scope, so its pages were never crawled.
-            moved = self.note_scope(final)
-            if moved and self.args.follow_redirect_scope:
-                log("[*] redirect widened scope to %s (%s -> %s)" % (moved, url, final))
+            #
+            # --no-redirect-scope used to gate only the LOG LINE: scope was
+            # widened either way, so the one flag a tester has for holding the
+            # crawl inside the engagement did nothing except stop telling them.
+            if self.args.follow_redirect_scope:
+                moved = self.note_scope(final)
+                if moved:
+                    log("[*] redirect widened scope to %s (%s -> %s)" % (moved, url, final))
             with self.lock:
                 self.redirects.append((url, status, final))
 
@@ -552,6 +571,11 @@ class Scanner:
         sha1 = hashlib.sha1(body.encode("utf-8", "replace")).hexdigest()
         with self.lock:
             self.assets.append((url, kind, len(body), sha1))
+            # R4: nothing fails silently. detect() cuts the text at --scan-bytes,
+            # so anything past that point is invisible and the operator has to be
+            # told which files it happened to.
+            if len(body) > self.args.scan_bytes:
+                self.oversized.append((url, len(body)))
         if self.args.verbose:
             log("[+] %-4s %9s  %s" % (kind, "%d B" % len(body), url))
 
@@ -609,10 +633,23 @@ class Scanner:
                     continue
                 with self.lock:
                     self.redirects.append((url, "client", target))
-                moved = self.note_scope(target)
-                if moved:
-                    log("[*] client-side redirect widened scope to %s (%s -> %s)"
-                        % (moved, url, target))
+                # A client-side redirect is a string in a response body, not the
+                # server authoritatively redirecting you, so it is far weaker
+                # evidence than a 3xx and trivially attacker-controlled.
+                # --no-redirect-scope now covers it too: it used to widen scope
+                # unconditionally, so a page saying location="https://evil.tld/"
+                # pulled that host into the crawl whatever the flag said.
+                if self.args.follow_redirect_scope:
+                    moved = self.note_scope(target)
+                    if moved:
+                        log("[*] client-side redirect widened scope to %s (%s -> %s)"
+                            % (moved, url, target))
+                elif self.args.verbose:
+                    log("[*] client redirect to %s: scope not widened "
+                        "(--no-redirect-scope)" % target)
+                # Always queued either way; should_fetch() applies the scope test,
+                # so a same-host hop still gets crawled and an off-host one does
+                # not unless scope was deliberately widened above.
                 if self.args.verbose:
                     log("[>] client redirect  %s -> %s" % (url, target))
                 links.add(target)
@@ -921,6 +958,14 @@ def main():
     if sc.truncated:
         print("\n[!] --max-files (%d) reached: inventory is INCOMPLETE. Raise it."
               % args.max_files)
+    if sc.oversized:
+        print("\n[!] %d file(s) larger than --scan-bytes (%d): only the first %d bytes "
+              "were scanned. Raise --scan-bytes to cover them."
+              % (len(sc.oversized), args.scan_bytes, args.scan_bytes))
+        for u, n in sc.oversized[:5]:
+            print("      %9d B  %s" % (n, core.clean_cell(u, 90)))
+        if len(sc.oversized) > 5:
+            print("      ... %d more" % (len(sc.oversized) - 5))
     if not rows and sc.assets:
         print("\n[!] %d files analysed but no components identified. Try --min-confidence "
               "low, and --grep <library> to check what the files actually contain."
