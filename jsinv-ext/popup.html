@@ -7,44 +7,85 @@
 </head>
 <body>
   <header class="bar">
+    <img class="mark" src="icons/icon48.png" alt="" width="26" height="26">
     <div class="target">
       <span id="origin" class="origin">Reading page…</span>
       <span id="substatus" class="substatus"></span>
     </div>
-    <div class="bar-actions">
-      <button id="rescan" class="icon-btn" title="Rescan this page">Rescan</button>
-      <button id="deep" class="icon-btn" title="Re-probe manifests and every known asset">Deep scan</button>
-      <button id="options" class="icon-btn" title="Vulnerability databases and settings">Settings</button>
-    </div>
+    <button id="options" class="icon-btn" title="Settings" aria-label="Settings">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7"/><circle cx="11" cy="4.5" r="1.5"/><circle cx="5" cy="11.5" r="1.5"/></svg>
+    </button>
   </header>
 
-  <!-- The triage verdict: how bad is this page, at a glance. -->
+  <!-- The workflow, left to right: get advisories, scan, pull in Burp, take it away. -->
+  <nav class="flow" aria-label="Workflow">
+    <div class="step step-db">
+      <button id="updateDb" class="step-btn" title="Download and load the latest retire.js and OSV databases">
+        <span class="num">1</span>
+        <span class="step-text"><b>Databases</b><span id="dbSub" class="step-sub">Checking…</span></span>
+      </button>
+    </div>
+
+    <div class="step step-scan">
+      <button id="rescan" class="step-btn" title="Rescan this page">
+        <span class="num">2</span>
+        <span class="step-text"><b>Scan</b><span id="scanSub" class="step-sub">Rescan page</span></span>
+      </button>
+      <button class="caret" data-menu="scanMenu" aria-haspopup="true" aria-expanded="false" aria-label="More scan options">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+      </button>
+      <div class="menu" id="scanMenu" role="menu" hidden>
+        <button id="deep" role="menuitem"><b>Deep scan</b><small>Re-probe manifests and every known asset</small></button>
+      </div>
+    </div>
+
+    <div class="step step-burp">
+      <button id="burpBtn" class="step-btn" title="Pull findings from the Burp extension">
+        <span class="num">3</span>
+        <span class="step-text"><b>Burp</b><span id="burpSub" class="step-sub">Not connected</span></span>
+      </button>
+      <button class="caret" data-menu="burpMenu" aria-haspopup="true" aria-expanded="false" aria-label="Burp options">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+      </button>
+      <div class="menu" id="burpMenu" role="menu" hidden>
+        <button id="burpSyncNow" role="menuitem"><b>Sync now</b><small>Pull the latest findings from Burp</small></button>
+        <button id="burpClear" role="menuitem" class="danger"><b>Clear Burp findings</b><small id="burpClearSub">Removes every kept finding</small></button>
+        <button id="burpSettings" role="menuitem"><b>Connection settings</b><small>Pairing code and sync</small></button>
+      </div>
+    </div>
+
+    <div class="step step-export">
+      <button class="step-btn" data-menu="exportMenu" aria-haspopup="true" aria-expanded="false">
+        <span class="num">4</span>
+        <span class="step-text"><b>Export</b><span class="step-sub">Report or raw data</span></span>
+      </button>
+      <div class="menu menu-right" id="exportMenu" role="menu" hidden>
+        <button id="exportMd" role="menuitem"><b>Markdown report</b><small>Inventory, advisories and evidence</small></button>
+        <button id="exportCsv" role="menuitem"><b>CSV</b><small>One line per location</small></button>
+        <button id="exportJson" role="menuitem"><b>JSON</b><small>Everything, including files analysed</small></button>
+        <button id="exportCli" role="menuitem"><b>For the CLI</b><small>Feeds jsinv.py --browser-json</small></button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- The verdict. Each tile is also the filter for its severity. -->
   <section id="triage" class="triage" hidden>
-    <div class="triage-bar" id="triageBar" role="img" aria-labelledby="triageLegend"></div>
-    <div class="triage-legend" id="triageLegend"></div>
+    <div class="triage-legend" id="triageLegend" role="group" aria-label="Filter by severity"></div>
+    <div class="triage-bar" id="triageBar" aria-hidden="true"></div>
   </section>
 
   <div class="controls">
-    <input id="filter" type="search" placeholder="Filter components, versions, CVEs" autocomplete="off">
-    <div class="toggles" role="group" aria-label="Which components to list">
-      <button class="toggle is-active" data-view="all">All</button>
-      <button class="toggle" data-view="vuln">Vulnerable</button>
-      <button class="toggle" data-view="versioned">Versioned</button>
-    </div>
+    <label class="search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+      <input id="filter" type="search" placeholder="Filter components, versions, CVEs" autocomplete="off" aria-label="Filter">
+    </label>
+    <span id="showing" class="showing"></span>
   </div>
 
+  <div class="cols" aria-hidden="true">
+    <span>Severity</span><span>Component</span><span>Version</span><span>Advisories</span><span class="r">Confidence</span>
+  </div>
   <main id="list" class="list" aria-live="polite"></main>
-
-  <footer class="foot">
-    <span id="dbstate" class="dbstate"></span>
-    <span class="foot-actions">
-      <button id="exportJson" class="link-btn">JSON</button>
-      <button id="exportCsv" class="link-btn">CSV</button>
-      <button id="exportMd" class="link-btn">Markdown</button>
-      <button id="exportCli" class="link-btn" title="Feeds jsinv.py --browser-json">For CLI</button>
-      <button id="selftest" class="link-btn" title="Verify detection matches the Python engine">Self-test</button>
-    </span>
-  </footer>
 
   <script type="module" src="popup.js"></script>
 </body>

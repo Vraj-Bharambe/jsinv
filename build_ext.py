@@ -44,7 +44,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "jsinv-ext")
 DIST = os.path.join(HERE, "dist")
 
-VERSION = "2.1.0"
+VERSION = "2.3.0"
 GECKO_ID = "jsinv@local.tool"
 # content_scripts "world": "MAIN" landed in Firefox 128; Zen is built on 128+.
 FIREFOX_MIN = "128.0"
@@ -66,7 +66,7 @@ COMMON = {
         "scans every asset, sourcemap and lazy chunk the page loads."
     ),
     "permissions": ["storage", "unlimitedStorage", "webRequest", "webNavigation",
-                    "scripting", "tabs", "downloads"],
+                    "scripting", "tabs", "downloads", "alarms"],
     "host_permissions": ["<all_urls>"],
     "content_scripts": [
         {"matches": ["<all_urls>"], "js": ["collector.js"],
@@ -75,7 +75,7 @@ COMMON = {
          "run_at": "document_start", "world": "ISOLATED", "all_frames": False},
     ],
     "action": {"default_popup": "popup.html", "default_title": "JS Component Inventory"},
-    "icons": {"16": "icons/icon16.png", "48": "icons/icon48.png",
+    "icons": {"16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png",
               "128": "icons/icon128.png"},
 }
 

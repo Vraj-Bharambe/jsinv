@@ -7,7 +7,13 @@
 </head>
 <body>
 <main>
-  <h1>JS Component Inventory</h1>
+  <header class="head">
+    <img src="icons/icon48.png" alt="" width="40" height="40">
+    <div>
+      <h1>JS Component Inventory</h1>
+      <span class="sub">Settings</span>
+    </div>
+  </header>
   <p class="lede">
     Inventories client-side libraries with versions, file paths and CVE severity.
     Runtime versions are read off live page objects; everything else is found by
@@ -26,11 +32,12 @@
     <div class="db" id="db-retire">
       <div class="db-head">
         <h3>retire.js</h3>
-        <span class="db-state">not loaded</span>
+        <span class="db-state">Not loaded</span>
       </div>
       <p>Free, and contributes extra detection signatures as well as CVE mapping.</p>
       <pre>curl -sO https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json</pre>
       <div class="db-actions">
+        <button class="primary update" data-kind="retire">Update now</button>
         <label class="file-btn">Load JSON<input type="file" accept=".json,application/json" data-kind="retire" hidden></label>
         <button class="clear" data-kind="retire">Remove</button>
       </div>
@@ -39,7 +46,7 @@
     <div class="db" id="db-osv">
       <div class="db-head">
         <h3>OSV.dev</h3>
-        <span class="db-state">not loaded</span>
+        <span class="db-state">Not loaded</span>
       </div>
       <p>
         Free, no account, aggregates the GitHub Advisory Database and carries proper
@@ -49,6 +56,7 @@
       </p>
       <pre>curl -sO https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip</pre>
       <div class="db-actions">
+        <button class="primary update" data-kind="osv">Update now</button>
         <label class="file-btn">Load all.zip<input type="file" accept=".zip,application/zip" data-kind="osv" data-mode="zip" hidden></label>
         <label class="file-btn">Load a folder<input type="file" data-kind="osv" data-mode="dir" webkitdirectory directory multiple hidden></label>
         <label class="file-btn">Load JSON file(s)<input type="file" accept=".json,application/json" multiple data-kind="osv" data-mode="files" hidden></label>
@@ -64,7 +72,7 @@
     <div class="db" id="db-snyk">
       <div class="db-head">
         <h3>Snyk</h3>
-        <span class="db-state">not loaded</span>
+        <span class="db-state">Not loaded</span>
       </div>
       <p>
         Snyk's database is proprietary and is not publicly downloadable, so none
@@ -82,6 +90,34 @@
     <p id="dbmsg" class="msg" role="status"></p>
   </section>
 
+  <section id="burp">
+    <h2>Burp connection</h2>
+    <p>
+      Findings from the jsinv Burp extension appear beside the page you have open,
+      tagged <b>Burp</b>, and stay here until you clear them. In Burp, open
+      <b>Tools &rsaquo; Browser sync</b>, then <b>Tools &rsaquo; Copy browser pairing
+      code</b>, and paste the code below. The extension only reads from Burp; it
+      never sends anything to it.
+    </p>
+    <label class="opt opt-inline">
+      <span><b>Pairing code</b> Looks like <code>http://127.0.0.1:27850#…</code></span>
+      <input type="text" id="burpPairing" placeholder="http://127.0.0.1:27850#…" spellcheck="false" autocomplete="off">
+    </label>
+    <label class="opt">
+      <input type="checkbox" id="burpSync">
+      <span>
+        <b>Sync with Burp</b>
+        Pull every minute, and whenever the panel opens.
+      </span>
+    </label>
+    <div class="db-actions">
+      <button id="burpNow" class="primary">Sync now</button>
+      <button id="burpClearAll" class="clear">Clear Burp findings</button>
+      <span id="burpStatus" class="db-state">Not connected</span>
+    </div>
+    <p id="burpmsg" class="msg" role="status"></p>
+  </section>
+
   <section>
     <h2>Scanning</h2>
     <label class="opt">
@@ -89,7 +125,7 @@
       <span>
         <b>Scan automatically</b>
         Fingerprint every asset as the page loads it. Turn this off to scan only
-        when you press Rescan.
+        when you press Scan.
       </span>
     </label>
     <label class="opt">
@@ -115,6 +151,26 @@
       <span><b>Scan window</b> Maximum bytes per file fed to the detectors.</span>
       <input type="number" id="scanLimit" min="100000" step="100000">
     </label>
+    <label class="opt">
+      <input type="checkbox" id="sameOriginOnly">
+      <span>
+        <b>Stay on the page's own origin</b>
+        Only the extension's <em>own</em> requests are limited — manifest entries,
+        <code>.map</code> probes, redirect targets and the page's reported script
+        list. Everything the browser actually loaded is always scanned, wherever
+        it came from. Leave this on during an engagement: with it off, a page
+        saying <code>location="https://elsewhere.tld/x.js"</code> decides where
+        your authenticated scanner goes.
+      </span>
+    </label>
+    <label class="opt opt-inline">
+      <span>
+        <b>Also in scope</b>
+        Extra hosts the extension may request, space or comma separated.
+        <code>cdn.acme.tld</code> or <code>*.acme.tld</code>; subdomains included.
+      </span>
+      <input type="text" id="allowHosts" placeholder="cdn.acme.tld *.acme.tld">
+    </label>
     <button id="grant" hidden>Grant site access</button>
     <p id="setmsg" class="msg" role="status"></p>
   </section>
@@ -122,12 +178,14 @@
   <section>
     <h2>Detection engine</h2>
     <p id="engine" class="engine"></p>
-    <button id="selftest" class="primary">Run self-test</button>
-    <button id="diag">Diagnostics</button>
+    <div class="db-actions">
+      <button id="selftest" class="primary">Run self-test</button>
+      <button id="diag">Diagnostics</button>
+    </div>
     <pre id="selftestOut" class="log" hidden></pre>
   </section>
 
-  <section>
+  <section class="callout">
     <h2>Scope</h2>
     <p>
       This extension scans whatever page you have open and requests assets from its

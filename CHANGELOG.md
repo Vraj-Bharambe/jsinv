@@ -2,7 +2,138 @@
 
 Notable changes per release. Dates are the tag date.
 
-## [Unreleased]
+## [2.3.0]
+
+### Added
+- **Burp → browser sync.** The Burp extension serves its findings on a
+  token-gated, read-only `127.0.0.1` endpoint (Tools › Browser sync); the browser
+  extension pairs with it once and pulls every minute and on panel open. Burp's
+  findings join the page's own by host, tagged **Burp**, and are kept until
+  cleared by hand.
+- **One-click database update** in the panel and in Settings: downloads and loads
+  the latest retire.js and OSV npm data and shows when each was last updated.
+
+### Changed
+- The panel is a left-to-right workflow (Databases → Scan → Burp → Export); the
+  severity tiles double as filters, replacing the All / Vulnerable / Versioned
+  toggles; export formats moved into one menu; Self-test lives in Settings only.
+- **Burp tab redesigned.** A header with the status line and a severity summary
+  bar; one toolbar (Capture switches, then Import, Databases, Export and Tools
+  menus, and the filter); active scan on its own row. The table leads with a
+  coloured Severity column, sorts by it by default, uses monospace for versions,
+  CVEs and locations, and follows Burp's light or dark theme.
+- **Browser panel and settings restyled** for light and dark, with a new logo
+  (the dot of the "j" is the red flag) and a 32 px icon for high-DPI toolbars.
+- `tests/sync_server_test.py` holds the Burp sync endpoint to its refusals
+  (token, Host header, read-only, no CORS); CI and both check scripts run it.
+
+## [2.2.0]
+
+A full audit of all three front ends, and every finding from it. Details, with
+the reproduction for each, are in `docs/audit-2026-12.md`.
+
+### Fixed — detection
+- **Only the first match per signature was reported, so a vulnerable library in
+  a bundle that carried two copies was never mentioned at all.** A file holding
+  `jQuery.fn.jquery="3.7.1"` followed by `jQuery.fn.jquery="1.12.4"` reported
+  only 3.7.1, and the version with CVE-2020-11022/11023 was silently absent.
+  Concatenated vendor bundles do this routinely. All three front ends were
+  affected, and the 54-case self-test passed throughout, because every case was
+  a single-component string. Signatures now report every distinct version, up to
+  `MAX_SIG_VERSIONS` (12) per signature. Two self-test cases cover it.
+- **A CVSS 9.8 Critical was reported with no severity and sorted below Info.**
+  OSV and GHSA records frequently carry only a CVSS vector and no numeric score;
+  the vector was read into a variable, a regex result was computed and discarded,
+  and severity came out unknown. Added `cvss_base_score()` (and its JavaScript
+  twin), a full v3.0/v3.1 base-score implementation including the Scope-changed
+  formula and the spec's round-up. Five self-test cases hold both engines to the
+  published scores for known vectors.
+- A Snyk record with neither a semver range nor `fixedIn` marked **every** version
+  vulnerable. It now matches nothing, because a false Critical in a client report
+  costs more than a missed Low.
+- The same advisory could appear twice when two databases spelled its CVE list
+  differently (`"CVE-A, CVE-B"` against `"CVE-A"`). Merging now keys on the first
+  CVE and keeps the richer list.
+- `compact()` dropped the version list above 400 entries even when the record had
+  no ranges to match on instead, leaving advisories that were stored, counted in
+  the import total, and unable to ever fire.
+
+### Fixed — scope and safety
+- **The browser extension would fetch any URL the page named, on any host, with
+  the tester's cookies.** Client-side redirect targets, manifest entries and the
+  collector's script list were all followed with `credentials: "include"` and no
+  scope check of any kind, so a page carrying
+  `location="https://elsewhere.tld/x.js"` decided where an authenticated scanner
+  went. Extension-originated requests are now limited to the page's own origin
+  plus an explicit allow-list (Settings → *Stay on the page's own origin*).
+  Traffic the browser actually made is observed, not originated, and is still
+  always scanned. Two end-to-end assertions cover it, and both fail if the check
+  is removed.
+- `bridge.js` claimed page script could not reach the extension over its
+  `postMessage` channel. That was false — `ev.source === window` holds for the
+  page's own scripts and the marker is a constant in the MAIN world. The comment
+  now describes the real trust boundary and how it is contained.
+- **CLI scope widened to a whole public suffix.** Scope was the last two labels
+  of the hostname, so a target on `app.client.co.in` put every `*.co.in` host in
+  scope, `hdfcbank.co.in` included; likewise `co.uk`, `com.au`, `gov.uk`. Scope
+  is now the exact host plus its subdomains, which needs no public-suffix list,
+  and `--allow-domain` widens it deliberately.
+- **`--no-redirect-scope` did nothing.** It gated only the log line while scope
+  was widened regardless, so the one flag for holding a crawl inside the
+  engagement silently stopped reporting instead of stopping. It now governs the
+  widening, and covers client-side redirects too — a `location=` string in a
+  response body is far weaker evidence than a 3xx and trivially attacker-chosen.
+  Redirect targets are still queued either way; the normal scope test decides.
+- The Burp active scan followed `Location` headers out of scope even with
+  *In-scope only* ticked, while `_discover` applied the filter to links. Both
+  paths now use the same test.
+
+### Fixed — concurrency and data loss
+- **With two tabs scanning, one tab's findings were lost.** `persist()` held a
+  single pending tab id and its timer closed over the first caller's, so any
+  other tab's writes inside the 400 ms window returned early and were never
+  rescheduled — and MV3 recycles the worker aggressively, taking the in-memory
+  state with it. It now drains a set of dirty tabs.
+- **The Burp active scan collapsed to a single thread within three seconds.**
+  Workers exited on an empty-queue timeout, so while the first worker waited on
+  the seed response every other worker quit for good; the scan then ran
+  single-threaded and could stop with URLs still queued while logging "active
+  scan done". Workers now track in-flight work and exit only when there is none.
+  Measured on a 4 s-per-fetch fixture: 8 of 8 workers alive and 31 fetches in
+  20 s, against 1 worker and 5 fetches before.
+
+### Fixed — silent truncation and dead ends
+- `detect()` cuts each file at the scan limit, and nothing said so. A 5 MB bundle
+  lost everything past 4 MB with no warning, which breaks the project's own rule
+  R4. The CLI now lists the files it truncated, the Burp extension logs each one,
+  and the browser extension records it in the popup's errors.
+- "Deep scan" refilled the seen-set with exactly the assets it was about to
+  re-fetch, guaranteeing every one was skipped: its headline job was a no-op and
+  only new manifest chunks were ever scanned.
+- `onBeforeRedirect` pushed straight onto the redirect list, bypassing
+  `noteRedirect()` and therefore both the self-hop guard and the 50-entry cap, so
+  a redirect loop grew the list without limit.
+
+### Changed — speed
+- Manifest probes and discovered assets are fetched six at a time instead of
+  strictly one after another. Sixteen blind probes used to cost sixteen round
+  trips before the badge could update.
+- The toolbar badge is debounced. It ran a full `consolidate()` after *every*
+  completed request — measured at 12 ms over 4,800 findings, repeated per asset.
+- The CLI crawl is one continuous work queue rather than a level-synchronous
+  BFS, which idled the pool at every depth boundary waiting for the slowest URL.
+- Per-tab findings are capped at 50,000, and the cap is reported rather than
+  silently applied.
+
+### Added
+- `docs/audit-2026-12.md` — the audit, each finding with its reproduction, the
+  fix, and the test that locks it in.
+- Settings: *Stay on the page's own origin* and *Also in scope*.
+- The popup reports how many off-origin assets it declined to request, so a
+  narrower scope never looks like a clean result.
+- End-to-end assertions that the extension refuses an off-origin redirect target.
+
+## [2.1.1]
 ### Fixed
 - The JavaScript self-test never ran on Windows. Its entry-point check used
   ``import.meta.url === `file://${process.argv[1]}` ``, which is POSIX-only: on

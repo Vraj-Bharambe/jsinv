@@ -147,6 +147,14 @@ if ($pycCode -eq 0) {
     Bad "python compile"
     ShowTail $pycOut 20
 }
+$syncOut = & $py tests/sync_server_test.py 2>&1
+$syncCode = $LASTEXITCODE
+if ($syncCode -eq 0) {
+    Ok "Burp sync endpoint: $($syncOut | Select-Object -Last 1)"
+} else {
+    Bad "Burp sync endpoint"
+    ShowTail $syncOut 20
+}
 Remove-Item -Recurse -Force "__pycache__" -ErrorAction SilentlyContinue
 
 Step "7. JavaScript parses"
