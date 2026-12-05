@@ -9,7 +9,7 @@
 
 import { SELFTEST, REDIRECT_SELFTEST, SEVERITY_SELFTEST, CORE_VERSION, SIGNATURES, MARKERS }
   from "./rules.js";
-import { detect, detectPath, extractRedirects, severityLabel } from "./detect.js";
+import { detect, detectPath, detectHtmlExtras, extractRedirects, severityLabel } from "./detect.js";
 import { OsvDB, SnykDB, VulnStore } from "./vulndb.js";
 
 export function runSelftest() {
@@ -20,8 +20,8 @@ export function runSelftest() {
 
   // ---- detection fixtures ----------------------------------------------
   for (const t of SELFTEST) {
-    const found = t.mode === "text"
-      ? detect(t.input, "selftest", { presence: false })
+    const found = t.mode === "text" ? detect(t.input, "selftest", { presence: false })
+      : t.mode === "html" ? detectHtmlExtras(t.input, "selftest")
       : detectPath(t.input);
     const got = new Set(found.map((f) => `${f.component}\u0000${f.version}`));
     const problems = [];

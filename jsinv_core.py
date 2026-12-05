@@ -493,6 +493,21 @@ def detect_headers(url, headers):
     return out
 
 
+# <meta name="generator"> names a product in free text. Keep the product name only:
+# "Powered by Slider Revolution 5.4.8.1 - ..." is "Slider Revolution", not "Powered".
+RE_GEN_PREFIX = re.compile(r'^\s*(?:powered|built|made|generated|created)\s+(?:by|with|using)\s+', re.I)
+RE_GEN_STOP = re.compile(r'\s+v?\.?\d|\s+ver(?:sion)?\b|\s+[-|(\u2013]|[;,|(]', re.I)
+
+
+def generator_name(content):
+    """'Powered by Slider Revolution 5.4.8.1 - ...' -> 'Slider Revolution'."""
+    rest = RE_GEN_PREFIX.sub("", content or "").strip()
+    name = RE_GEN_STOP.split(rest, 1)[0].strip()
+    if not name or len(name) > 40:
+        name = rest.split()[0] if rest.split() else ""
+    return name
+
+
 def detect_html_extras(body, url):
     """meta generator and ng-version, which only appear in HTML."""
     out = []
@@ -502,7 +517,7 @@ def detect_html_extras(body, url):
         val = m.group(1)
         mv = re.search(r'([0-9]+(?:\.[0-9]+){0,3})', val)
         ln, col = line_col(body, m.start())
-        out.append(finding(val.split()[0], mv.group(1) if mv else "", url, ln, col,
+        out.append(finding(generator_name(val), mv.group(1) if mv else "", url, ln, col,
                            val[:120], "meta-generator", "high"))
     for m in RE_NG_VERSION.finditer(body):
         ln, col = line_col(body, m.start())
@@ -1479,7 +1494,7 @@ def rows_to_json(rows):
 # which is also the parity proof between them.
 #
 # Each case: (label, text_or_url, mode, expected [(component, version), ...], forbidden)
-#   mode "text" -> detect(), mode "url" -> detect_path()
+#   mode "text" -> detect(), mode "html" -> detect_html_extras(), mode "url" -> detect_path()
 #   version "" means "component found, version legitimately absent"
 SELFTEST = [
     ("jquery banner", '/*! jQuery v3.4.1 | (c) JS Foundation */', "text",
@@ -1528,6 +1543,16 @@ SELFTEST = [
     ("package.json reversed", '{"version":"1.4.2","name":"@corp/sdk"}', "text",
      [("@corp/sdk", "1.4.2")], []),
     # regression: bare-version banners (no "v") were missed
+    # regression: the generator's first word was taken as the product name
+    ("generator powered by",
+     '<meta name="generator" content="Powered by Slider Revolution 5.4.8.1 - responsive slider">',
+     "html", [("Slider Revolution", "5.4.8.1")], [("Powered", "5.4.8.1")]),
+    ("generator plain", '<meta name="generator" content="WordPress 6.4.2">', "html",
+     [("WordPress", "6.4.2")], []),
+    ("generator suffix", '<meta name="generator" content="Elementor 3.18.3; features: e_font_icon_svg">',
+     "html", [("Elementor", "3.18.3")], []),
+    ("generator ver:", '<meta name="generator" content="WPML ver:4.6.8 stt:1;2,4">', "html",
+     [("WPML", "4.6.8")], []),
     ("bare banner", "/*!\n * Slick 1.8.1\n */", "text",
      [("Slick Carousel", "1.8.1")], []),
     ("no date false positive", "/*! built 2016.04.23 by someone */", "text",
@@ -1575,8 +1600,8 @@ REDIRECT_SELFTEST = [
     ("meta refresh no quotes",
      '<meta http-equiv=refresh content=0;url=/app/dashboard>', ["/app/dashboard"]),
     ("meta refresh reversed",
-     '<meta content="3; url=https://sso.idp.com/login" http-equiv="refresh">',
-     ["https://sso.idp.com/login"]),
+     '<meta content="3; url=https://sso.idp.tld/login" http-equiv="refresh">',
+     ["https://sso.idp.tld/login"]),
     ("js location assign",
      'window.location = "/auth/callback?code=1";', ["/auth/callback?code=1"]),
     ("js location.href",
@@ -1648,7 +1673,9 @@ def run_selftest():
     passed = failed = 0
     lines = []
     for label, text, mode, expected, forbidden in SELFTEST:
-        found = detect(text, "selftest", do_presence=False) if mode == "text" else detect_path(text)
+        found = (detect(text, "selftest", do_presence=False) if mode == "text"
+                 else detect_html_extras(text, "selftest") if mode == "html"
+                 else detect_path(text))
         got = set()
         for f in found:
             got.add((f["component"], f["version"]))

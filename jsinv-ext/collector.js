@@ -167,7 +167,10 @@
       if (gen) {
         const c = gen.getAttribute("content") || "";
         const m = c.match(/([0-9]+(?:\.[0-9]+){0,3})/);
-        if (c) add(c.split(/\s+/)[0], m ? m[1] : "", "meta generator");
+        const gn = c.replace(/^\s*(?:powered|built|made|generated|created)\s+(?:by|with|using)\s+/i, "").trim();
+        let name = gn.split(/\s+v?\.?\d|\s+ver(?:sion)?\b|\s+[-|(\u2013]|[;,|(]/i)[0].trim();
+        if (!name || name.length > 40) name = gn.split(/\s+/)[0] || "";
+        if (c) add(name, m ? m[1] : "", "meta generator");
       }
       const tags = new Set();
       for (const el of document.querySelectorAll("*")) {
@@ -207,7 +210,7 @@
   setTimeout(send, 1500);
   setTimeout(send, 5000);
 
-  // Re-collect on demand (the popup's Rescan button) and after SPA navigation.
+  // Re-collect on demand (the panel's Scan step) and after SPA navigation.
   window.addEventListener("message", (ev) => {
     if (ev.source === window && ev.data && ev.data.__jsinv && ev.data.kind === "rescan") send();
   });
