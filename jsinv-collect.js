@@ -122,7 +122,10 @@
     if (gen) {
       const c = gen.getAttribute("content") || "";
       const m = c.match(/([0-9]+(?:\.[0-9]+){0,3})/);
-      add(c.split(" ")[0], m ? m[1] : "", "meta generator");
+      const gn = c.replace(/^\s*(?:powered|built|made|generated|created)\s+(?:by|with|using)\s+/i, "").trim();
+      let name = gn.split(/\s+v?\.?\d|\s+ver(?:sion)?\b|\s+[-|(\u2013]|[;,|(]/i)[0].trim();
+      if (!name || name.length > 40) name = gn.split(/\s+/)[0] || "";
+      if (c) add(name, m ? m[1] : "", "meta generator");
     }
     const tags = new Set();
     document.querySelectorAll("*").forEach(el => {

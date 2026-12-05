@@ -39,6 +39,8 @@ that severity.
 
 ## Burp Suite extension
 
+<img src="docs/screenshots/burp-tab.png" width="100%" alt="The jsinv tab in Burp Suite: capture switches, menus, the active scan row, and findings sorted by severity">
+
 Passive over all proxy traffic, plus an active pass that re-walks a host with your live
 session, hunting manifests, service workers, sourcemaps and lazy chunks. Findings land in
 its own tab and in Burp's Issues. **Tools › Browser sync** shares them with the browser

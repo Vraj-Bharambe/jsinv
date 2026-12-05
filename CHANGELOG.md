@@ -13,6 +13,15 @@ Notable changes per release, newest first.
 - The panel's Burp step shows "Synced …" without being cut off; per-host and kept
   counts moved to its tooltip.
 
+### Fixed
+- **Burp tab header showed raw `<html><b>…` text** instead of the severity counts:
+  Burp renders JLabel HTML as literal text. The counts are now plain labels.
+- **A `generator` meta tag such as "Powered by Slider Revolution 5.4.8.1" was
+  reported as a component named "Powered".** Only the first word was kept. All
+  three engines and both runtime collectors now take the product name up to the
+  version, after dropping "Powered by" / "Built with". Four self-test cases
+  (a new `html` mode in both runners) hold the engines to it.
+
 ### Removed
 - Three unreferenced screenshots from the old design.
 
