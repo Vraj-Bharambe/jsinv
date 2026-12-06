@@ -54,7 +54,7 @@ GECKO_ID = "jsinv@local.tool"
 FIREFOX_MIN = "128.0"
 
 SHARED_FILES = [
-    "background.js", "bridge.js", "collector.js", "detect.js", "platform.js",
+    "background.js", "bridge.js", "collector.js", "detect.js", "export.js", "platform.js",
     "popup.html", "popup.css", "popup.js", "options.html", "options.css",
     "options.js", "rules.js", "selftest.js", "vulndb.js", "zip.js",
 ]

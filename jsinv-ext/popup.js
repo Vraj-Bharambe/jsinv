@@ -5,8 +5,9 @@
 // row expands the evidence in place (CVEs with fixed-in versions, every location
 // with its detection method) so a finding can be written up without leaving here.
 
-import { severityLabel, severityRank, maxSeverity } from "./detect.js";
+import { severityLabel, severityRank } from "./detect.js";
 import { api, ENGINE, hasHostAccess } from "./platform.js";
+import { sevOf, shortLocation, toCsv, toMarkdown, exportStamp } from "./export.js";
 
 const $ = (id) => document.getElementById(id);
 const SEV_KEYS = ["critical", "high", "medium", "low"];
@@ -21,22 +22,6 @@ function esc(s) {
   return String(s == null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
-}
-
-function shortLocation(loc) {
-  const f = String(loc.file || "");
-  const pos = (loc.line > 1 || loc.col > 1) ? `:${loc.line}:${loc.col}` : "";
-  if (f.includes(" -> ")) {
-    const src = f.split(" -> ")[1].split("://").pop().replace(/^[/.]+/, "");
-    const parts = src.split("/").filter((p) => p && p !== ".");
-    return "map:" + parts.slice(-3).join("/") + pos;
-  }
-  if (f.includes("[browser runtime]")) return "browser runtime";
-  return (f.split("?")[0].replace(/\/$/, "").split("/").pop() || f) + pos;
-}
-
-function sevOf(row) {
-  return row.vulns && row.vulns.length ? maxSeverity(row.vulns) : "";
 }
 
 function ago(ms) {
@@ -57,7 +42,8 @@ function setSub(id, text, tone = "", title = "") {
 
 // ---------------------------------------------------------------- rendering
 function renderTriage(rows) {
-  const counts = { critical: 0, high: 0, medium: 0, low: 0, clean: 0 };
+  // Info is its own bucket: advisories exist, so it is not "No known issue".
+  const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0, clean: 0 };
   for (const r of rows) {
     const s = sevOf(r);
     if (s && counts[s] !== undefined) counts[s]++;
@@ -67,7 +53,7 @@ function renderTriage(rows) {
   const bar = $("triageBar");
   const legend = $("triageLegend");
 
-  bar.innerHTML = [...SEV_KEYS, "clean"]
+  bar.innerHTML = [...SEV_KEYS, "info", "clean"]
     .filter((k) => counts[k] > 0)
     .map((k) => `<span class="seg-${k}" style="width:${(counts[k] / total) * 100}%"></span>`)
     .join("");
@@ -76,6 +62,7 @@ function renderTriage(rows) {
     `<button class="stat stat-${k}" data-sev="${k}" aria-pressed="${sevFilter === k}" ` +
     `title="Show only ${label}"><b>${counts[k]}</b>${label}</button>`;
   const parts = SEV_KEYS.filter((k) => counts[k] > 0).map((k) => tile(k, severityLabel(k)));
+  if (counts.info) parts.push(tile("info", "Info"));
   if (counts.clean) parts.push(tile("clean", "No known issue"));
   legend.innerHTML = parts.join("") ||
     '<span class="stat stat-empty">No components identified on this page yet.</span>';
@@ -95,7 +82,7 @@ function rowMatches(r, q) {
   if (!q) return true;
   const hay = [r.component, r.version, ...(r.methods || []),
     ...(r.vulns || []).map((v) => `${v.cve} ${v.id} ${v.summary}`),
-    r.locations && r.locations[0] ? r.locations[0].file : ""].join(" ").toLowerCase();
+    ...(r.locations || []).map((l) => l.file)].join(" ").toLowerCase();
   return hay.includes(q);
 }
 
@@ -291,18 +278,26 @@ function renderSteps() {
 }
 
 // ---------------------------------------------------------------- exports
-function download(name, text, mime) {
+/** Save a report. The background page makes the blob URL where it can (Firefox):
+ *  a blob URL made here dies with the popup, and Firefox closes the popup when
+ *  the save dialog opens. A Chromium service worker cannot make blob URLs, but
+ *  there the popup stays open, so the popup does it. */
+async function download(name, text, mime) {
+  try {
+    const resp = await api.runtime.sendMessage({ type: "download", name, text, mime });
+    if (resp && resp.ok) return;
+    if (resp && resp.error) throw new Error(resp.error);
+  } catch (exc) {
+    if (!/blob/i.test(String(exc && exc.message))) console.warn("jsinv: background download", exc);
+  }
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
   api.downloads.download({ url, filename: name, saveAs: true }, () => {
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    if (api.runtime.lastError) console.warn("jsinv: download", api.runtime.lastError.message);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   });
 }
 
-function stamp() {
-  const host = (state.origin || "page").replace(/^https?:\/\//, "").replace(/[^\w.-]/g, "_");
-  const d = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "");
-  return `jsinv-${host}-${d}`;
-}
+const stamp = () => exportStamp(state.origin);
 
 function exportJson() {
   download(`${stamp()}.json`, JSON.stringify({
@@ -314,75 +309,11 @@ function exportJson() {
 }
 
 function exportCsv() {
-  const head = ["component", "version", "max_severity", "cves", "fixed_in", "vuln_sources",
-    "confidence", "detected_via", "found_by", "hits", "file", "line", "col", "evidence"];
-  const q = (v) => {
-    const s = String(v == null ? "" : v).replace(/"/g, '""');
-    return /[",\n]/.test(s) ? `"${s}"` : s;
-  };
-  const lines = [head.join(",")];
-  for (const r of state.rows) {
-    const cves = r.vulns.map((v) => v.cve).filter(Boolean).join("; ");
-    const fixed = [...new Set(r.vulns.map((v) => v.below).filter(Boolean))].join("; ");
-    const srcs = [...new Set(r.vulns.map((v) => v.source).filter(Boolean))].join("; ");
-    const sev = r.vulns.length ? severityLabel(maxSeverity(r.vulns)) : "";
-    for (const loc of r.locations) {
-      lines.push([r.component, r.version, sev, cves, fixed, srcs, r.confidence,
-        (r.methods || []).join("|"), (r.origins || []).join("|"), r.locations.length,
-        loc.file, loc.line, loc.col, (loc.evidence || "").slice(0, 300)].map(q).join(","));
-    }
-  }
-  download(`${stamp()}.csv`, lines.join("\n"), "text/csv");
+  download(`${stamp()}.csv`, toCsv(state.rows), "text/csv;charset=utf-8");
 }
 
 function exportMd() {
-  const vuln = state.rows.filter((r) => r.vulns.length)
-    .sort((a, b) => severityRank(sevOf(a)) - severityRank(sevOf(b)));
-  const cell = (s) => String(s == null ? "" : s).replace(/\|/g, "/").replace(/[\r\n]+/g, " ");
-  const out = ["# Client-side component inventory", "", "| | |", "|---|---|",
-    `| Target | ${cell(state.origin)} |`,
-    `| Generated | ${new Date().toISOString().slice(0, 19).replace("T", " ")} |`,
-    `| Files analysed | ${state.assets.length} |`,
-    `| Components identified | ${state.rows.length} |`,
-    `| Known-vulnerable | ${vuln.length} |`, "",
-    "## 1. Component inventory", "",
-    "| # | Component | Version | Severity | Confidence | Detected via | Location |",
-    "|---:|---|---|---|---|---|---|"];
-  const sorted = state.rows.slice().sort((a, b) =>
-    severityRank(sevOf(a)) - severityRank(sevOf(b)) ||
-    a.component.localeCompare(b.component));
-  sorted.forEach((r, i) => {
-    out.push(`| ${i + 1} | ${cell(r.component)}${r.vulns.length ? " **!**" : ""} | ` +
-      `\`${cell(r.version || "-")}\` | ${r.vulns.length ? severityLabel(maxSeverity(r.vulns)) : "-"} | ` +
-      `${r.confidence} | ${cell((r.methods || []).join(", "))} | ` +
-      `\`${cell(shortLocation(r.locations[0]))}\` |`);
-  });
-  out.push("", "*Rows marked **!** have known vulnerabilities. An empty version means the " +
-    "component was identified but ships no version string — normal for production builds.*", "");
-
-  if (vuln.length) {
-    out.push("## 2. Components with known vulnerabilities", "",
-      "| Component | Version | Severity | CVE | Summary | Fixed in | Source | File |",
-      "|---|---|---|---|---|---|---|---|");
-    for (const r of vuln) {
-      for (const v of r.vulns) {
-        out.push(`| ${cell(r.component)} | \`${cell(r.version)}\` | ${severityLabel(v.severity)} | ` +
-          `${cell(v.cve || v.id || "-")} | ${cell((v.summary || "-").slice(0, 150))} | ` +
-          `${cell(v.below || "-")} | ${cell(v.source || "-")} | \`${cell(r.locations[0].file)}\` |`);
-      }
-    }
-    out.push("");
-  }
-
-  out.push("## 3. Evidence", "");
-  for (const r of sorted) {
-    out.push(`### ${r.component} ${r.version || "(version unknown)"}`, "");
-    for (const loc of r.locations.slice(0, 5)) {
-      out.push(`- \`${cell(loc.file)}${loc.line > 1 ? `:${loc.line}:${loc.col}` : ""}\` (${loc.method})`);
-    }
-    out.push("");
-  }
-  download(`${stamp()}.md`, out.join("\n"), "text/markdown");
+  download(`${stamp()}.md`, toMarkdown(state), "text/markdown;charset=utf-8");
 }
 
 /** The shape jsinv.py --browser-json consumes, so the CLI can pick up where this left off. */

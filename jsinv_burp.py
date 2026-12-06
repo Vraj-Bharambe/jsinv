@@ -37,9 +37,9 @@ import threading
 import time
 
 try:
-    from Queue import Queue
+    from Queue import Queue, Empty
 except ImportError:
-    from queue import Queue
+    from queue import Queue, Empty
 
 # jsinv_core.py lives next to this file
 try:
@@ -67,12 +67,16 @@ try:
     from java.util import ArrayList, Comparator
     from java.net import URL
     from java.lang import Throwable
+    from java.io import File
+    from javax.swing import JOptionPane
+    from javax.swing.filechooser import FileNameExtensionFilter
     BURP = True
 except ImportError:
     BURP = False
 
 
 # ===================================================================== discovery
+import io                                                           # noqa: E402
 import re                                                           # noqa: E402
 
 RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.I | re.S)
@@ -233,6 +237,15 @@ DB_SOURCES = (
 RETIRE_NAMES = ("jsrepository-v2.json", "jsrepository.json", "jsrepository-v3.json")
 OSV_NAMES = ("osv-npm", "osv_npm", "osv")
 SNYK_NAMES = ("snyk.json", "snyk-export.json", "snyk-db.json")
+
+
+def h(value):
+    """Text for Burp issue HTML. Component names and evidence come from the target
+    (a generator meta tag, a banner), so they are escaped, never trusted as markup."""
+    value = core._u(value) if isinstance(value, bytes) else value
+    value = u"" if value is None else u"%s" % value
+    return (value.replace(u"&", u"&amp;").replace(u"<", u"&lt;")
+            .replace(u">", u"&gt;").replace(u'"', u"&quot;"))
 
 
 def db_dir():
@@ -458,8 +471,10 @@ if BURP:
                 if not self.filter_text:
                     self.view.append(i)
                     continue
-                hay = (r["component"] + " " + r["version"] + " " +
-                       " ".join(r["methods"]) + " " + r["locations"][0]["file"]).lower()
+                hay = u" ".join([r["component"], r["version"] or u""] + list(r["methods"]) +
+                                [u"%s %s" % (v.get("cve") or u"", v.get("id") or u"")
+                                 for v in r["vulns"]] +
+                                [loc["file"] for loc in r["locations"]]).lower()
                 if self.filter_text in hay:
                     self.view.append(i)
             self.fireTableDataChanged()
@@ -515,10 +530,10 @@ if BURP:
                      int(a.getGreen() + (b.getGreen() - a.getGreen()) * t),
                      int(a.getBlue() + (b.getBlue() - a.getBlue()) * t))
 
-    SEV_COLORS_DARK = {"critical": Color(0xff5c7a), "high": Color(0xff9d4d),
+    SEV_COLORS_DARK = {"info": Color(0x9fb0c3), "critical": Color(0xff5c7a), "high": Color(0xff9d4d),
                        "medium": Color(0xf2d367), "low": Color(0x7fc4d6),
                        "clean": Color(0x5fd49a)}
-    SEV_COLORS_LIGHT = {"critical": Color(0xc2183c), "high": Color(0xb25a00),
+    SEV_COLORS_LIGHT = {"info": Color(0x52606f), "critical": Color(0xc2183c), "high": Color(0xb25a00),
                         "medium": Color(0x8a6d00), "low": Color(0x27697c),
                         "clean": Color(0x1a7a4d)}
 
@@ -716,7 +731,7 @@ if BURP:
     class TriageBar(JPanel):
         """Proportional severity strip - the same verdict the browser popup shows."""
 
-        ORDER = ("critical", "high", "medium", "low", "clean")
+        ORDER = ("critical", "high", "medium", "low", "info", "clean")
 
         def __init__(self):
             JPanel.__init__(self)
@@ -852,18 +867,19 @@ if BURP:
         def getIssueDetail(self):
             r = self._r
             p = ["Detected <b>%s %s</b> (confidence: %s, detected via: %s).</p><p>"
-                 % (r["component"], r["version"], r["confidence"],
-                    ", ".join(sorted(r["methods"])))]
+                 % (h(r["component"]), h(r["version"]), h(r["confidence"]),
+                    h(", ".join(sorted(r["methods"]))))]
             p.append("<ul>")
             for v in r["vulns"]:
                 p.append("<li><b>%s</b> %s &ndash; %s%s%s</li>" % (
-                    core.severity_label(v["severity"]), v["cve"] or v.get("id") or "no CVE",
-                    v["summary"] or "", (" (fixed in %s)" % v["below"]) if v["below"] else "",
-                    (" [source: %s]" % v["source"]) if v.get("source") else ""))
+                    h(core.severity_label(v["severity"])),
+                    h(v["cve"] or v.get("id") or "no CVE"), h(v["summary"] or ""),
+                    (" (fixed in %s)" % h(v["below"])) if v["below"] else "",
+                    (" [source: %s]" % h(v["source"])) if v.get("source") else ""))
             p.append("</ul><p>Evidence:</p><ul>")
             for loc in r["locations"][:5]:
                 p.append("<li><code>%s</code> &ndash; %s</li>"
-                         % (core.short_location(loc, True), loc["method"]))
+                         % (h(core.short_location(loc, True)), h(loc["method"])))
             p.append("</ul>")
             return "".join(p)
 
@@ -871,7 +887,7 @@ if BURP:
             fixes = sorted(set(v["below"] for v in self._r["vulns"] if v["below"]),
                            key=core.ver_key)
             if fixes:
-                return "Upgrade %s to %s or later." % (self._r["component"], fixes[-1])
+                return "Upgrade %s to %s or later." % (h(self._r["component"]), h(fixes[-1]))
             return "No fixed version is published; consider replacing this component."
 
         def getHttpMessages(self):
@@ -913,9 +929,9 @@ if BURP:
                  "<th>Detected via</th><th>Location</th></tr>"]
             for r in self._rows:
                 p.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                    r["component"], r["version"] or "-", r["confidence"],
-                    ", ".join(sorted(r["methods"])),
-                    core.short_location(r["locations"][0], True)))
+                    h(r["component"]), h(r["version"] or "-"), h(r["confidence"]),
+                    h(", ".join(sorted(r["methods"]))),
+                    h(core.short_location(r["locations"][0], True))))
             p.append("</table>")
             return "".join(p)
 
@@ -964,6 +980,10 @@ if BURP:
 
             self.sync = None
             self.db_job = None            # "Downloading OSV 40%" while an update runs
+            self.gen = 0                  # bumped by Clear: older in-flight work is dropped
+            self.unsafe_skipped = set()   # logout/destructive links the active scan skipped
+            self.map_scope_hint = False   # said once that .map fetching needs scope
+            self._export_dir = None
             self._build_ui()
             # Off Burp's thread: the OSV archive takes seconds to read, and an empty
             # install downloads both databases from here.
@@ -1018,11 +1038,14 @@ if BURP:
             if len(self.model.rows):
                 self._rescore_all("databases")
             missing = [k for k, _l, _u, _f in DB_SOURCES if k not in self.vulndb.labels()]
-            if missing:
+            names = " or ".join(l for k, l, _u, _f in DB_SOURCES if k in missing)
+            if missing and self.cb_auto_db.isSelected():
                 self.log("[*] no %s database yet: downloading it now (Databases > "
-                         "Update databases does this any time)"
-                         % " or ".join(l for k, l, _u, _f in DB_SOURCES if k in missing))
+                         "Update databases does this any time)" % names)
                 self._update_dbs(missing, only_missing=True)
+            elif missing:
+                self.log("[*] no %s database: automatic download is off. Databases > "
+                         "Update databases fetches it, or Load... takes a file." % names)
             self._set_status()
 
         def _load_db(self, kind, path, how="loaded"):
@@ -1196,7 +1219,7 @@ if BURP:
             legend.setOpaque(False)
             self.sev_cards = {}
             for key, word in (("critical", "Critical"), ("high", "High"),
-                              ("medium", "Medium"), ("low", "Low"),
+                              ("medium", "Medium"), ("low", "Low"), ("info", "Info"),
                               ("clean", "No known issue")):
                 # Painted cards, not HTML: Burp renders JLabel HTML as literal text.
                 card = SevCard(key, word)
@@ -1233,8 +1256,15 @@ if BURP:
                 ("Proxy history", lambda e: self._import(True)),
                 ("Site map", lambda e: self._import(False))]))
             r1.add(Box.createHorizontalStrut(6))
+            self.cb_auto_db = JCheckBoxMenuItem(
+                "Download missing databases automatically",
+                self._cb.loadExtensionSetting("auto_db") != "0",
+                actionPerformed=lambda e: self._cb.saveExtensionSetting(
+                    "auto_db", "1" if self.cb_auto_db.isSelected() else "0"))
+            self.cb_unsafe = JCheckBoxMenuItem("Active scan follows logout/delete links", False)
             r1.add(menu_button("Databases", [
                 ("Update databases (retire.js + OSV)", self.on_update_dbs),
+                self.cb_auto_db,
                 None,
                 ("Load retire.js DB...", self.on_load_db),
                 ("Load OSV...", self.on_load_osv),
@@ -1250,6 +1280,7 @@ if BURP:
                 ("Self-test", lambda e: self._to_log(self.on_selftest, e)),
                 ("Diagnostics", lambda e: self._to_log(self.on_diagnostics, e)),
                 self.cb_debug,
+                self.cb_unsafe,
                 None,
                 self.cb_sync,
                 ("Copy browser pairing code", self.on_copy_pairing),
@@ -1260,7 +1291,7 @@ if BURP:
             self.filter_field = JTextField("", 18)
             self.filter_field.setMaximumSize(Dimension(260, 28))
             self.filter_field.putClientProperty("JTextField.placeholderText",
-                                                "component, version, method, file")
+                                                "component, version, CVE, file")
             self.filter_field.getDocument().addDocumentListener(
                 FilterListener(lambda: self.model.set_filter(self.filter_field.getText())))
             r1.add(self.filter_field)
@@ -1440,7 +1471,9 @@ if BURP:
             handler(event)
 
         def _refresh_triage(self):
-            counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "clean": 0}
+            # Info is its own bucket: a component with only Info advisories still has
+            # advisories, so it is not "No known issue".
+            counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0, "clean": 0}
             for r in self.model.scoped_rows():
                 top = core.max_severity(r["vulns"]) if r["vulns"] else ""
                 counts[top if top in counts else "clean"] += 1
@@ -1460,9 +1493,10 @@ if BURP:
             try:
                 row = self.table.getSelectedRow()
                 if row >= 0:
-                    self.detail.setText(self.model.detail(
-                        self.table.convertRowIndexToModel(row)))
-                    self.detail.setCaretPosition(0)
+                    text = self.model.detail(self.table.convertRowIndexToModel(row))
+                    if text != self.detail.getText():   # unchanged: keep the scroll
+                        self.detail.setText(text)
+                        self.detail.setCaretPosition(0)
             except Exception:
                 pass
 
@@ -1491,7 +1525,21 @@ if BURP:
 
         def _refresh_ui(self):
             try:
+                # reindex() fires a full table change, which clears the selection:
+                # remember the selected component and select it again, so passive
+                # traffic does not keep pulling the row out from under the reader.
+                keep = None
+                vr = self.table.getSelectedRow()
+                if vr >= 0:
+                    try:
+                        keep = self.model.view[self.table.convertRowIndexToModel(vr)]
+                    except Exception:
+                        keep = None
                 self.model.reindex()
+                if keep is not None and keep in self.model.view:
+                    vi = self.table.convertRowIndexToView(self.model.view.index(keep))
+                    if vi >= 0:
+                        self.table.setRowSelectionInterval(vi, vi)
                 self.status.setText(self._status_text())
                 self._refresh_triage()
             except Exception as exc:
@@ -1573,6 +1621,12 @@ if BURP:
         def processHttpMessage(self, tool_flag, is_request, message):
             if is_request or not self.cb_passive.isSelected():
                 return
+            # Requests this extension makes (active scan, .map fetches) come back
+            # through every HTTP listener too. They are analysed where they are
+            # made; counting them here as well doubled hits and mislabelled
+            # active-only finds as "passive".
+            if tool_flag == getattr(self._cb, "TOOL_EXTENDER", 1024):
+                return
             try:
                 info = self._helpers.analyzeRequest(message)
                 if self.cb_scope.isSelected() and not self._cb.isInScope(info.getUrl()):
@@ -1583,35 +1637,40 @@ if BURP:
                 self.log("[!] passive: %s" % exc)
 
         def _enqueue(self, url, message, origin):
-            """Returns True if the response was queued for analysis."""
+            """Queue a response for analysis. Returns "queued", "seen" (already
+            analysed) or "no-body" (nothing to analyse yet)."""
             key = url.split("#")[0]
             try:
                 resp = message.getResponse()
                 if not resp:
-                    # Do NOT mark as seen: a response may arrive for this URL later.
-                    # Marking request-only site-map entries used to permanently block
-                    # them from ever being analysed.
-                    return False
+                    return "no-body"
+                analyzed = self._helpers.analyzeResponse(resp)
+                status = analyzed.getStatusCode()
+                # Only a real body marks a URL as done. A 304 (the browser had it
+                # cached), a redirect or an error page used to be marked "seen",
+                # so the file itself was never analysed when it did arrive.
+                if not (200 <= status < 300) or len(resp) <= analyzed.getBodyOffset():
+                    return "no-body"
                 with self.lock:
                     if key in self.seen_urls:
-                        return False
+                        return "seen"
                     self.seen_urls.add(key)
-                analyzed = self._helpers.analyzeResponse(resp)
                 mime = ((analyzed.getStatedMimeType() or "") + " " +
                         (analyzed.getInferredMimeType() or "")).lower()
                 body = self._body_text(resp, analyzed)
                 self.queue.put((key, body, mime,
-                                self._cb.saveBuffersToTempFiles(message), origin))
-                return True
+                                self._cb.saveBuffersToTempFiles(message), origin, self.gen))
+                return "queued"
             except Exception as exc:
                 self.log("[!] enqueue %s: %s" % (url, exc))
-                return False
+                return "no-body"
 
         def _passive_worker(self):
             while True:
                 try:
-                    url, body, mime, rr, origin = self.queue.get()
-                    self._analyze(url, body, mime, rr, origin)
+                    url, body, mime, rr, origin, gen = self.queue.get()
+                    if gen == self.gen:          # queued before a Clear: drop it
+                        self._analyze(url, body, mime, rr, origin, gen)
                 except Exception as exc:
                     self.log("[!] worker: %s" % exc)
 
@@ -1630,18 +1689,19 @@ if BURP:
                             if self.cb_scope.isSelected() and not self._cb.isInScope(info.getUrl()):
                                 skipped_scope += 1
                                 continue
-                            if not msg.getResponse():
-                                no_resp += 1
-                                continue
                             self._remember_session(msg, info)
-                            if self._enqueue(str(info.getUrl()), msg, "import"):
+                            got = self._enqueue(str(info.getUrl()), msg, "import")
+                            if got == "queued":
                                 queued += 1
-                            else:
+                            elif got == "seen":
                                 dupes += 1
+                            else:
+                                no_resp += 1
                         except Exception:
                             continue
                     self.log("[*] import: %d queued, %d already analysed, %d out of scope, "
-                             "%d without a response" % (queued, dupes, skipped_scope, no_resp))
+                             "%d without a usable response (none, 304, redirect or error)"
+                             % (queued, dupes, skipped_scope, no_resp))
                     if queued == 0:
                         if skipped_scope:
                             self.log("[!] everything was discarded by the scope filter. "
@@ -1782,10 +1842,13 @@ if BURP:
                 return None
 
         # ------------------------------------------------------------ active
-        def on_start_active(self, event):
+        def on_start_active(self, event, target=None):
             if self.active_running:
+                self.log("[*] an active scan is already running")
                 return
-            target = self.host_box.getSelectedItem()
+            # target: passed straight in by the context menu. Reading it back from
+            # the host box raced the box update and scanned the previous host.
+            target = target or self.host_box.getSelectedItem()
             if not target:
                 self.log("[!] pick a host first (Refresh fills the list from proxy history)")
                 return
@@ -1813,6 +1876,18 @@ if BURP:
             except ValueError:
                 threads, depth, max_req = 8, 4, 1500
             host = URL(base).getHost()
+            scan_gen = self.gen
+
+            def same_host(u):
+                try:
+                    return URL(u).getHost() == host
+                except Exception:
+                    return False
+
+            def offhost_asset(u):
+                return u.split("?")[0].lower().endswith((".js", ".mjs", ".cjs", ".css"))
+            self.unsafe_skipped = set()
+            follow_unsafe = self.cb_unsafe.isSelected()
             self.log("[*] active scan %s (threads=%d depth=%d max=%d)"
                      % (base, threads, depth, max_req))
             if host not in self.session_headers:
@@ -1826,6 +1901,9 @@ if BURP:
                         try:
                             u = self._helpers.analyzeRequest(item).getUrl()
                             if u.getHost() == host:
+                                if not follow_unsafe and core.is_unsafe_url(str(u)):
+                                    self.unsafe_skipped.add(str(u))
+                                    continue
                                 seeds.add(str(u))
                         except Exception:
                             continue
@@ -1877,10 +1955,22 @@ if BURP:
                             continue
                         self.active_found += 1
                         self._remember_session(rr)
-                        self._analyze(url, body, mime, rr, "active")
-                        if d >= depth:
+                        self._analyze(url, body, mime, rr, "active", scan_gen)
+                        if d >= depth or not same_host(url):
+                            # A third-party script is analysed, not crawled from.
                             continue
                         for nxt in self._discover(url, body, mime):
+                            if not same_host(nxt) and not offhost_asset(nxt):
+                                # Off the target, fetch only what the page itself
+                                # loads (scripts, styles): never follow a link to
+                                # another site, or guess its .map files.
+                                continue
+                            if not follow_unsafe and core.is_unsafe_url(nxt):
+                                # GET is not always safe: following /logout ends the
+                                # session this scan runs on.
+                                with seen_lock:
+                                    self.unsafe_skipped.add(nxt)
+                                continue
                             with seen_lock:
                                 if nxt in local_seen or len(local_seen) > max_req * 8:
                                     continue
@@ -1909,6 +1999,13 @@ if BURP:
             self._set_status()
             self.log("[*] active scan done: %d requests, %d usable responses, %d components"
                      % (self.active_done, self.active_found, len(self.model.rows)))
+            if self.unsafe_skipped:
+                sample = sorted(self.unsafe_skipped)
+                self.log("[*] %d logout/destructive-looking URL(s) not requested (Tools > "
+                         "Active scan follows logout/delete links to include them), e.g.:"
+                         % len(sample))
+                for u in sample[:5]:
+                    self.log("      %s" % u[:140])
 
         def _discover(self, base_url, body, mime):
             out = set()
@@ -1958,8 +2055,11 @@ if BURP:
             return out
 
         # ------------------------------------------------------------ analysis
-        def _analyze(self, url, body, mime, rr, origin):
+        def _analyze(self, url, body, mime, rr, origin, gen=None):
             if not body or not self._interesting(url, mime):
+                return
+            gen = self.gen if gen is None else gen
+            if gen != self.gen:
                 return
             # R4: nothing fails silently. detect() cuts the text at this limit,
             # so anything past it is invisible unless we say so.
@@ -1990,7 +2090,7 @@ if BURP:
                 self.log("[d] %s | %s | %d B | %d findings: %s"
                          % (url[:100], (mime or "?").strip()[:30], len(body),
                             len(findings), ", ".join(names[:8]) or "-"))
-            self._record(findings, rr, origin)
+            self._record(findings, rr, origin, gen)
 
             if origin in ("passive", "import") and ("html" in (mime or "")):
                 for r in core.extract_redirects(body):
@@ -2015,6 +2115,15 @@ if BURP:
                         target = None
                 else:
                     target = url.split("?")[0] + ".map"
+                if target and not self._url_in_scope(target):
+                    # Passive capture sees every host the browser talks to. Fetching
+                    # (or guessing) a .map from a third-party CDN is a request to a
+                    # host the engagement may not cover, so only in-scope hosts.
+                    if not self.map_scope_hint:
+                        self.map_scope_hint = True
+                        self.log("[*] .map files are fetched only from hosts in Burp's "
+                                 "Target > Scope. Add the target to scope to fetch them.")
+                    target = None
                 if target:
                     with self.lock:
                         if target in self.seen_urls:
@@ -2023,12 +2132,14 @@ if BURP:
                     res = self._fetch(target)
                     if res and res[0] == 200 and res[2].strip().startswith("{"):
                         self.log("[+] sourcemap: %s" % target)
-                        self._analyze(target, res[2], "application/json", res[3], origin)
+                        self._analyze(target, res[2], "application/json", res[3], origin, gen)
 
-        def _record(self, findings, rr, origin):
+        def _record(self, findings, rr, origin, gen=None):
             if not findings:
                 return
             with self.lock:
+                if gen is not None and gen != self.gen:
+                    return
                 for f in findings:
                     comp = (f["component"] or "").strip()
                     if not comp:
@@ -2041,14 +2152,19 @@ if BURP:
                         row = {"component": comp, "version": f["version"],
                                "confidence": f["confidence"], "methods": set(),
                                "locations": [], "vulns": vulns, "req_resp": rr,
-                               "origins": set()}
+                               "origins": set(), "_seen_locs": set()}
                         self.index[key] = row
                         self.model.rows.append(row)
                     row["origins"].add(origin)
                     if core.CONFIDENCE_ORDER[f["confidence"]] < core.CONFIDENCE_ORDER[row["confidence"]]:
                         row["confidence"] = f["confidence"]
                     row["methods"].add(f["method"])
-                    if len(row["locations"]) < 200:
+                    # The same file analysed twice (an active scan of pages already
+                    # browsed) is one location, not two: hits count evidence.
+                    lk = (f["file"], f["line"], f["col"], f["method"])
+                    seen_locs = row.setdefault("_seen_locs", set())
+                    if lk not in seen_locs and len(row["locations"]) < 200:
+                        seen_locs.add(lk)
                         row["locations"].append({"file": f["file"], "line": f["line"],
                                                  "col": f["col"], "evidence": f["evidence"],
                                                  "method": f["method"]})
@@ -2200,14 +2316,19 @@ if BURP:
 
         def _scan_selected(self, invocation):
             try:
-                n = 0
+                n = seen = 0
                 for msg in invocation.getSelectedMessages():
                     if msg.getResponse():
                         info = self._helpers.analyzeRequest(msg)
                         self._remember_session(msg, info)
-                        if self._enqueue(str(info.getUrl()), msg, "manual"):
+                        got = self._enqueue(str(info.getUrl()), msg, "manual")
+                        if got == "queued":
                             n += 1
-                self.log("[*] queued %d selected response(s)" % n)
+                        elif got == "seen":
+                            seen += 1
+                self.log("[*] queued %d selected response(s)%s" % (
+                    n, ", %d already analysed (Clear results to analyse again)" % seen
+                    if seen else ""))
             except Exception as exc:
                 self.log("[!] context scan: %s" % exc)
 
@@ -2221,8 +2342,8 @@ if BURP:
                                       "" if svc.getPort() in (80, 443)
                                       else ":%d" % svc.getPort())
                 self._remember_session(msgs[0])
-                SwingUtilities.invokeLater(lambda: self.host_box.setSelectedItem(base))
-                self.on_start_active(None)
+                self.host_box.setSelectedItem(base)
+                self.on_start_active(None, base)
             except Exception as exc:
                 self.log("[!] active from menu: %s" % exc)
 
@@ -2240,6 +2361,61 @@ if BURP:
             if res == JFileChooser.APPROVE_OPTION:
                 return chooser.getSelectedFile().getAbsolutePath()
             return None
+
+        def _export_name(self, ext):
+            """jsinv-<host>-<date>.<ext>, the host being the one most findings are on."""
+            hosts = {}
+            for r in self.model.scoped_rows():
+                for loc in r["locations"][:1]:
+                    m = re.match(r'https?://([^/:?#]+)', loc["file"] or "")
+                    if m:
+                        hosts[m.group(1)] = hosts.get(m.group(1), 0) + 1
+            host = max(hosts, key=hosts.get) if hosts else "burp"
+            host = re.sub(r'[^\w.-]', "_", host)
+            return "jsinv-%s-%s.%s" % (host, time.strftime("%Y%m%d-%H%M"), ext)
+
+        def _choose_save(self, title, ext, kind):
+            """Save dialog that filters by type, suggests a name, adds the extension
+            when it is left off and asks before replacing a file."""
+            chooser = JFileChooser()
+            if self._export_dir is not None:
+                chooser.setCurrentDirectory(self._export_dir)
+            chooser.setDialogTitle(title)
+            chooser.setFileFilter(FileNameExtensionFilter("%s (*.%s)" % (kind, ext), ext))
+            chooser.setSelectedFile(File(chooser.getCurrentDirectory(), self._export_name(ext)))
+            while True:
+                if chooser.showSaveDialog(self.panel) != JFileChooser.APPROVE_OPTION:
+                    return None
+                path = chooser.getSelectedFile().getAbsolutePath()
+                if not path.lower().endswith("." + ext):
+                    path += "." + ext
+                if os.path.exists(path):
+                    answer = JOptionPane.showConfirmDialog(
+                        self.panel, "%s already exists.\nReplace it?" % os.path.basename(path),
+                        title, JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                    if answer != JOptionPane.YES_OPTION:
+                        chooser.setSelectedFile(File(path))
+                        continue
+                self._export_dir = File(path).getParentFile()
+                return path
+
+        def _write_export(self, path, text, encoding, label, count):
+            """Write a whole export; a failure is shown, not only logged."""
+            try:
+                f = io.open(path, "w", encoding=encoding, newline="")
+                try:
+                    f.write(core._u(text))
+                finally:
+                    f.close()
+            except (Exception, Throwable) as exc:
+                self.log("[!] %s export failed: %s" % (label, exc))
+                JOptionPane.showMessageDialog(
+                    self.panel, "Could not write the %s file:\n%s\n\n%s" % (label, path, exc),
+                    "Export failed", JOptionPane.ERROR_MESSAGE)
+                return False
+            self.log("[*] %s written: %s (%d components)" % (label, path, count))
+            self._set_status(u"%s saved: %s" % (label, path))
+            return True
 
         def on_load_db(self, event):
             path = self._choose_file(False, "Select retire.js jsrepository JSON")
@@ -2287,45 +2463,42 @@ if BURP:
                 self._load_in_background("snyk", path, "Snyk")
 
         def on_export_csv(self, event):
-            path = self._choose_file(True, "Export CSV")
+            path = self._choose_save("Export CSV", "csv", "CSV spreadsheet")
             if not path:
                 return
-            try:
-                f = open(path, "w")
-                try:
-                    for row in core.csv_rows(self._sorted_rows()):
-                        cells = []
-                        for c in row:
-                            c = str(c).replace('"', "'")
-                            cells.append('"%s"' % c if ("," in c or " " in c) else c)
-                        f.write(",".join(cells) + "\n")
-                finally:
-                    f.close()
-                self.log("[*] CSV written: %s" % path)
-            except Exception as exc:
-                self.log("[!] CSV: %s" % exc)
+            rows = self._sorted_rows()
+            # utf-8-sig: the BOM makes Excel read UTF-8 rather than the local code
+            # page; core.csv_document quotes properly and neutralises formulas.
+            self._write_export(path, core.csv_document(rows), "utf-8-sig", "CSV", len(rows))
 
         def on_export_md(self, event):
-            path = self._choose_file(True, "Export Markdown")
+            path = self._choose_save("Export Markdown", "md", "Markdown report")
             if not path:
                 return
-            try:
-                rows = self._sorted_rows()
-                meta = [("Source", "Burp Suite extension"),
-                        ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
-                        ("Responses analysed", str(len(self.seen_urls))),
-                        ("Active requests sent", str(self.active_done))]
-                f = open(path, "w")
-                try:
-                    f.write(core.render_markdown(rows, meta))
-                finally:
-                    f.close()
-                self.log("[*] Markdown written: %s" % path)
-            except Exception as exc:
-                self.log("[!] Markdown: %s" % exc)
+            rows = self._sorted_rows()
+            meta = [("Source", "Burp Suite extension"),
+                    ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
+                    ("Responses analysed", str(len(self.seen_urls))),
+                    ("Active requests sent", str(self.active_done)),
+                    ("Vulnerability data", core.describe_databases(self.vulndb))]
+            if self.model.scope:
+                meta.append(("Scope", "Burp Target > Scope only"))
+            self._write_export(path, core.render_markdown(rows, meta), "utf-8",
+                               "Markdown", len(rows))
 
         def on_clear(self, event):
+            if self.active_running:
+                self.stop_flag.set()
+                self.log("[*] stopping the active scan")
+            while True:                      # drop responses still waiting
+                try:
+                    self.queue.get_nowait()
+                except Empty:
+                    break
             with self.lock:
+                self.gen += 1                # in-flight analyses now discard
+                self.oversized = []
+                self.unsafe_skipped = set()
                 self.model.rows = []
                 self.index = {}
                 self.seen_urls = set()

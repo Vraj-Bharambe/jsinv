@@ -75,7 +75,9 @@ it through Jython.
    and OSV databases into `~/.jsinv` and loads them; the Log tab shows the progress
    (the OSV archive is about 220 MB). After that they load from disk on every start.
    **Databases › Update databases** downloads fresh copies whenever you want.
-   Offline? Use **Databases › Load…** with files you copied over yourself.
+   Offline, or must not contact anything but the target? Untick **Databases ›
+   Download missing databases automatically** and use **Databases › Load…** with
+   files you copied over yourself.
 5. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
    **Import › Proxy history** to analyse what Burp already captured.
 6. **Optional: send findings to the browser.** **Tools › Browser sync**, then

@@ -30,7 +30,6 @@ Only run this against systems you are authorised to test.
 import argparse
 import base64
 import concurrent.futures
-import csv
 import hashlib
 import io
 import json
@@ -226,9 +225,30 @@ def guess_webpack_chunks(body, base_url, limit=500):
 
 
 # --------------------------------------------------------------------------- fetching
+RE_CHARSET = re.compile(r'charset\s*=\s*["\']?([\w.:-]+)', re.I)
+
+
+def decode_body(raw, content_type=""):
+    """Bytes to text. A charset the server states wins; otherwise UTF-8 (what the
+    modern web serves), then cp1252. requests assumes ISO-8859-1 for any text/*
+    response without a charset, which turned "Ünïcode CMS" into "Ãœnïcode CMS"."""
+    m = RE_CHARSET.search(content_type or "")
+    if m:
+        try:
+            return raw.decode(m.group(1), "replace")
+        except LookupError:
+            pass
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", "replace")
+
+
 class Fetcher:
     def __init__(self, args):
         self.args = args
+        self.failures = []           # (url, error): requests that got no response
+        self.lock = threading.Lock()
         headers = {"User-Agent": args.user_agent, "Accept": "*/*",
                    "Accept-Language": "en-US,en;q=0.9",
                    # keep bodies greppable; a brotli body would be binary noise
@@ -265,12 +285,13 @@ class Fetcher:
                     try:
                         hops.append((str(h.url), h.status_code,
                                      {k.lower(): v for k, v in h.headers.items()},
-                                     h.text if h.content else ""))
+                                     decode_body(h.content, h.headers.get("content-type"))
+                                     if h.content else ""))
                     except Exception:
                         pass
                 raw = r.raw.read(self.args.max_size + 1, decode_content=True)
                 return (r.status_code, {k.lower(): v for k, v in r.headers.items()},
-                        raw.decode(r.encoding or "utf-8", "replace"), str(r.url), hops)
+                        decode_body(raw, r.headers.get("content-type")), str(r.url), hops)
             ctx = ssl.create_default_context()
             if not self.args.verify:
                 ctx.check_hostname = False
@@ -279,8 +300,10 @@ class Fetcher:
             with urllib.request.urlopen(req, timeout=self.args.timeout, context=ctx) as resp:
                 raw = resp.read(self.args.max_size + 1)
                 return (resp.status, {k.lower(): v for k, v in resp.headers.items()},
-                        raw.decode("utf-8", "replace"), resp.geturl(), hops)
+                        decode_body(raw, resp.headers.get("content-type")), resp.geturl(), hops)
         except Exception as exc:
+            with self.lock:
+                self.failures.append((url, str(exc)[:200]))
             if self.args.verbose:
                 log("[!] fetch failed  %s  (%s)" % (url, exc))
             return 0, {}, "", url, hops
@@ -302,6 +325,8 @@ class Scanner:
         self.truncated = False
         self.oversized = []          # files cut short by --scan-bytes
         self.scopes = set()
+        self.unsafe_skipped = set()  # logout / destructive-looking links not requested
+        self.fatal = None            # a problem that makes the report meaningless
         self.lock = threading.Lock()
         self.grep_rx = re.compile(args.grep, re.I) if args.grep else None
 
@@ -359,31 +384,41 @@ class Scanner:
         return self.in_scope(url)
 
     # -- run -----------------------------------------------------------------
+    def load_databases(self):
+        """Load every database asked for. One that was named on the command line
+        and cannot be read stops the run: carrying on would print a report saying
+        "0 known-vulnerable" that was never checked against anything."""
+        explicit = getattr(self.args, "retire_db_explicit", True)
+        for kind, path, label in (("retire", self.args.retire_db, "retire.js DB"),
+                                  ("osv", self.args.osv, "OSV data"),
+                                  ("snyk", self.args.snyk, "Snyk data")):
+            if not path:
+                continue
+            try:
+                if kind == "retire":
+                    db = core.RetireDB(path)
+                    count = len(db.data)
+                else:
+                    db = core.OsvDB(path) if kind == "osv" else core.SnykDB(path)
+                    count = db.count
+                if not count:
+                    raise ValueError("no usable records in it")
+            except Exception as exc:
+                msg = "could not load %s %s: %s" % (label, path, exc)
+                if kind == "retire" and not explicit:
+                    print("[!] %s (found automatically, skipped)" % msg)
+                    continue
+                self.fatal = msg
+                return False
+            if kind == "retire":
+                self.retire = db
+            self.vulndb.add(kind, db)
+            print("[*] %s: %s (%d records)" % (label, path, count))
+        return True
+
     def run(self):
-        if self.args.retire_db:
-            try:
-                self.retire = core.RetireDB(self.args.retire_db)
-                self.vulndb.add("retire", self.retire)
-                print("[*] retire.js DB: %s (%d entries)"
-                      % (self.args.retire_db, len(self.retire.data)))
-            except Exception as exc:
-                print("[!] could not load retire DB %s: %s" % (self.args.retire_db, exc))
-        if self.args.osv:
-            try:
-                db = core.OsvDB(self.args.osv)
-                if db.count:
-                    self.vulndb.add("osv", db)
-                print("[*] OSV data: %s (%d npm package records)" % (self.args.osv, db.count))
-            except Exception as exc:
-                print("[!] could not load OSV data %s: %s" % (self.args.osv, exc))
-        if self.args.snyk:
-            try:
-                db = core.SnykDB(self.args.snyk)
-                if db.count:
-                    self.vulndb.add("snyk", db)
-                print("[*] Snyk data: %s (%d records)" % (self.args.snyk, db.count))
-            except Exception as exc:
-                print("[!] could not load Snyk data %s: %s" % (self.args.snyk, exc))
+        if not self.load_databases():
+            return
         if self.args.signatures:
             added, err = core.load_extra_signatures(self.args.signatures)
             print("[*] extra signatures: %s" % (err or "%d loaded" % added))
@@ -436,7 +471,7 @@ class Scanner:
                 self.seen.add(u)
                 queue.append((u, 0))
         if not queue:
-            print("[!] nothing to crawl (no reachable seed URLs)")
+            self.fatal = "nothing to crawl (no usable seed URLs)"
             return
         print("[*] %d seed URLs" % len(queue))
 
@@ -559,8 +594,12 @@ class Scanner:
             with self.lock:
                 self.redirects.append((url, status, final))
 
+        if status >= 400:
+            # A 404 from a probed manifest path is not a file the site has; its
+            # Server header is already counted from the pages that do exist.
+            return out
         self.add(core.detect_headers(final, headers))
-        if status >= 400 or not body:
+        if not body:
             return out
         out.extend(self.process(final, guess_kind(final, headers.get("content-type", "")),
                                 body, headers, depth))
@@ -675,6 +714,15 @@ class Scanner:
                 continue
             if not u.startswith("http"):
                 continue
+            if not self.args.allow_unsafe_links and core.is_unsafe_url(u):
+                # GET is not always safe: /logout ends the session this crawl is
+                # using, /item/42/delete may do exactly that.
+                with self.lock:
+                    new = u not in self.unsafe_skipped
+                    self.unsafe_skipped.add(u)
+                if new and self.args.verbose:
+                    log("[-] not requested (logout/destructive): %s" % u)
+                continue
             k = guess_kind(u)
             if k == "other" and not self.args.crawl_pages:
                 continue
@@ -693,7 +741,7 @@ class Scanner:
     def run_local(self):
         root = os.path.abspath(self.args.dir)
         if not os.path.isdir(root):
-            print("[!] not a directory: %s" % root)
+            self.fatal = "not a directory: %s" % root
             return
         count = 0
         for dirpath, dirnames, filenames in os.walk(root):
@@ -725,10 +773,12 @@ def term_width(default=120):
 
 
 def write_outputs(rows, sc, args):
+    dbs = core.describe_databases(sc.vulndb)
     if args.json:
         payload = {"tool": "jsinv", "core_version": core.__version__,
                    "generated": time.strftime("%Y-%m-%dT%H:%M:%S"),
                    "target": args.url or [args.dir or args.har or args.browser_json],
+                   "vulnerability_data": dbs,
                    "files_processed": len(sc.assets),
                    "redirect_chains": [{"from": a, "status": b, "to": c}
                                        for a, b, c in sc.redirects],
@@ -739,17 +789,17 @@ def write_outputs(rows, sc, args):
             f.write(json.dumps(payload, indent=2, default=str))
         print("[*] JSON     -> %s" % args.json)
     if args.csv:
-        with open(args.csv, "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            for row in core.csv_rows(rows):
-                w.writerow(row)
+        # utf-8-sig: the BOM is what makes Excel read UTF-8; cells are formula-safe
+        with io.open(args.csv, "w", newline="", encoding="utf-8-sig") as f:
+            f.write(core.csv_document(rows))
         print("[*] CSV      -> %s" % args.csv)
     if args.md:
         target = ", ".join(args.url) if args.url else (args.dir or args.har or
                                                        args.browser_json or "-")
         meta = [("Target", target),
                 ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
-                ("Files analysed", str(len(sc.assets)))]
+                ("Files analysed", str(len(sc.assets))),
+                ("Vulnerability data", dbs)]
         with io.open(args.md, "w", encoding="utf-8", newline="\n") as f:
             f.write(core.render_markdown(rows, meta, args.max_locations,
                                          not args.no_appendix, args.full_paths))
@@ -851,6 +901,10 @@ def build_parser():
                     help="do not widen crawl scope to hosts reached via redirect "
                          "(by default a redirect target becomes in scope, which is "
                          "what you want for SSO/login flows)")
+    cr.add_argument("--allow-unsafe-links", action="store_true",
+                    help="also request links that look like logout or destructive "
+                         "actions (/logout, /delete, /unsubscribe ...); off by default "
+                         "because they can end the session the crawl is using")
     cr.add_argument("--guess-chunks", action="store_true",
                     help="reconstruct lazily loaded webpack chunk URLs (noisy: many 404s)")
 
@@ -887,8 +941,33 @@ def build_parser():
     return ap
 
 
+def safe_console():
+    """Never die printing a character the console cannot show. On Windows a piped
+    or redirected stdout is cp1252, and one such character in a component name
+    used to crash the run before any report was written."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except Exception:
+            pass
+
+
+def check_output_paths(ap, args):
+    """Fail before the scan, not after it, when a report cannot be written."""
+    for flag in ("json", "csv", "md", "log"):
+        path = getattr(args, flag, None)
+        if not path:
+            continue
+        folder = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(folder):
+            ap.error("--%s %s: folder %s does not exist" % (flag, path, folder))
+        if os.path.isdir(path):
+            ap.error("--%s %s is a folder, not a file" % (flag, path))
+
+
 def main():
     global LOG_FH
+    safe_console()
     ap = build_parser()
 
     if "--selftest" in sys.argv:
@@ -908,6 +987,8 @@ def main():
         args.scan_bytes = min(args.scan_bytes, 1500000)
         if args.min_confidence == "low":
             args.min_confidence = "medium"
+    check_output_paths(ap, args)
+    args.retire_db_explicit = bool(args.retire_db)
     if not args.retire_db:
         found = find_retire_db()
         if found:
@@ -922,6 +1003,10 @@ def main():
         sc.run()
     except KeyboardInterrupt:
         print("\n[!] interrupted - reporting what was collected so far")
+    if sc.fatal:
+        print("[!] %s" % sc.fatal)
+        print("[!] stopped: no report written")
+        return 2
 
     rows = core.consolidate(list(sc.findings.values()), collapse=not args.no_collapse)
     rows = core.filter_rows(rows, args.min_confidence, args.only_versioned)
@@ -971,12 +1056,32 @@ def main():
               "low, and --grep <library> to check what the files actually contain."
               % len(sc.assets))
 
+    if sc.unsafe_skipped:
+        sample = sorted(sc.unsafe_skipped)
+        print("\n[*] %d logout/destructive-looking link(s) not requested "
+              "(--allow-unsafe-links to include them):" % len(sample))
+        for u in sample[:5]:
+            print("      %s" % core.clean_cell(u, 110))
+        if len(sample) > 5:
+            print("      ... %d more" % (len(sample) - 5))
+
+    failures = sc.fetcher.failures if sc.fetcher else []
+    if failures:
+        print("\n[!] %d request(s) got no response, e.g. %s (%s)"
+              % (len(failures), core.clean_cell(failures[0][0], 80), failures[0][1]))
+
     print("\n[*] %d files analysed | %d raw findings | %d components | %.1fs"
           % (len(sc.assets), len(sc.findings), len(rows), time.time() - t0))
+    print("[*] vulnerability data: %s" % core.describe_databases(sc.vulndb))
     write_outputs(rows, sc, args)
     if LOG_FH:
         LOG_FH.close()
         print("[*] Crawl log -> %s" % args.log)
+    if failures and not sc.assets:
+        # Every request failed: an empty inventory here means "could not look",
+        # not "nothing there", and must not read as a clean result.
+        print("[!] the target never answered: this is NOT a clean result")
+        return 3
     return 0
 
 

@@ -52,6 +52,7 @@ let settings = {
   minConfidence: "low", scanLimit: 4_000_000,
   sameOriginOnly: true, allowHosts: "",
   burpSync: false, burpPairing: "",
+  autoDb: true,     // download retire.js + OSV on start when none is loaded
 };
 
 /**
@@ -330,9 +331,11 @@ async function updateDatabases(kinds, { onlyMissing = false } = {}) {
  */
 const AUTO_DB_RETRY_MS = 60 * 60 * 1000;
 async function loadOrFetchDatabases() {
+  await loadSettings();
   await rebuildVulnStore();
   const missing = Object.keys(DB_SOURCES).filter((k) => !dbInfo.counts[k]);
-  if (!missing.length || dbJob.running) return;
+  // Off = the extension contacts nothing but the target; Update now still works.
+  if (!missing.length || dbJob.running || settings.autoDb === false) return;
   const { dbAutoTry = 0 } = await api.storage.local.get("dbAutoTry");
   if (Date.now() - dbAutoTry < AUTO_DB_RETRY_MS) return;
   await api.storage.local.set({ dbAutoTry: Date.now() });
@@ -1052,6 +1055,27 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         return respond({ ok: true, settings, burp: burpInfo(0) });
       }
 
+      case "download": {
+        // Firefox: a blob URL made in the popup dies when the save dialog closes
+        // the popup, so the event page makes it. A Chromium service worker has no
+        // URL.createObjectURL; the popup then saves it itself (it stays open).
+        if (typeof URL.createObjectURL !== "function") {
+          return respond({ ok: false, reason: "no-blob" });
+        }
+        const url = URL.createObjectURL(new Blob([msg.text], { type: msg.mime || "text/plain" }));
+        try {
+          await api.downloads.download({ url, filename: msg.name, saveAs: true });
+        } catch (exc) {
+          // Cancelling the save dialog lands here too; that is not an error to show.
+          if (!/cancel/i.test(String(exc && exc.message))) {
+            URL.revokeObjectURL(url);
+            return respond({ ok: false, error: String(exc && exc.message || exc) });
+          }
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        return respond({ ok: true });
+      }
+
       case "getSettings":
         return respond({ ok: true, settings, burp: burpInfo(0),
           pairingValid: !!parsePairing(settings.burpPairing) });
@@ -1075,5 +1099,4 @@ api.runtime.onStartup.addListener(() => {
   void rebuildVulnStore();
 });
 
-void loadSettings();
-void loadOrFetchDatabases();
+void loadOrFetchDatabases();   // loads settings first: autoDb decides

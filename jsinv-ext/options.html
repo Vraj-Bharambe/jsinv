@@ -29,6 +29,17 @@
       already collected, so you do not need to rescan.
     </p>
 
+    <label class="opt">
+      <input type="checkbox" id="autoDb">
+      <span>
+        <b>Download missing databases automatically</b>
+        When retire.js or OSV is not loaded, fetch it from its official source
+        when the browser starts (at most once an hour). Turn this off on an
+        engagement where the extension must not contact anything but the target;
+        <b>Update now</b> still works.
+      </span>
+    </label>
+
     <div class="db" id="db-retire">
       <div class="db-head">
         <h3>retire.js</h3>
