@@ -36,6 +36,7 @@ import io
 import json
 import math
 import re
+import sys
 
 __version__ = "2.3.2"
 
@@ -978,6 +979,8 @@ class OsvDB(object):
                     self._load_file(_os.path.join(root, fn))
 
     def _load_zip(self, path):
+        if sys.platform.startswith("java"):
+            return self._load_zip_java(path)
         import zipfile
         zf = zipfile.ZipFile(path)
         try:
@@ -986,6 +989,36 @@ class OsvDB(object):
                     continue
                 try:
                     self.add_record(json.loads(_u(zf.read(name))))
+                except Exception:
+                    continue
+        finally:
+            zf.close()
+
+    def _load_zip_java(self, path):
+        """Jython (Burp): Java's unzip. Jython's zipfile module took over two
+        minutes on the 220 MB npm archive; this reads it in seconds."""
+        import jarray
+        from java.io import ByteArrayOutputStream
+        from java.util.zip import ZipFile
+        zf = ZipFile(path)
+        buf = jarray.zeros(65536, "b")
+        try:
+            entries = zf.entries()
+            while entries.hasMoreElements():
+                entry = entries.nextElement()
+                if not entry.getName().lower().endswith(".json"):
+                    continue
+                stream, out = zf.getInputStream(entry), ByteArrayOutputStream()
+                try:
+                    while True:
+                        n = stream.read(buf)
+                        if n < 0:
+                            break
+                        out.write(buf, 0, n)
+                finally:
+                    stream.close()
+                try:
+                    self.add_record(json.loads(out.toString("UTF-8")))
                 except Exception:
                     continue
         finally:
@@ -1009,8 +1042,52 @@ class OsvDB(object):
         else:
             self.add_record(data)
 
-    def add_record(self, rec):
+    @staticmethod
+    def compact(rec):
+        """Only the fields matching and reporting use - the same cut as
+        OsvDB.compact in the extension's vulndb.js. The npm archive holds over
+        230,000 records; kept whole they exhaust Burp's (Jython's) memory."""
         if not isinstance(rec, dict) or not rec.get("id"):
+            return None
+        affected = []
+        for aff in rec.get("affected") or []:
+            pkg = aff.get("package") or {}
+            eco = (pkg.get("ecosystem") or "").lower()
+            if not pkg.get("name") or (eco and eco != "npm"):
+                continue
+            ranges = []
+            for rng in aff.get("ranges") or []:
+                events = [e for e in (rng.get("events") or [])
+                          if "introduced" in e or "fixed" in e or "last_affected" in e]
+                if events:
+                    ranges.append({"type": rng.get("type"), "events": events})
+            entry = {"package": {"name": pkg["name"], "ecosystem": "npm"}}
+            if ranges:
+                entry["ranges"] = ranges
+            versions = aff.get("versions")
+            # Keep the list whenever there is no range to match on, however long.
+            if isinstance(versions, list) and (not ranges or len(versions) <= 400):
+                entry["versions"] = versions
+            affected.append(entry)
+        if not affected:
+            return None
+        out = {"id": rec["id"],
+               "aliases": [a for a in (rec.get("aliases") or [])
+                           if str(a).startswith("CVE-")],
+               "summary": (rec.get("summary") or rec.get("details") or "")[:240],
+               "affected": affected}
+        dbs = rec.get("database_specific") or {}
+        if dbs.get("severity"):
+            out["database_specific"] = {"severity": dbs["severity"]}
+        for s in rec.get("severity") or []:
+            if (s.get("type") or "").upper().startswith("CVSS"):
+                out["severity"] = [{"type": s.get("type"), "score": s.get("score")}]
+                break
+        return out
+
+    def add_record(self, rec):
+        rec = self.compact(rec)
+        if rec is None:
             return
         for aff in rec.get("affected") or []:
             pkg = (aff.get("package") or {})
@@ -1236,6 +1313,14 @@ class VulnStore(object):
     def add(self, label, db):
         if db is not None:
             self.sources.append((label, db))
+        return self
+
+    def replace(self, label, db):
+        """Swap in a newer copy of a source (a reload or an update) instead of
+        stacking a second one. One assignment, so a reader mid-lookup on another
+        thread sees either the old list or the new one."""
+        self.sources = [(l, d) for l, d in self.sources if l != label] + \
+            ([(label, db)] if db is not None else [])
         return self
 
     def __len__(self):

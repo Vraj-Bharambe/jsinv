@@ -139,7 +139,8 @@ The popup is four numbered steps in the order the work is done, then the results
 
 1. **Databases** downloads the latest retire.js and OSV npm data straight from
    their publishers and loads them, in one click. The step says when they were
-   last updated and turns amber after a week. The OSV npm archive is over 200 MB,
+   last updated and turns amber after a week. A fresh install downloads both by
+   itself; offline, it retries at most hourly. The OSV npm archive is over 200 MB,
    so the first update takes a few minutes; it carries on in the background if
    the panel closes. Offline hosts can still load the files by hand in Settings.
 2. **Scan** rescans the page; its menu holds **Deep scan**.
@@ -337,10 +338,18 @@ python3 jsinv.py -u https://target.tld/ \
   --retire-db jsrepository-v2.json --osv osv-npm/ --snyk snyk.json --md inv.md
 ```
 
-In the **Burp extension** the equivalents are *Databases ▾ › Load OSV…* and *Load Snyk JSON…*
-buttons, and files named `osv-npm/` (or `osv-npm.zip`) and `snyk.json` sitting beside
-`jsinv_burp.py` are picked up automatically. Loading a database mid-session
-re-scores everything already collected - no rescan needed.
+In the **Burp extension**, **Databases ▾ › Update databases** downloads the latest
+retire.js and OSV npm data from the same URLs, checks each new file loads, then
+keeps it in `~/.jsinv` (`jsrepository-v2.json`, `osv-npm.zip`); a failed download
+leaves the copy in use untouched. If either is missing when the extension loads, it
+downloads it by itself. Progress shows in the status line and the Log tab.
+
+On start it loads what is on disk, looking in `~/.jsinv` first, then beside
+`jsinv_burp.py`, the working folder and your home folder, for `jsrepository-v2.json`,
+`osv-npm/` (or `osv-npm.zip`) and `snyk.json`. Loading runs in the background: the
+full OSV archive takes 15-20 seconds under Jython. *Load retire.js DB…*, *Load OSV…*
+and *Load Snyk JSON…* take files by hand for offline hosts. Loading or updating a
+database mid-session re-scores everything already collected - no rescan needed.
 
 The extension's table has a **Severity** column showing the highest severity per
 component with the advisory count, sorted Critical-first (alphabetical sorting would

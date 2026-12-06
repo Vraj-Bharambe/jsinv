@@ -22,8 +22,9 @@ In your browser, in Burp Suite, or from the command line, all driven by one dete
 - **Burp and browser, one inventory.** Findings from Burp, including files only an active
   scan reached, appear beside the page you are on, tagged **Burp**, and stay until you
   clear them.
-- **Advisories in one click.** Downloads and loads the latest retire.js and OSV data,
-  re-scores everything already found, and shows when it last updated.
+- **Advisories in one click, in the browser and in Burp.** Downloads and loads the
+  latest retire.js and OSV data, and re-scores everything already found. A fresh
+  install fetches both by itself, so CVEs show up from the first finding.
 - **Built for triage and reporting.** Severity first, CVEs with the fixed-in version, the
   evidence for every file, and Markdown, CSV or JSON export.
 - **Safe on engagements.** Scope-aware, the active scan sends GET requests only, and there
@@ -70,14 +71,11 @@ it through Jython.
    folder: the extension imports the core from beside itself.
 3. **Add the extension.** **Extensions › Installed › Add**, set *Extension type* to
    **Python**, choose `jsinv_burp.py`, then **Next**. A **JS Components** tab appears.
-4. **Turn on CVE mapping.** Put the retire.js database beside `jsinv_burp.py` and it
-   loads on every start (or use **Databases › Load retire.js DB…** once):
-
-   ```bash
-   curl -sO https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json
-   ```
-
-   An `osv-npm/` folder or `snyk.json` in the same folder is picked up too.
+4. **CVE mapping is automatic.** On first load the extension downloads the retire.js
+   and OSV databases into `~/.jsinv` and loads them; the Log tab shows the progress
+   (the OSV archive is about 220 MB). After that they load from disk on every start.
+   **Databases › Update databases** downloads fresh copies whenever you want.
+   Offline? Use **Databases › Load…** with files you copied over yourself.
 5. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
    **Import › Proxy history** to analyse what Burp already captured.
 6. **Optional: send findings to the browser.** **Tools › Browser sync**, then

@@ -164,7 +164,11 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), "jsinv-profile-"));
 const ctx = await chromium.launchPersistentContext(profile, {
   headless: false, // extensions do not load in headless Chromium
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
-         "--no-sandbox", "--disable-gpu"],
+         "--no-sandbox", "--disable-gpu",
+         // A fresh profile has no databases, so the extension starts downloading
+         // the real ones; blocked here so only the fixtures below decide severity.
+         "--host-resolver-rules=MAP raw.githubusercontent.com ~NOTFOUND, " +
+           "MAP osv-vulnerabilities.storage.googleapis.com ~NOTFOUND"],
 });
 
 let sw = ctx.serviceWorkers()[0];
@@ -263,6 +267,10 @@ const snyk = { vulnerabilities: [{
   identifiers: { CVE: ["CVE-2016-10744"] },
   semver: { vulnerable: ["<4.0.6"] }, cvssScore: 7.4,
 }] };
+
+const autoTry = await probe.evaluate(async () =>
+  (await chrome.storage.local.get("dbAutoTry")).dbAutoTry || 0);
+check("missing databases: download tried on start", () => autoTry > 0);
 
 await probe.evaluate(async ([o, s]) => {
   await chrome.runtime.sendMessage({ type: "loadDb", kind: "osv", payload: o });
