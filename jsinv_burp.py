@@ -967,13 +967,15 @@ if BURP:
             self.seen_urls = set()
             self.issued = set()
             self.lock = threading.Lock()
-            self.queue = Queue()
+            self.issue_lock = threading.Lock()   # guards self.issued only
+            # Bounded: an import of a big proxy history waits for the worker instead of
+            # holding every body in memory at once.
+            self.queue = Queue(maxsize=200)
             self.stop_flag = threading.Event()
             self.active_running = False
             self.active_done = 0
             self.active_found = 0
             self.session_headers = {}
-            self.last_rr = {}
             self.redirects = []
             self.oversized = []           # files cut short by the scan limit
             self._pending_log = []
@@ -1638,7 +1640,8 @@ if BURP:
 
         def _enqueue(self, url, message, origin):
             """Queue a response for analysis. Returns "queued", "seen" (already
-            analysed) or "no-body" (nothing to analyse yet)."""
+            analysed), "ignored" (not a script, page, stylesheet or JSON) or
+            "no-body" (nothing to analyse yet)."""
             key = url.split("#")[0]
             try:
                 resp = message.getResponse()
@@ -1651,12 +1654,16 @@ if BURP:
                 # so the file itself was never analysed when it did arrive.
                 if not (200 <= status < 300) or len(resp) <= analyzed.getBodyOffset():
                     return "no-body"
+                mime = ((analyzed.getStatedMimeType() or "") + " " +
+                        (analyzed.getInferredMimeType() or "")).lower()
+                # Before decoding or saving anything: images, fonts and media were
+                # decoded to text and copied to Burp's temp files, then discarded.
+                if not self._interesting(key, mime):
+                    return "ignored"
                 with self.lock:
                     if key in self.seen_urls:
                         return "seen"
                     self.seen_urls.add(key)
-                mime = ((analyzed.getStatedMimeType() or "") + " " +
-                        (analyzed.getInferredMimeType() or "")).lower()
                 body = self._body_text(resp, analyzed)
                 self.queue.put((key, body, mime,
                                 self._cb.saveBuffersToTempFiles(message), origin, self.gen))
@@ -1682,7 +1689,7 @@ if BURP:
                     label = "proxy history" if history else "site map"
                     self.log("[*] importing %d items from %s ..." % (len(items), label))
                     self._set_status("   importing %d items..." % len(items))
-                    queued = skipped_scope = no_resp = dupes = 0
+                    queued = skipped_scope = no_resp = dupes = ignored = 0
                     for msg in items:
                         try:
                             info = self._helpers.analyzeRequest(msg)
@@ -1695,13 +1702,16 @@ if BURP:
                                 queued += 1
                             elif got == "seen":
                                 dupes += 1
+                            elif got == "ignored":
+                                ignored += 1
                             else:
                                 no_resp += 1
                         except Exception:
                             continue
                     self.log("[*] import: %d queued, %d already analysed, %d out of scope, "
-                             "%d without a usable response (none, 304, redirect or error)"
-                             % (queued, dupes, skipped_scope, no_resp))
+                             "%d not scripts/pages/styles/JSON, %d without a usable "
+                             "response (none, 304, redirect or error)"
+                             % (queued, dupes, skipped_scope, ignored, no_resp))
                     if queued == 0:
                         if skipped_scope:
                             self.log("[!] everything was discarded by the scope filter. "
@@ -1740,7 +1750,6 @@ if BURP:
                 if keep:
                     with self.lock:
                         self.session_headers[host] = keep
-                        self.last_rr[host] = self._cb.saveBuffersToTempFiles(message)
             except Exception:
                 pass
 
@@ -1824,6 +1833,15 @@ if BURP:
                                 and not self._cb.isInScope(URL(target))):
                             self.log("[*] redirect target out of scope, not "
                                      "followed: %s" % target)
+                            target = None
+                        # A safe-looking link can redirect to /logout; the hop
+                        # gets the same test as a link, or it ends our session.
+                        if (target and not self.cb_unsafe.isSelected()
+                                and core.is_unsafe_url(target)):
+                            with self.lock:
+                                self.unsafe_skipped.add(target)
+                            self.log("[*] redirect to a logout/delete-looking URL, "
+                                     "not followed: %s" % target)
                             target = None
                         if target and target not in chain:
                             chain.append(url)
@@ -2137,6 +2155,7 @@ if BURP:
         def _record(self, findings, rr, origin, gen=None):
             if not findings:
                 return
+            raise_rows = []
             with self.lock:
                 if gen is not None and gen != self.gen:
                     return
@@ -2169,23 +2188,30 @@ if BURP:
                                                  "col": f["col"], "evidence": f["evidence"],
                                                  "method": f["method"]})
                     if row["vulns"] and self.cb_issues.isSelected():
-                        self._raise_issue(row, rr)
+                        raise_rows.append(row)
+            # Outside the lock: Burp files issues slowly, and the proxy listener waits on it.
+            for row in raise_rows:
+                self._raise_issue(row, rr)
             SwingUtilities.invokeLater(lambda: self._refresh_ui())
 
         def _raise_issue(self, row, rr):
             key = (row["component"].lower(), row["version"])
-            if key in self.issued:
-                return
             rr = rr or row.get("req_resp")
             if rr is None:
                 return
+            # Claim the key first: the worker and a re-score can both get here.
+            with self.issue_lock:
+                if key in self.issued:
+                    return
+                self.issued.add(key)
             try:
                 info = self._helpers.analyzeRequest(rr)
                 self._cb.addScanIssue(ComponentIssue(rr.getHttpService(), info.getUrl(),
                                                      rr, row))
-                self.issued.add(key)
                 self.log("[!] issue raised: %s %s" % (row["component"], row["version"]))
             except Exception as exc:
+                with self.issue_lock:
+                    self.issued.discard(key)
                 self.log("[!] addScanIssue: %s" % exc)
 
         def on_push_issues(self, event):
@@ -2316,7 +2342,7 @@ if BURP:
 
         def _scan_selected(self, invocation):
             try:
-                n = seen = 0
+                n = seen = ignored = 0
                 for msg in invocation.getSelectedMessages():
                     if msg.getResponse():
                         info = self._helpers.analyzeRequest(msg)
@@ -2326,9 +2352,13 @@ if BURP:
                             n += 1
                         elif got == "seen":
                             seen += 1
-                self.log("[*] queued %d selected response(s)%s" % (
+                        elif got == "ignored":
+                            ignored += 1
+                self.log("[*] queued %d selected response(s)%s%s" % (
                     n, ", %d already analysed (Clear results to analyse again)" % seen
-                    if seen else ""))
+                    if seen else "",
+                    ", %d skipped (not a script, page, stylesheet or JSON)" % ignored
+                    if ignored else ""))
             except Exception as exc:
                 self.log("[!] context scan: %s" % exc)
 
@@ -2441,8 +2471,12 @@ if BURP:
                     if found:
                         n += 1
                     row["vulns"] = found
-                    if found and self.cb_issues.isSelected():
-                        self._raise_issue(row, row.get("req_resp"))
+                # Only what "In-scope only" shows; raised after the lock is released,
+                # since the proxy listener waits on it while Burp files each issue.
+                to_raise = [r for r in self.model.scoped_rows() if r["vulns"]]
+            if self.cb_issues.isSelected():
+                for row in to_raise:
+                    self._raise_issue(row, row.get("req_resp"))
             self.log("[*] %s: re-scored %d components, %d have advisories"
                      % (label, len(self.model.rows), n))
             SwingUtilities.invokeLater(lambda: self._refresh_ui())

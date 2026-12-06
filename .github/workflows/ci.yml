@@ -78,6 +78,12 @@ jobs:
           python3 tests/output_test.py
           node tests/export-test.mjs
 
+      - name: CLI sends -H/--cookie only to the target host
+        run: python3 tests/cred_scope_test.py
+
+      - name: OSV matching is the same in Python and the extension
+        run: node tests/osv-parity.mjs
+
       - uses: actions/upload-artifact@v4
         with:
           name: extension-packages
