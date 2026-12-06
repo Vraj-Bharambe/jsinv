@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [2.3.3]
 
 ### Added
 - **Burp: Databases › Update databases.** Downloads the latest retire.js and OSV npm

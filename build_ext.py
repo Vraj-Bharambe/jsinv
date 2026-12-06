@@ -48,7 +48,7 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "2.3.2"
+VERSION = "2.3.3"
 GECKO_ID = "jsinv@local.tool"
 # content_scripts "world": "MAIN" landed in Firefox 128; Zen is built on 128+.
 FIREFOX_MIN = "128.0"
