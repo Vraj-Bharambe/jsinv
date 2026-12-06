@@ -276,7 +276,9 @@ async function downloadBlob(url, label) {
   return new Blob(parts);
 }
 
-async function updateDatabases(kinds) {
+/** onlyMissing: the automatic first download - it never replaces a database the
+ *  user loaded by hand while it was running. */
+async function updateDatabases(kinds, { onlyMissing = false } = {}) {
   if (dbJob.running) return;
   dbJob = { running: true, kind: "", note: "Starting…", errors: {} };
   try {
@@ -302,6 +304,7 @@ async function updateDatabases(kinds) {
           }
           if (!payload.length) throw new Error("archive held no npm advisories");
         }
+        if (onlyMissing && dbInfo.counts[kind]) continue;
         jobNote(`${kind === "osv" ? "OSV" : "retire.js"}: saving`);
         await idbPut(kind, payload);
         await stampDb(kind, "download");
@@ -318,6 +321,22 @@ async function updateDatabases(kinds) {
     dbJob.note = "";
     api.storage.session.set({ dbJob }).catch(() => {});
   }
+}
+
+/**
+ * An install with no retire.js or OSV data fetches it by itself, so findings carry
+ * CVEs from the first page. Runs on every service-worker start; offline, it tries
+ * again at most hourly instead of on every wake.
+ */
+const AUTO_DB_RETRY_MS = 60 * 60 * 1000;
+async function loadOrFetchDatabases() {
+  await rebuildVulnStore();
+  const missing = Object.keys(DB_SOURCES).filter((k) => !dbInfo.counts[k]);
+  if (!missing.length || dbJob.running) return;
+  const { dbAutoTry = 0 } = await api.storage.local.get("dbAutoTry");
+  if (Date.now() - dbAutoTry < AUTO_DB_RETRY_MS) return;
+  await api.storage.local.set({ dbAutoTry: Date.now() });
+  await updateDatabases(missing, { onlyMissing: true });
 }
 
 // ------------------------------------------------------------------ Burp sync
@@ -1057,4 +1076,4 @@ api.runtime.onStartup.addListener(() => {
 });
 
 void loadSettings();
-void rebuildVulnStore();
+void loadOrFetchDatabases();

@@ -2,6 +2,32 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Added
+- **Burp: Databases › Update databases.** Downloads the latest retire.js and OSV npm
+  data, checks each new file loads, keeps it in `~/.jsinv` and re-scores everything
+  already found. A failed download leaves the copy in use untouched. Progress shows in
+  the status line and the Log tab.
+- **Both extensions download missing databases by themselves.** Burp does it when
+  the extension loads; the browser does it when its service worker starts, retrying
+  at most hourly while offline.
+
+### Changed
+- Burp loads databases in the background, so a large OSV archive no longer holds up
+  Burp while the extension starts. `~/.jsinv` is searched first.
+- OSV records are cut down on import to the fields matching and reporting use, the same
+  cut the browser extension makes. The 230,000-record npm archive no longer exhausts
+  Burp's memory, and under Jython it is read through Java's unzip: 17 seconds instead
+  of over two minutes. Like the browser, OSV summaries are capped at 240 characters, which applies to
+  the CLI's output too.
+
+### Fixed
+- **Burp: Databases › Load retire.js DB… had no effect.** The file was read but never
+  added to the databases used for matching.
+- Burp: loading a database again kept the old copy beside the new one; it is now
+  replaced.
+
 ## [2.3.2]
 
 ### Added

@@ -66,6 +66,7 @@ try:
                           FlowLayout, BasicStroke)
     from java.util import ArrayList, Comparator
     from java.net import URL
+    from java.lang import Throwable
     BURP = True
 except ImportError:
     BURP = False
@@ -218,6 +219,74 @@ import hmac                                                          # noqa: E40
 import json                                                          # noqa: E402
 
 SYNC_PORT = 27850
+
+# ===================================================================== databases
+# The two free sources, fetched straight from their publishers - the same URLs the
+# browser extension uses. Snyk stays a manual load: its data is not downloadable.
+DB_SOURCES = (
+    ("retire", "retire.js",
+     "https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json",
+     "jsrepository-v2.json"),
+    ("osv", "OSV", "https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip",
+     "osv-npm.zip"),
+)
+RETIRE_NAMES = ("jsrepository-v2.json", "jsrepository.json", "jsrepository-v3.json")
+OSV_NAMES = ("osv-npm", "osv_npm", "osv")
+SNYK_NAMES = ("snyk.json", "snyk-export.json", "snyk-db.json")
+
+
+def db_dir():
+    """Where Databases > Update keeps what it downloads: ~/.jsinv"""
+    return os.path.join(os.path.expanduser("~"), ".jsinv")
+
+
+def download_file(url, dest, progress=None):
+    """Stream url to a temporary file beside dest, so an interrupted download
+    never replaces a good copy; returns its path. It keeps dest's extension
+    (osv-npm.download.zip): the loaders tell a zip from JSON by it. Java
+    networking: Jython's own HTTPS is shaky."""
+    import jarray
+    from java.io import FileOutputStream
+    from java.net import URL as JURL
+    conn = JURL(url).openConnection()
+    conn.setConnectTimeout(20000)
+    conn.setReadTimeout(60000)
+    conn.setRequestProperty("User-Agent", "jsinv/" + core.__version__)
+    code = conn.getResponseCode()
+    if code != 200:
+        raise IOError("HTTP %d from %s" % (code, url))
+    total = conn.getContentLengthLong()
+    part = partial_path(dest)
+    stream, out = conn.getInputStream(), FileOutputStream(part)
+    buf, got, step = jarray.zeros(65536, "b"), 0, -1
+    try:
+        while True:
+            n = stream.read(buf)
+            if n < 0:
+                break
+            out.write(buf, 0, n)
+            got += n
+            if progress is not None:
+                now = int(got * 20 // total) if total > 0 else got // 10000000
+                if now != step:
+                    step = now
+                    progress(got, total)
+    finally:
+        stream.close()
+        out.close()
+    if total > 0 and got != total:
+        raise IOError("download cut short (%d of %d bytes)" % (got, total))
+    return part
+
+
+def partial_path(dest):
+    root, ext = os.path.splitext(dest)
+    return root + ".download" + ext
+
+
+def replace_file(src, dest):
+    from java.nio.file import Files, Paths, StandardCopyOption
+    Files.move(Paths.get(src), Paths.get(dest), [StandardCopyOption.REPLACE_EXISTING])
 SYNC_HOSTS = ("127.0.0.1", "localhost")
 
 
@@ -894,8 +963,13 @@ if BURP:
             self._pending_log = []
 
             self.sync = None
+            self.db_job = None            # "Downloading OSV 40%" while an update runs
             self._build_ui()
-            self._autoload_retire()
+            # Off Burp's thread: the OSV archive takes seconds to read, and an empty
+            # install downloads both databases from here.
+            loader = threading.Thread(target=self._autoload_dbs, name="jsinv-db-load")
+            loader.setDaemon(True)
+            loader.start()
             callbacks.registerHttpListener(self)
             callbacks.registerContextMenuFactory(self)
             callbacks.registerExtensionStateListener(self)
@@ -916,30 +990,141 @@ if BURP:
             self.log("    manifests, service workers, sourcemaps and lazy chunks (GET only).")
             self.log("    Tools > Self-test proves this extension detects exactly what the CLI does.")
 
-        def _autoload_extra(self, d):
-            """Pick up OSV and Snyk data sitting beside the retire DB."""
+        def _autoload_dbs(self):
+            """Load what is on disk - ~/.jsinv first (what Update downloads), then
+            beside this script, the working folder and home - then download
+            whichever of retire.js and OSV is still missing."""
+            dirs = []
+            for d in (db_dir(), _HERE, os.getcwd(), os.path.expanduser("~")):
+                if d and d not in dirs and os.path.isdir(d):
+                    dirs.append(d)
+
+            def first(names, folders_too):
+                for d in dirs:
+                    for n in names:
+                        p = os.path.join(d, n)
+                        if os.path.isfile(p) or (folders_too and os.path.isdir(p)):
+                            return p
+                        if folders_too and os.path.isfile(p + ".zip"):
+                            return p + ".zip"
+                return None
+
+            for kind, names, folders_too in (("retire", RETIRE_NAMES, False),
+                                             ("osv", OSV_NAMES, True),
+                                             ("snyk", SNYK_NAMES, False)):
+                path = first(names, folders_too)
+                if path:
+                    self._load_db(kind, path, "auto-loaded")
+            if len(self.model.rows):
+                self._rescore_all("databases")
+            missing = [k for k, _l, _u, _f in DB_SOURCES if k not in self.vulndb.labels()]
+            if missing:
+                self.log("[*] no %s database yet: downloading it now (Databases > "
+                         "Update databases does this any time)"
+                         % " or ".join(l for k, l, _u, _f in DB_SOURCES if k in missing))
+                self._update_dbs(missing, only_missing=True)
+            self._set_status()
+
+        def _load_db(self, kind, path, how="loaded"):
+            """Load one database file and swap it in for any older copy. Returns its
+            record count, or 0 (logged) if it is unreadable or empty."""
             try:
-                for name in ("osv-npm", "osv_npm", "osv"):
-                    path = os.path.join(d, name)
-                    if os.path.isdir(path) or os.path.isfile(path + ".zip"):
-                        target = path if os.path.isdir(path) else path + ".zip"
-                        db = core.OsvDB(target)
-                        if db.count:
-                            self.vulndb.add("osv", db)
-                            self.log("[*] OSV data loaded: %s (%d package records)"
-                                     % (target, db.count))
-                        break
-                for name in ("snyk.json", "snyk-export.json", "snyk-db.json"):
-                    path = os.path.join(d, name)
-                    if os.path.isfile(path):
-                        db = core.SnykDB(path)
-                        if db.count:
-                            self.vulndb.add("snyk", db)
-                            self.log("[*] Snyk data loaded: %s (%d records)"
-                                     % (path, db.count))
-                        break
-            except Exception as exc:
-                self.log("[!] extra vuln DB load: %s" % exc)
+                start = time.time()
+                if kind == "retire":
+                    db = core.RetireDB(path)
+                    count = len(db.data)
+                elif kind == "osv":
+                    db = core.OsvDB(path)
+                    count = db.count
+                else:
+                    db = core.SnykDB(path)
+                    count = db.count
+                if not count:
+                    self.log("[!] %s: no usable records in %s" % (kind, path))
+                    return 0
+                if kind == "retire":
+                    self.retire = db
+                self.vulndb.replace(kind, db)
+                self.log("[*] %s %s: %s (%d records, %.1fs)" % (
+                    {"retire": "retire.js DB", "osv": "OSV data", "snyk": "Snyk data"}[kind],
+                    how, path, count, time.time() - start))
+                return count
+            except (Exception, Throwable) as exc:
+                # Throwable: Java's OutOfMemoryError is not a Python Exception
+                self.log("[!] %s load failed (%s): %s" % (kind, path, exc))
+                return 0
+
+        def on_update_dbs(self, event):
+            self.tabs.setSelectedIndex(1)
+            self._update_dbs([k for k, _l, _u, _f in DB_SOURCES])
+
+        def _update_dbs(self, kinds, only_missing=False):
+            if self.db_job is not None:
+                self.log("[*] a database update is already running")
+                return
+            self.db_job = u"Updating databases"
+            self._set_status()
+            t = threading.Thread(target=self._update_dbs_run, args=(kinds, only_missing),
+                                 name="jsinv-db-update")
+            t.setDaemon(True)
+            t.start()
+
+        def _update_dbs_run(self, kinds, only_missing=False):
+            """Download, check the new copy loads, then keep it in ~/.jsinv. A
+            failed download or an unreadable file leaves the current copy in use.
+            only_missing (the automatic first download) never replaces a database
+            loaded by hand while it ran."""
+            done = []
+            try:
+                folder = db_dir()
+                if not os.path.isdir(folder):
+                    os.makedirs(folder)
+                for kind, label, url, fname in DB_SOURCES:
+                    if kind not in kinds:
+                        continue
+                    dest = os.path.join(folder, fname)
+
+                    def progress(got, total, label=label):
+                        self.db_job = (u"Downloading %s %d%%" % (label, got * 100 // total)
+                                       if total > 0 else
+                                       u"Downloading %s %d MB" % (label, got // 1000000))
+                        self._set_status()
+
+                    try:
+                        self.log("[*] %s: downloading %s" % (label, url))
+                        part = download_file(url, dest, progress)
+                        if only_missing and kind in self.vulndb.labels():
+                            os.remove(part)
+                            self.log("[*] %s: loaded by hand meanwhile, keeping that"
+                                     % label)
+                            continue
+                        self.db_job = u"Loading %s" % label
+                        self._set_status()
+                        if kind == "osv":
+                            # Over 230,000 records: free the old copy first rather
+                            # than hold two in Burp's memory at once.
+                            self.vulndb.replace(kind, None)
+                        if not self._load_db(kind, part, "downloaded"):
+                            os.remove(part)
+                            if kind not in self.vulndb.labels() and os.path.isfile(dest):
+                                self._load_db(kind, dest, "kept (previous copy)")
+                            continue
+                        replace_file(part, dest)
+                        self.log("[*] %s saved to %s" % (label, dest))
+                        done.append(label)
+                    except (Exception, Throwable) as exc:
+                        self.log("[!] %s update failed: %s. Offline? Download %s by "
+                                 "hand and use Databases > Load." % (label, exc, url))
+                        try:
+                            if os.path.isfile(partial_path(dest)):
+                                os.remove(partial_path(dest))
+                        except Exception:
+                            pass
+            finally:
+                self.db_job = None
+                if done:
+                    self._rescore_all(" + ".join(done))
+                self._set_status()
 
         def log(self, msg):
             line = "%s  %s" % (time.strftime("%H:%M:%S"), msg)
@@ -959,30 +1144,6 @@ if BURP:
                 self.logpane.setCaretPosition(self.logpane.getDocument().getLength())
             except Exception:
                 pass
-
-        def _autoload_retire(self):
-            names = ("jsrepository-v2.json", "jsrepository.json", "jsrepository-v3.json")
-            dirs = [_HERE]
-            try:
-                dirs.append(os.getcwd())
-                dirs.append(os.path.expanduser("~"))
-            except Exception:
-                pass
-            for d in dirs:
-                for n in names:
-                    try:
-                        p = os.path.join(d, n)
-                        if os.path.isfile(p):
-                            self.retire = core.RetireDB(p)
-                            self.vulndb.add("retire", self.retire)
-                            self.log("[*] retire.js DB auto-loaded: %s (%d entries)"
-                                     % (p, len(self.retire.data)))
-                            self._autoload_extra(d)
-                            return
-                    except Exception as exc:
-                        self.log("[!] retire DB at %s: %s" % (d, exc))
-            self.log("[*] no retire.js DB found - CVE mapping is OFF. Put "
-                     "jsrepository-v2.json beside this script, or use Databases > Load retire.js DB.")
 
         # ------------------------------------------------------------ UI
         def _build_ui(self):
@@ -1073,6 +1234,8 @@ if BURP:
                 ("Site map", lambda e: self._import(False))]))
             r1.add(Box.createHorizontalStrut(6))
             r1.add(menu_button("Databases", [
+                ("Update databases (retire.js + OSV)", self.on_update_dbs),
+                None,
                 ("Load retire.js DB...", self.on_load_db),
                 ("Load OSV...", self.on_load_osv),
                 ("Load Snyk JSON...", self.on_load_snyk)]))
@@ -1311,6 +1474,10 @@ if BURP:
                     self.active_done, self.active_found)
             if getattr(self, "sync", None) is not None:
                 extra += u"  ·  browser sync on :%d" % self.sync.port
+            if getattr(self, "db_job", None):
+                extra += u"  ·  " + self.db_job
+            elif not len(self.vulndb):
+                extra += u"  ·  no vulnerability databases"
             total = len(self.model.rows)
             shown = len(self.model.scoped_rows()) if self.model.scope else total
             count = (u"%d of %d components in scope" % (shown, total) if shown != total
@@ -2076,20 +2243,16 @@ if BURP:
 
         def on_load_db(self, event):
             path = self._choose_file(False, "Select retire.js jsrepository JSON")
-            if not path:
-                return
-            try:
-                self.retire = core.RetireDB(path)
-                self.log("[*] retire.js DB loaded: %d entries" % len(self.retire.data))
-                with self.lock:
-                    for row in self.model.rows:
-                        if row["version"] and not row["vulns"]:
-                            row["vulns"] = self.vulndb.vulns_for(row["component"], row["version"])
-                            if row["vulns"] and self.cb_issues.isSelected():
-                                self._raise_issue(row, row.get("req_resp"))
-                SwingUtilities.invokeLater(lambda: self._refresh_ui())
-            except Exception as exc:
-                self.log("[!] load DB: %s" % exc)
+            if path:
+                self._load_in_background("retire", path, "retire.js")
+
+        def _load_in_background(self, kind, path, label):
+            def run():
+                if self._load_db(kind, path):
+                    self._rescore_all(label)
+            t = threading.Thread(target=run, name="jsinv-db-load")
+            t.setDaemon(True)
+            t.start()
 
         def _rescore_all(self, label):
             """Re-evaluate every collected component against the current databases."""
@@ -2099,52 +2262,29 @@ if BURP:
                     if not row["version"]:
                         continue
                     found = self.vulndb.vulns_for(row["component"], row["version"])
-                    if found and len(found) != len(row["vulns"]):
+                    if found:
                         n += 1
                     row["vulns"] = found
                     if found and self.cb_issues.isSelected():
                         self._raise_issue(row, row.get("req_resp"))
-            self.log("[*] %s: re-scored %d components, %d now have advisories"
+            self.log("[*] %s: re-scored %d components, %d have advisories"
                      % (label, len(self.model.rows), n))
             SwingUtilities.invokeLater(lambda: self._refresh_ui())
 
         def on_load_osv(self, event):
             """OSV.dev data: a directory of advisory JSON, an all.zip, or one file.
-
-            Offline bulk download (no auth, works on an isolated engagement host):
-              curl -sO https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
-            """
+            Databases > Update databases downloads the npm all.zip for you."""
             path = self._choose_file(False, "Select OSV directory, all.zip, or JSON")
-            if not path:
-                return
-            try:
-                db = core.OsvDB(path)
-                if not db.count:
-                    self.log("[!] no npm advisories found in %s" % path)
-                    return
-                self.vulndb.add("osv", db)
-                self.log("[*] OSV loaded: %d package records from %s" % (db.count, path))
-                self._rescore_all("OSV")
-            except Exception as exc:
-                self.log("[!] OSV load failed: %s" % exc)
+            if path:
+                self._load_in_background("osv", path, "OSV")
 
         def on_load_snyk(self, event):
             """Snyk data you generate yourself - `snyk test --json` output, an API
             response, or a {package: [vulns]} map. Snyk's database is proprietary
             and is not redistributable, so nothing ships with this extension."""
             path = self._choose_file(False, "Select Snyk JSON (snyk test --json output)")
-            if not path:
-                return
-            try:
-                db = core.SnykDB(path)
-                if not db.count:
-                    self.log("[!] no vulnerability records found in %s" % path)
-                    return
-                self.vulndb.add("snyk", db)
-                self.log("[*] Snyk loaded: %d records from %s" % (db.count, path))
-                self._rescore_all("Snyk")
-            except Exception as exc:
-                self.log("[!] Snyk load failed: %s" % exc)
+            if path:
+                self._load_in_background("snyk", path, "Snyk")
 
         def on_export_csv(self, event):
             path = self._choose_file(True, "Export CSV")
