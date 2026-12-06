@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [2.3.4]
 
 ### Fixed
 - **CLI: `-H` and `--cookie` go only to the hosts you gave.** They were sent with
