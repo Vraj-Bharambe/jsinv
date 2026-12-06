@@ -11,7 +11,24 @@ Notable changes per release, newest first.
   the status line and the Log tab.
 - **Both extensions download missing databases by themselves.** Burp does it when
   the extension loads; the browser does it when its service worker starts, retrying
-  at most hourly while offline.
+  at most hourly while offline. A setting turns this off in each (Burp: Databases ›
+  *Download missing databases automatically*; browser: Settings), for engagements
+  where the tool must contact nothing but the target.
+- **Crawlers skip logout and destructive links.** The CLI crawl and the Burp active
+  scan no longer request `/logout`, `/item/7/delete`, `?action=signout` and the like,
+  which ended the session being crawled with, or worse. Skipped URLs are listed.
+  `--allow-unsafe-links` (CLI) and Tools › *Active scan follows logout/delete links*
+  (Burp) restore the old behaviour.
+- **Reports state the vulnerability data used** (Markdown header, JSON
+  `vulnerability_data`), so "0 known-vulnerable" with no database loaded cannot be
+  read as a clean result.
+- **Info severity has its own count** in the Burp tab and the browser panel. A
+  component with only Info advisories was counted as "No known issue".
+- CLI exit codes: `2` when the run cannot start (including a database named on the
+  command line that does not load, or an output folder that does not exist, checked
+  before scanning), `3` when the target never answered.
+- `tests/output_test.py` and `tests/export-test.mjs`: CSV and Markdown output against
+  hostile input, and the unsafe-link rules. Both run in `check.ps1`, `check.sh` and CI.
 
 ### Changed
 - Burp loads databases in the background, so a large OSV archive no longer holds up
@@ -22,7 +39,46 @@ Notable changes per release, newest first.
   of over two minutes. Like the browser, OSV summaries are capped at 240 characters, which applies to
   the CLI's output too.
 
+### Security
+- **CSV formula injection.** Component names and evidence come from the target: a
+  generator tag of `=HYPERLINK(...)` became a live formula in all three CSV exports.
+  Cells starting with `=`, `+`, `-` or `@` are now prefixed with `'`.
+- **Markdown and Burp issue HTML injection.** Target-controlled names rendered as
+  links, emphasis or HTML in Markdown reports and in Burp's issue detail. Both are
+  now escaped.
+- **Burp active scan left the target.** With *In-scope only* off it followed links to
+  any site, to full depth, and guessed `.map` files on third-party CDNs. It now
+  crawls only the scanned host and fetches just the scripts and stylesheets pages
+  load from elsewhere. Passive capture fetches `.map` files only from in-scope hosts.
+
 ### Fixed
+- **CSV and Markdown export.** Burp's save dialog added no extension, had no file
+  type, suggested no name and replaced files without asking; it now does all four.
+  Burp's exports crashed on any non-ASCII name (CSV cut short, Markdown empty), and
+  its CSV turned `"` into `'`. The browser CSV did not quote a cell holding a
+  carriage return. All CSV is now RFC 4180 with a UTF-8 BOM so Excel reads it.
+- **Burp: right-click › Active scan scanned the previously selected host.**
+- **Burp counted locations twice**: its own requests came back through the HTTP
+  listener, and re-analysing a file added its locations again.
+- **Burp: a URL first seen as `304`, a redirect or an error was never analysed**,
+  even when a full response arrived later.
+- **Burp: new findings cleared the table selection** and reset the evidence pane.
+- **Burp: Clear results** let a running active scan and queued responses refill the
+  table.
+- **Burp filter** now matches CVE and advisory IDs and every file, not only the first.
+- **Burp exports report failures in a dialog**, not only in the Log tab.
+- **CLI: a run piped or redirected on Windows crashed** on the first non-ASCII
+  component name and wrote no report.
+- **CLI decoded pages without a charset as Latin-1**, so `Ünïcode` became `Ãœnïcode`.
+  It now tries UTF-8 first.
+- **CLI: a database named on the command line that failed to load, an unreachable
+  target and an output folder that did not exist all exited 0**, after a full scan
+  in the last case.
+- CLI CSV evidence was Markdown-escaped.
+- `Server` headers on `404` responses to probed paths were counted as evidence.
+- Firefox: exports from the popup could fail, because the popup closes when the save
+  dialog opens and takes its download URL with it. The background page now saves.
+- Markdown: an advisory with no CVE showed `-` instead of its ID.
 - **Burp: Databases › Load retire.js DB… had no effect.** The file was read but never
   added to the databases used for matching.
 - Burp: loading a database again kept the old copy beside the new one; it is now

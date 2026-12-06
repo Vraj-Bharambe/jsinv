@@ -88,6 +88,16 @@ if python3 tests/sync_server_test.py > /tmp/jsinv-sync.log 2>&1; then
 else
   bad "Burp sync endpoint"; cat /tmp/jsinv-sync.log
 fi
+if python3 tests/output_test.py > /tmp/jsinv-out.log 2>&1; then
+  ok "report output and link safety (python): $(tail -1 /tmp/jsinv-out.log)"
+else
+  bad "report output (python)"; cat /tmp/jsinv-out.log
+fi
+if node tests/export-test.mjs > /tmp/jsinv-exp.log 2>&1; then
+  ok "report output (extension): $(tail -1 /tmp/jsinv-exp.log)"
+else
+  bad "report output (extension)"; cat /tmp/jsinv-exp.log
+fi
 rm -rf __pycache__ 2>/dev/null || true
 
 step "7. JavaScript parses"

@@ -155,6 +155,20 @@ if ($syncCode -eq 0) {
     Bad "Burp sync endpoint"
     ShowTail $syncOut 20
 }
+$outOut = & $py tests/output_test.py 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "report output and link safety (python): $($outOut | Select-Object -Last 1)"
+} else {
+    Bad "report output (python)"
+    ShowTail $outOut 20
+}
+$expOut = & node "tests\export-test.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "report output (extension): $($expOut | Select-Object -Last 1)"
+} else {
+    Bad "report output (extension)"
+    ShowTail $expOut 20
+}
 Remove-Item -Recurse -Force "__pycache__" -ErrorAction SilentlyContinue
 
 Step "7. JavaScript parses"

@@ -268,7 +268,20 @@ under test choose where your authenticated scanner goes.
 |---|---|
 | CLI | the seed host and its subdomains. `--allow-domain <regex>` widens it, `--all-domains` removes it. A redirect widens it unless `--no-redirect-scope`. Assets (`.js`, `.css`, `.map`, `.json`) are fetched from any host, because third-party CDNs are the point |
 | Browser extension | requests the extension *originates* - manifest entries, `.map` probes, redirect targets, the page's reported script list - are limited to the page's own origin, plus whatever you list under Settings → *Also in scope*. Everything the browser actually loaded is scanned wherever it came from |
-| Burp extension | Burp's own Target > Scope, when "In-scope only" is ticked. It applies to discovered links and to `Location` headers alike |
+| Burp extension | Burp's own Target > Scope, when "In-scope only" is ticked. It applies to discovered links and to `Location` headers alike. With it off, the active scan crawls only the host it was started on; on other hosts it fetches just the scripts and stylesheets a page loads, never another site's pages or guessed `.map` files. Passive capture fetches `.map` files only from in-scope hosts |
+
+### Links that log out or delete
+
+A `GET` is not always harmless. Following `/logout` ends the session an
+authenticated crawl depends on, and some applications still delete or unsubscribe
+on a plain link. The CLI crawler and the Burp active scan therefore do not request
+URLs whose path or query names such an action: logout, logoff, sign-out,
+end-session, delete, destroy, remove, unsubscribe, deactivate, revoke, terminate,
+disconnect, disable, uninstall, purge, wipe. The word must stand on its own, so
+`reset.css`, `delete-modal.js` or a host called `logout.example` are still fetched,
+and static assets are always fetched. What was skipped is listed at the end of the
+run (CLI) or in the Log tab (Burp). `--allow-unsafe-links` (CLI) and
+**Tools › Active scan follows logout/delete links** (Burp) turn this off.
 
 The popup reports how many off-origin assets it declined to request, so a
 narrower scope never looks like a clean result. Turning the extension's limit
@@ -406,6 +419,24 @@ report-ready; a single `medium` hit is worth eyeballing in the evidence section.
 An empty version means the component was identified but ships no version string -
 normal for production builds, not a failure.
 
+Every report states which vulnerability data it was checked against
+(*Vulnerability data* in the Markdown header, `vulnerability_data` in JSON). "0
+known-vulnerable" with *none loaded* means nothing was checked, not that nothing
+was found.
+
+**CSV** files are UTF-8 with a byte-order mark, so Excel shows non-ASCII names
+correctly, and are quoted per RFC 4180. A cell that would start with `=`, `+`, `-`
+or `@` is prefixed with `'`: component names and evidence come from the target,
+and a generator tag of `=HYPERLINK(...)` must not become a live formula in the
+report reader's spreadsheet. **Markdown** escapes the same text so it cannot
+render as links, emphasis or HTML.
+
+**CLI exit codes:** `0` the scan ran; `2` it could not start (a bad argument, an
+output folder that does not exist, a database named with `--retire-db`, `--osv`
+or `--snyk` that does not load, a `-d` path that is not a folder); `3` the target
+never answered, so the empty inventory is not a clean result. A retire.js file
+the CLI found by itself and cannot read is only a warning.
+
 ## Burp extension notes
 
 - `jsinv_core.py` **must** sit beside `jsinv_burp.py`.
@@ -416,7 +447,23 @@ normal for production builds, not a failure.
   breakdown, and names the specific reason an import produced nothing.
 - The **Log** tab inside the extension carries everything; nothing is written only
   to Burp's easily-missed extension Output tab.
-- Active scan sends **GET only** - no state-changing requests.
+- Active scan sends **GET only**, and skips links that look like logout or
+  destructive actions (see *Links that log out or delete*). GET-only alone is not
+  a guarantee: some applications change state on a GET.
+- Clicking **Active scan** on a request in Burp scans that request's host, whatever
+  the host box showed before.
+- **Clear results** also stops a running active scan and drops responses still
+  waiting to be analysed; nothing from before the clear reappears.
+- **Export › CSV / Markdown** suggests `jsinv-<host>-<date>.csv`, adds the
+  extension if you leave it off, and asks before replacing a file. A failed write
+  is shown in a dialog, not only in the Log tab.
+- A URL counts as analysed only once a real body arrived: a `304 Not Modified`,
+  redirect or error does not stop the file being analysed when the browser
+  fetches it properly. **Clear results** resets this.
+- Requests the extension makes itself are analysed once, where they are made,
+  not a second time when they pass through the HTTP listener.
+- **Databases › Download missing databases automatically** (on by default) can be
+  turned off where the extension must contact nothing but the target.
 - "Guess chunks" defaults off: it generates many 404s by design. Leave it off
   where a WAF or rate limiting would react.
 - **Tools › Browser sync** opens the read-only loopback endpoint the browser

@@ -73,6 +73,11 @@ jobs:
         # Any web page can reach 127.0.0.1; token, Host and read-only checks are the boundary.
         run: python3 tests/sync_server_test.py
 
+      - name: Reports are safe with hostile input; crawler skips logout/delete links
+        run: |
+          python3 tests/output_test.py
+          node tests/export-test.mjs
+
       - uses: actions/upload-artifact@v4
         with:
           name: extension-packages

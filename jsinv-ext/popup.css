@@ -25,6 +25,7 @@
   --high: #ff9d4d;
   --med: #f2d367;
   --low: #7fc4d6;
+  --info: #9fb0c3;
   --clean: #5fd49a;
   --burp: #ff7a33;
   --c-db: #2fc5b4;
@@ -54,6 +55,7 @@
     --high: #b25a00;
     --med: #8a6d00;
     --low: #27697c;
+    --info: #52606f;
     --clean: #1a7a4d;
     --burp: #d4530f;
     --c-db: #0f8f83;
@@ -333,6 +335,7 @@ svg {
 .stat-high { --sev: var(--high); }
 .stat-medium { --sev: var(--med); }
 .stat-low { --sev: var(--low); }
+.stat-info { --sev: var(--info); }
 .stat-clean { --sev: var(--clean); }
 .stat-clean b { color: var(--text); }
 .stat-empty { grid-column: 1 / -1; cursor: default; }
@@ -349,6 +352,7 @@ svg {
 .triage-bar .seg-high { background: var(--high); }
 .triage-bar .seg-medium { background: var(--med); }
 .triage-bar .seg-low { background: var(--low); }
+.triage-bar .seg-info { background: var(--info); }
 .triage-bar .seg-clean { background: var(--clean); opacity: .4; }
 
 /* ---------------------------------------------------------------- controls */
@@ -474,6 +478,7 @@ svg {
 .sev-high { color: var(--high); background: color-mix(in srgb, var(--high) var(--tint), transparent); }
 .sev-medium { color: var(--med); background: color-mix(in srgb, var(--med) var(--tint), transparent); }
 .sev-low { color: var(--low); background: color-mix(in srgb, var(--low) var(--tint), transparent); }
+.sev-info { color: var(--info); background: color-mix(in srgb, var(--info) var(--tint), transparent); }
 .sev-none { color: var(--faint); font-weight: 400; padding-left: 0; }
 .sev-none::before { display: none; }
 

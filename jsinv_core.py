@@ -1192,6 +1192,7 @@ class SnykDB(object):
     def __init__(self, path=None):
         self.by_package = {}
         self.count = 0
+        self.path = path
         if path:
             self.load(path)
 
@@ -1431,6 +1432,104 @@ def clean_cell(s, limit=60):
     return s
 
 
+def csv_text(s, limit=300):
+    """A CSV cell kept verbatim apart from line breaks: the CSV writer quotes
+    commas and quotes properly, so none of the Markdown escaping applies here."""
+    s = re.sub(r'[\r\n]+', ' ', _u(s) if s else "").strip()
+    return s[:max(4, limit - 3)] + "..." if len(s) > limit else s
+
+
+_FORMULA_START = (u"=", u"+", u"-", u"@", u"\t", u"\r")
+
+
+def csv_safe(value):
+    """Neutralise spreadsheet formulas. Component names and evidence come from the
+    target (a generator meta tag, a banner), so a hostile site could otherwise
+    plant =HYPERLINK(...) or =cmd|... in the report a tester opens in Excel."""
+    if isinstance(value, (int, float)) or value is None:
+        return value
+    value = _u(value) if isinstance(value, bytes) else value
+    if value and value != u"-" and value.startswith(_FORMULA_START):
+        return u"'" + value
+    return value
+
+
+def csv_line(cells):
+    """One RFC 4180 line: every cell formula-safe, quoted when it needs to be."""
+    out = []
+    for c in cells:
+        c = csv_safe(c)
+        c = u"" if c is None else (c if not isinstance(c, (int, float)) else u"%s" % c)
+        c = _u(c) if isinstance(c, bytes) else c
+        if any(ch in c for ch in (u",", u'"', u"\r", u"\n")) or c != c.strip():
+            c = u'"%s"' % c.replace(u'"', u'""')
+        out.append(c)
+    return u",".join(out)
+
+
+def csv_document(rows):
+    """The whole CSV export, CRLF line ends. Write it with encoding "utf-8-sig":
+    the BOM is what makes Excel read UTF-8 instead of the local code page."""
+    return u"".join(csv_line(r) + u"\r\n" for r in csv_rows(rows))
+
+
+def md_text(s, limit=60):
+    """A Markdown table cell or heading: clean_cell plus escaping for the
+    characters that would turn a target-supplied name into markup or HTML."""
+    s = clean_cell(s, limit)
+    s = s.replace(u"\\", u"\\\\")
+    for ch in (u"*", u"_", u"[", u"]", u"#"):
+        s = s.replace(ch, u"\\" + ch)
+    return s.replace(u"<", u"&lt;").replace(u">", u"&gt;")
+
+
+# Links an authenticated crawler must not request: GET is not always safe, and
+# following /logout ends the very session the scan is using.
+RE_UNSAFE_URL = re.compile(
+    r'(?:^|[/_.?&=-])(?:log-?out|log_out|logoff|log-?off|sign-?out|sign_out|signoff|'
+    r'end-?session|delete|destroy|remove|unsubscribe|deactivate|revoke|terminate|'
+    r'disconnect|disable|uninstall|purge|wipe)(?:$|[/_.?&=#-])', re.I)
+RE_STATIC_ASSET = re.compile(
+    r'\.(?:m?js|cjs|css|map|json|webmanifest|txt|png|jpe?g|gif|svg|ico|webp|avif|'
+    r'woff2?|ttf|eot|otf)$', re.I)
+
+
+def is_unsafe_url(url):
+    """True for a page or endpoint whose path or query reads like logout or a
+    destructive action. Static files (remove-icon.svg, delete.js) never are."""
+    try:
+        rest = re.sub(r'^[a-z][a-z0-9+.-]*://[^/?#]*', '', _u(url) or "", flags=re.I)
+    except Exception:
+        return False
+    if RE_STATIC_ASSET.search(re.split(r'[?#]', rest)[0]):
+        return False
+    return bool(RE_UNSAFE_URL.search(rest))
+
+
+def describe_databases(store):
+    """One line per vulnerability source for a report header: name, size and the
+    date of the file it came from, so "0 vulnerable" says what it was checked against."""
+    import os as _os
+    names = {"retire": "retire.js", "osv": "OSV", "snyk": "Snyk"}
+    out = []
+    for label, db in getattr(store, "sources", []):
+        count = len(db.data) if hasattr(db, "data") else getattr(db, "count", 0)
+        line = u"%s (%d records" % (names.get(label, label), count)
+        path = getattr(db, "path", None)
+        try:
+            if path and _os.path.exists(path):
+                line += u", file dated %s" % time_fmt(_os.path.getmtime(path))
+        except Exception:
+            pass
+        out.append(line + u")")
+    return u"; ".join(out) or u"none loaded - severities are not shown"
+
+
+def time_fmt(ts):
+    import time as _time
+    return _time.strftime("%Y-%m-%d", _time.localtime(ts))
+
+
 def short_location(loc, full=False):
     f = str(loc.get("file", ""))
     ln, col = loc.get("line", 0) or 0, loc.get("col", 0) or 0
@@ -1495,7 +1594,7 @@ def render_markdown(rows, meta, max_locations=5, appendix=True, full_paths=False
     vuln = [r for r in rows if r["vulns"]]
     out = ["# Client-side component inventory", "", "| | |", "|---|---|"]
     for label, value in meta:
-        out.append("| %s | %s |" % (label, clean_cell(value, 160)))
+        out.append("| %s | %s |" % (label, md_text(value, 300)))
     out += ["| Components identified | %d |" % len(rows),
             "| Known-vulnerable | %d |" % len(vuln), "",
             "## 1. Component inventory", "",
@@ -1503,9 +1602,9 @@ def render_markdown(rows, meta, max_locations=5, appendix=True, full_paths=False
             "|---:|---|---|---|---|---:|---|"]
     for i, r in enumerate(rows):
         out.append("| %d | %s%s | `%s` | %s | %s | %d | `%s` |" % (
-            i + 1, clean_cell(r["component"], 48), " **!**" if r["vulns"] else "",
-            clean_cell(r["version"] or "-", 24), r["confidence"],
-            clean_cell(", ".join(sorted(r["methods"])), 36), len(r["locations"]),
+            i + 1, md_text(r["component"], 48), " **!**" if r["vulns"] else "",
+            clean_cell(r["version"] or "-", 24), md_text(r["confidence"], 12),
+            md_text(", ".join(sorted(r["methods"])), 36), len(r["locations"]),
             clean_cell(short_location(r["locations"][0], full_paths), 70)))
     out += ["", "*Rows marked **!** have known vulnerabilities (section 2). Confidence: "
             "high = exact match (runtime read, package.json, hash or library version "
@@ -1519,19 +1618,20 @@ def render_markdown(rows, meta, max_locations=5, appendix=True, full_paths=False
         for r in vuln:
             for v in r["vulns"]:
                 out.append("| %s | `%s` | %s | %s | %s | %s | `%s` |" % (
-                    clean_cell(r["component"], 40), clean_cell(r["version"], 24),
-                    severity_label(v["severity"]), clean_cell(v["cve"] or "-", 40),
-                    clean_cell(v["summary"] or "-", 130), v["below"] or "-",
+                    md_text(r["component"], 40), clean_cell(r["version"], 24),
+                    severity_label(v["severity"]), md_text(v["cve"] or v.get("id") or "-", 40),
+                    md_text(v["summary"] or "-", 130), md_text(v["below"] or "-", 30),
                     clean_cell(short_location(r["locations"][0], True), 90)))
         out.append("")
     if appendix:
         out += ["## %d. Evidence" % (3 if vuln else 2), ""]
         for r in rows:
-            out.append("### %s %s" % (r["component"], r["version"] or "(version unknown)"))
+            out.append("### %s %s" % (md_text(r["component"], 80),
+                                      md_text(r["version"], 40) or "(version unknown)"))
             out.append("")
             for loc in r["locations"][:max_locations]:
                 out.append("- `%s`" % clean_cell(short_location(loc, True), 200))
-                out.append("  - method: %s" % loc["method"])
+                out.append("  - method: %s" % md_text(loc["method"], 40))
                 if loc["evidence"]:
                     out.append("  - evidence: `%s`" % clean_cell(loc["evidence"], 160))
             extra = len(r["locations"]) - max_locations
@@ -1558,7 +1658,7 @@ def csv_rows(rows):
             yield [r["component"], r["version"], r["confidence"], loc["method"],
                    ", ".join(sorted(r.get("origins") or ["static"])), len(r["locations"]),
                    short_location(loc, True), loc["line"], loc["col"],
-                   clean_cell(loc["evidence"], 300), cves, sev, top, fixed, srcs]
+                   csv_text(loc["evidence"], 300), cves, sev, top, fixed, srcs]
 
 
 def rows_to_json(rows):

@@ -161,7 +161,7 @@ for (const btn of document.querySelectorAll("button.clear")) {
 }
 
 // ---------------------------------------------------------------- settings
-const BOOLS = ["autoScan", "fetchMaps", "probeManifests", "sameOriginOnly"];
+const BOOLS = ["autoScan", "fetchMaps", "probeManifests", "sameOriginOnly", "autoDb"];
 
 async function loadSettings() {
   const resp = await api.runtime.sendMessage({ type: "getSettings" });
