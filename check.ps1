@@ -169,6 +169,21 @@ if ($LASTEXITCODE -eq 0) {
     Bad "report output (extension)"
     ShowTail $expOut 20
 }
+$credOut = & $py tests/cred_scope_test.py 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "CLI keeps -H/--cookie on the target host: $($credOut | Select-Object -Last 1)"
+} else {
+    Bad "CLI credential scoping"
+    ShowTail $credOut 20
+}
+$env:JSINV_PY = $py
+$osvOut = & node "tests\osv-parity.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "OSV matching, python vs extension: $($osvOut | Select-Object -Last 1)"
+} else {
+    Bad "OSV parity"
+    ShowTail $osvOut 20
+}
 Remove-Item -Recurse -Force "__pycache__" -ErrorAction SilentlyContinue
 
 Step "7. JavaScript parses"
