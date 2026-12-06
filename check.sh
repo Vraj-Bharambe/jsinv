@@ -98,6 +98,16 @@ if node tests/export-test.mjs > /tmp/jsinv-exp.log 2>&1; then
 else
   bad "report output (extension)"; cat /tmp/jsinv-exp.log
 fi
+if python3 tests/cred_scope_test.py > /tmp/jsinv-cred.log 2>&1; then
+  ok "CLI keeps -H/--cookie on the target host: $(tail -1 /tmp/jsinv-cred.log)"
+else
+  bad "CLI credential scoping"; cat /tmp/jsinv-cred.log
+fi
+if JSINV_PY=python3 node tests/osv-parity.mjs > /tmp/jsinv-osv.log 2>&1; then
+  ok "OSV matching, python vs extension: $(tail -1 /tmp/jsinv-osv.log)"
+else
+  bad "OSV parity"; cat /tmp/jsinv-osv.log
+fi
 rm -rf __pycache__ 2>/dev/null || true
 
 step "7. JavaScript parses"

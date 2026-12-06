@@ -1489,8 +1489,9 @@ RE_UNSAFE_URL = re.compile(
     r'(?:^|[/_.?&=-])(?:log-?out|log_out|logoff|log-?off|sign-?out|sign_out|signoff|'
     r'end-?session|delete|destroy|remove|unsubscribe|deactivate|revoke|terminate|'
     r'disconnect|disable|uninstall|purge|wipe)(?:$|[/_.?&=#-])', re.I)
+# No .json: Rails-style /users/sign_out.json and /item/5/delete.json are actions.
 RE_STATIC_ASSET = re.compile(
-    r'\.(?:m?js|cjs|css|map|json|webmanifest|txt|png|jpe?g|gif|svg|ico|webp|avif|'
+    r'\.(?:m?js|cjs|css|map|webmanifest|txt|png|jpe?g|gif|svg|ico|webp|avif|'
     r'woff2?|ttf|eot|otf)$', re.I)
 
 

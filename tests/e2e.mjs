@@ -165,6 +165,8 @@ const ctx = await chromium.launchPersistentContext(profile, {
   headless: false, // extensions do not load in headless Chromium
   args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
          "--no-sandbox", "--disable-gpu",
+         // Through a proxy Chrome resolves nothing itself, and the block below is skipped.
+         "--no-proxy-server",
          // A fresh profile has no databases, so the extension starts downloading
          // the real ones; blocked here so only the fixtures below decide severity.
          "--host-resolver-rules=MAP raw.githubusercontent.com ~NOTFOUND, " +
@@ -175,15 +177,23 @@ let sw = ctx.serviceWorkers()[0];
 if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 20000 });
 const extId = new URL(sw.url()).host;
 
-const page = await ctx.newPage();
-await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: "networkidle" });
-await page.waitForTimeout(3000);
-
 // The popup is the only context a test can drive that has extension API access;
 // a service worker cannot message its own listener.
 const probe = await ctx.newPage();
 await probe.goto(`chrome-extension://${extId}/popup.html`);
-await probe.waitForTimeout(400);
+// A page loaded before the background has registered its listeners is missed
+// (no redirect chain, a stale SSO page): wait until it answers.
+for (let i = 0; ; i++) {
+  const info = await probe.evaluate(() =>
+    chrome.runtime.sendMessage({ type: "dbInfo" }).catch(() => null));
+  if (info) break;
+  if (i > 50) throw new Error("extension background never answered");
+  await probe.waitForTimeout(200);
+}
+
+const page = await ctx.newPage();
+await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: "networkidle" });
+await page.waitForTimeout(3000);
 
 const tab = await probe.evaluate(async () => {
   const t = (await chrome.tabs.query({})).find((x) => x.url && x.url.includes("127.0.0.1"));

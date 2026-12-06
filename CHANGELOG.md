@@ -2,6 +2,43 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Fixed
+- **CLI: `-H` and `--cookie` go only to the hosts you gave.** They were sent with
+  every request, so a CDN script, a third-party link or a redirect to another host
+  received the target's session cookie and Authorization header. Now they go only to
+  the seed URLs' hosts, and are dropped when a redirect leaves that host (with or
+  without `requests` installed).
+- **Crawlers: `.json` URLs are no longer assumed safe.** `/users/sign_out.json` and
+  `/item/5/delete.json` are actions, not static files, and are now skipped like any
+  other logout or delete link.
+- **Burp active scan: a redirect into `/logout` is not followed.** A safe-looking link
+  that redirected to a logout or delete URL ended the session; the redirect target now
+  gets the same check as a link.
+- **Burp: "In-scope only" also limits re-scoring.** Re-scoring after a database update
+  raised Burp issues for hidden out-of-scope rows; it now raises them only for rows
+  in scope, and outside the lock the proxy listener waits on.
+- **Browser: one database load at a time.** Several popup messages at once each
+  started a full OSV load (about a second and 200 MB each); they now share one.
+
+### Changed
+- **Burp skips images, fonts and media before reading them.** Every proxied response
+  was decoded to text and copied to a temp file before being dropped as uninteresting.
+  The analysis queue is now bounded, so importing a large proxy history cannot hold
+  every body in memory at once. Import and Send-to log how many were skipped.
+
+### Removed
+- Burp: an unused copy of each host's last request/response written to temp files.
+
+### Tests
+- `tests/cred_scope_test.py`: the CLI sends credentials to the target only, never to
+  another host, by link or by redirect.
+- `tests/osv-parity.mjs`: OSV records give the same findings in Python and in the
+  extension.
+- The browser end-to-end test waits for the extension before loading the first page,
+  and no longer uses a system proxy that bypassed its download block.
+
 ## [2.3.3]
 
 ### Added

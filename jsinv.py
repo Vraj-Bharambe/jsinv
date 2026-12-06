@@ -55,8 +55,8 @@ try:
     HAVE_REQUESTS = True
 except Exception:
     HAVE_REQUESTS = False
-    import ssl
-    import urllib.request
+import ssl              # noqa: E402
+import urllib.request   # noqa: E402  (_CredRedirect needs it either way)
 
 DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
@@ -244,6 +244,42 @@ def decode_body(raw, content_type=""):
         return raw.decode("cp1252", "replace")
 
 
+def host_of(url):
+    try:
+        return (urlparse(url).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+class _CredRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib copies every header onto the redirected request, to any host. Drop
+    the user's credentials when a redirect leaves the host they were sent to."""
+    cred_names = ()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = urllib.request.HTTPRedirectHandler.redirect_request(
+            self, req, fp, code, msg, headers, newurl)
+        if new is not None and host_of(newurl) != host_of(req.full_url):
+            for k in list(new.headers):
+                if k.lower() in self.cred_names:
+                    del new.headers[k]
+        return new
+
+
+if HAVE_REQUESTS:
+    class _CredSession(requests.Session):
+        """requests drops Cookie and Authorization on a cross-host redirect, but
+        keeps other headers (-H "X-Api-Key: ..."). Drop all the user's."""
+        cred_names = ()
+
+        def rebuild_auth(self, prepared_request, response):
+            requests.Session.rebuild_auth(self, prepared_request, response)
+            if host_of(prepared_request.url) != host_of(response.request.url):
+                for k in list(prepared_request.headers):
+                    if k.lower() in self.cred_names:
+                        del prepared_request.headers[k]
+
+
 class Fetcher:
     def __init__(self, args):
         self.args = args
@@ -253,15 +289,22 @@ class Fetcher:
                    "Accept-Language": "en-US,en;q=0.9",
                    # keep bodies greppable; a brotli body would be binary noise
                    "Accept-Encoding": "gzip, deflate"}
+        # -H and --cookie are the user's credentials. They go only to the hosts the
+        # user named (-u, --urls-file, --browser-json): never to a CDN script, a
+        # redirect target or a host a redirect widened the crawl scope to.
+        self.creds = {}
         for h in args.header or []:
             if ":" in h:
                 k, v = h.split(":", 1)
-                headers[k.strip()] = v.strip()
+                self.creds[k.strip()] = v.strip()
         if args.cookie:
-            headers["Cookie"] = args.cookie
+            self.creds["Cookie"] = args.cookie
+        self.cred_names = tuple(k.lower() for k in self.creds)
+        self.cred_hosts = set()      # filled by Scanner from the user's targets
         self.headers = headers
         if HAVE_REQUESTS:
-            self.s = requests.Session()
+            self.s = _CredSession()
+            self.s.cred_names = self.cred_names
             self.s.headers.update(headers)
             self.s.verify = args.verify
             if args.proxy:
@@ -279,8 +322,10 @@ class Fetcher:
             time.sleep(self.args.delay)
         hops = []
         try:
+            creds = self.creds if host_of(url) in self.cred_hosts else {}
             if HAVE_REQUESTS:
-                r = self.s.get(url, timeout=self.args.timeout, allow_redirects=True, stream=True)
+                r = self.s.get(url, headers=creds, timeout=self.args.timeout,
+                               allow_redirects=True, stream=True)
                 for h in r.history:
                     try:
                         hops.append((str(h.url), h.status_code,
@@ -296,8 +341,11 @@ class Fetcher:
             if not self.args.verify:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
-            req = urllib.request.Request(url, headers=self.headers)
-            with urllib.request.urlopen(req, timeout=self.args.timeout, context=ctx) as resp:
+            req = urllib.request.Request(url, headers=dict(self.headers, **creds))
+            redirect = _CredRedirect()
+            redirect.cred_names = self.cred_names
+            opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), redirect)
+            with opener.open(req, timeout=self.args.timeout) as resp:
                 raw = resp.read(self.args.max_size + 1)
                 return (resp.status, {k.lower(): v for k, v in resp.headers.items()},
                         decode_body(raw, resp.headers.get("content-type")), resp.geturl(), hops)
@@ -448,6 +496,8 @@ class Scanner:
 
         for u in seeds:
             self.note_scope(u)
+            if self.fetcher is not None:
+                self.fetcher.cred_hosts.add(host_of(u))
 
         if self.args.manifests and seeds:
             base = seeds[0]

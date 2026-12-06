@@ -191,7 +191,22 @@ async function idbDelete(key) {
   });
 }
 
+// "Is it loaded yet?" callers share one load. Each message used to start its own
+// while the first was running: with OSV that is ~1 s and ~200 MB per copy, and a
+// browser restart restoring a few tabs sends dozens of messages at once.
+// Load, Clear and Update still call rebuildVulnStore() directly to pick up changes.
+let storeReady = null;
+function ensureVulnStore() {
+  storeReady = storeReady || rebuildVulnStore().catch((e) => {
+    storeReady = null;
+    throw e;
+  });
+  return storeReady;
+}
+
+let storeGen = 0;
 async function rebuildVulnStore() {
+  const gen = ++storeGen;   // only the newest load may install its result
   const store = new VulnStore();
   const counts = {};
   for (const [key, label, Ctor] of [
@@ -209,8 +224,10 @@ async function rebuildVulnStore() {
       console.warn("[jsinv] could not rebuild", key, e);
     }
   }
-  vulndb = store;
-  dbInfo = { labels: store.labels(), counts };
+  if (gen === storeGen) {
+    vulndb = store;
+    dbInfo = { labels: store.labels(), counts };
+  }
   return dbInfo;
 }
 
@@ -332,7 +349,7 @@ async function updateDatabases(kinds, { onlyMissing = false } = {}) {
 const AUTO_DB_RETRY_MS = 60 * 60 * 1000;
 async function loadOrFetchDatabases() {
   await loadSettings();
-  await rebuildVulnStore();
+  await ensureVulnStore();
   const missing = Object.keys(DB_SOURCES).filter((k) => !dbInfo.counts[k]);
   // Off = the extension contacts nothing but the target; Update now still works.
   if (!missing.length || dbJob.running || settings.autoDb === false) return;
@@ -856,7 +873,7 @@ api.tabs.onRemoved.addListener((tabId) => {
 api.runtime.onMessage.addListener((msg, sender, respond) => {
   (async () => {
     await loadSettings();
-    if (!vulndb.size) await rebuildVulnStore();
+    await ensureVulnStore();
     // Only the messages that show Burp state pay for loading it; pageSeen and the
     // collector run during a cold start, where every await risks the first page.
     if (!burpLoaded && BURP_MSGS.has(msg && msg.type)) await loadBurpState();
@@ -1092,11 +1109,11 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
 
 api.runtime.onInstalled.addListener(() => {
   void loadSettings();
-  void rebuildVulnStore();
+  void ensureVulnStore();
 });
 api.runtime.onStartup.addListener(() => {
   void loadSettings();
-  void rebuildVulnStore();
+  void ensureVulnStore();
 });
 
 void loadOrFetchDatabases();   // loads settings first: autoDb decides

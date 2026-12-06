@@ -77,6 +77,8 @@ for url, want in [
     ("https://t.example/deleted-scenes.html", False), ("https://t.example/removed-items", False),
     ("https://t.example/signout-callback.js", False), ("https://logout.example/app.js", False),
     ("https://t.example/password/reset", False), ("https://t.example/", False),
+    ("https://t.example/users/sign_out.json", True), ("https://t.example/api/item/5/delete.json", True),
+    ("https://t.example/data/config.json", False),
 ]:
     check("is_unsafe_url %s" % url, core.is_unsafe_url(url), want)
 
