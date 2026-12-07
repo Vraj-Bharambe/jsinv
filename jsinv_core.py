@@ -37,8 +37,9 @@ import json
 import math
 import re
 import sys
+from functools import cmp_to_key
 
-__version__ = "2.3.4"
+__version__ = "3.0.0-beta.1"
 
 # --------------------------------------------------------------------------- py2/3
 try:
@@ -337,12 +338,27 @@ def ver_key(v):
     return out
 
 
+_VER_PAD = (0, 0, "")
+
+
+def ver_cmp(a, b):
+    """-1, 0 or 1. A missing part counts as zero, so 2.0 == 2.0.0: a fix in
+    "2.0.0" covers a site on "2.0". The JavaScript and Java engines do the same."""
+    ka, kb = ver_key(a), ver_key(b)
+    for i in range(max(len(ka), len(kb))):
+        x = ka[i] if i < len(ka) else _VER_PAD
+        y = kb[i] if i < len(kb) else _VER_PAD
+        if x != y:
+            return -1 if x < y else 1
+    return 0
+
+
 def ver_lt(a, b):
-    return ver_key(a) < ver_key(b)
+    return ver_cmp(a, b) < 0
 
 
 def ver_ge(a, b):
-    return ver_key(a) >= ver_key(b)
+    return ver_cmp(a, b) >= 0
 
 
 def line_col(text, pos):
@@ -1122,7 +1138,7 @@ class OsvDB(object):
             if introduced in (None, "0") or ver_ge(version, introduced):
                 if fixed and ver_ge(version, fixed):
                     continue
-                if last_affected and ver_key(version) > ver_key(last_affected):
+                if last_affected and ver_cmp(version, last_affected) > 0:
                     continue
                 return True
         return False
@@ -1258,13 +1274,13 @@ class SnykDB(object):
                 op, ref = m.group(1) or "=", m.group(2)
                 if op == "<" and not ver_lt(version, ref):
                     ok = False
-                elif op == "<=" and ver_key(version) > ver_key(ref):
+                elif op == "<=" and ver_cmp(version, ref) > 0:
                     ok = False
-                elif op == ">" and not ver_key(version) > ver_key(ref):
+                elif op == ">" and not ver_cmp(version, ref) > 0:
                     ok = False
                 elif op == ">=" and not ver_ge(version, ref):
                     ok = False
-                elif op == "=" and ver_key(version) != ver_key(ref):
+                elif op == "=" and ver_cmp(version, ref) != 0:
                     ok = False
                 if not ok:
                     break
@@ -1285,7 +1301,7 @@ class SnykDB(object):
             fixed = v.get("fixedIn") or []
             out.append(make_vuln(v.get("severity"), ", ".join(cves),
                                  v.get("title") or v.get("description") or "",
-                                 below=(sorted(fixed, key=ver_key)[0] if fixed else ""),
+                                 below=(sorted(fixed, key=cmp_to_key(ver_cmp))[0] if fixed else ""),
                                  info=(v.get("url") or ""), source="snyk",
                                  vuln_id=v.get("id") or "",
                                  cvss_score=v.get("cvssScore")))

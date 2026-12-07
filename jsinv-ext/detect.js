@@ -108,13 +108,14 @@ export function cleanVersion(v) {
 /** Version comparison matching the core's ver_key(): numeric parts before text. */
 export function verKey(v) {
   return String(v || "").split(/[.\-+_]/).filter(Boolean).map((p) =>
-    /^\d+$/.test(p) ? [0, parseInt(p, 10), ""] : [1, 0, p.toLowerCase()]);
+    /^\d+$/.test(p) ? [0, BigInt(p), ""] : [1, 0n, p.toLowerCase()]);   // BigInt: as exact as Python's int
 }
 
-function cmpKey(a, b) {
+/** -1, 0 or 1; a missing part counts as zero (2.0 == 2.0.0), as core.ver_cmp. */
+export function verCmp(a, b) {
   const ka = verKey(a), kb = verKey(b);
   for (let i = 0; i < Math.max(ka.length, kb.length); i++) {
-    const x = ka[i] || [0, 0, ""], y = kb[i] || [0, 0, ""];
+    const x = ka[i] || [0, 0n, ""], y = kb[i] || [0, 0n, ""];
     for (let j = 0; j < 3; j++) {
       if (x[j] < y[j]) return -1;
       if (x[j] > y[j]) return 1;
@@ -122,8 +123,8 @@ function cmpKey(a, b) {
   }
   return 0;
 }
-export const verLt = (a, b) => cmpKey(a, b) < 0;
-export const verGe = (a, b) => cmpKey(a, b) >= 0;
+export const verLt = (a, b) => verCmp(a, b) < 0;
+export const verGe = (a, b) => verCmp(a, b) >= 0;
 
 export function lineCol(text, pos) {
   const line = (text.slice(0, pos).match(/\n/g) || []).length + 1;
@@ -528,7 +529,7 @@ export function consolidate(findings, { collapse = true } = {}) {
   });
   kept.sort((a, b) =>
     a.component.toLowerCase().localeCompare(b.component.toLowerCase()) ||
-    cmpKey(a.version || "0", b.version || "0"));
+    verCmp(a.version || "0", b.version || "0"));
   return kept;
 }
 

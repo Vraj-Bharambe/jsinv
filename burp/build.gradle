@@ -1,0 +1,61 @@
+// jsinv for Burp Suite (Montoya API). Build: gradle jar  ->  build/libs/jsinv-montoya.jar
+// The jar holds everything it needs; the Montoya API itself is supplied by Burp.
+plugins {
+    id 'java'
+}
+
+def coreVersion = new groovy.json.JsonSlurper().parse(file('src/main/resources/jsinv/rules.json')).CORE_VERSION
+
+group = 'jsinv'
+version = coreVersion
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly 'net.portswigger.burp.extensions:montoya-api:2026.7'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // Burp ships its own Java 21 runtime; 17 keeps the jar loadable on older installs.
+    options.release = 17
+    options.compilerArgs += ['-Xlint:all', '-Xlint:-serial']
+}
+
+jar {
+    archiveFileName = 'jsinv-montoya.jar'
+    manifest {
+        attributes('Implementation-Title': 'jsinv', 'Implementation-Version': coreVersion)
+    }
+}
+
+// The engine has no Burp types, so its self-test runs without Burp.
+tasks.register('selftest', JavaExec) {
+    dependsOn classes
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'jsinv.engine.SelfTest'
+}
+
+// The extension against a simulated Burp (src/test/java/jsinv/FakeBurp.java): no licence, no display.
+sourceSets {
+    test {
+        java.srcDirs = ['src/test/java']
+        compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += sourceSets.main.output + configurations.compileClasspath
+    }
+}
+
+tasks.register('fakeBurpTest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'jsinv.FakeBurpTest'
+    jvmArgs '-Djava.awt.headless=true'
+}

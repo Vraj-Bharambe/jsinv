@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "jsinv - JS Component Inventory",
-  "version": "2.3.4",
+  "version": "3.0.0.1",
   "description": "Inventories client-side libraries with versions, file paths and CVE severity. Reads runtime globals the way Wappalyzer does, and statically scans every asset, sourcemap and lazy chunk the page loads.",
   "permissions": [
     "storage",
@@ -54,5 +54,6 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "options_page": "options.html"
+  "options_page": "options.html",
+  "version_name": "3.0.0-beta.1"
 }

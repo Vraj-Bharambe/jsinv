@@ -1,0 +1,135 @@
+// tests/engine-parity.mjs - the three detection engines must agree exactly:
+// Python (jsinv_core.py: CLI), JavaScript (jsinv-ext: browser) and Java
+// (burp/: the Montoya Burp extension). Same input, same findings, same line
+// and column, same evidence; same version ordering; same logout-link verdict.
+//
+//   node tests/engine-parity.mjs
+//
+// JSINV_PY picks the Python; JSINV_JAR the Java jar (default burp/build/libs/
+// jsinv-montoya.jar). Without a jar the Java column is skipped and says so;
+// CI builds the jar first, so there it always runs.
+
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const det = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "detect.js")).href);
+const { SELFTEST } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "rules.js")).href);
+
+// ---------------------------------------------------------------- the corpus
+const cases = SELFTEST.map((t) => ({ mode: t.mode, input: t.input, path: "https://t.example/a.js" }));
+// Everything at once, one per line: positions must agree deep into a file.
+cases.push({ mode: "text", path: "https://t.example/vendor.js",
+  input: SELFTEST.filter((t) => t.mode === "text").map((t) => t.input).join("\n;\n") });
+cases.push({ mode: "text", path: "https://t.example/bundle.js", input: [
+  "!function(){var webpackChunk=self.webpackChunk||[];__webpack_require__.p=\"/static/\";",
+  '{"name":"react-dom","version":"16.13.1","license":"MIT"}',
+  '/*! For license information please see main.js.LICENSE.txt */',
+  "/**\n * @license React v16.13.1\n * react-dom.production.min.js\n */",
+  'var Q={version:"2.6.14"};Q.__VUE__=1;Vue.js v2.6.14',
+  '/*! Bootstrap v4.3.1 (https://getbootstrap.com/) */',
+  "lodash core;\tq.VERSION=\"4.17.15\";",
+  "// moment.js\nhooks.version = '2.29.1';",
+  "import x from 'https://cdn.jsdelivr.net/npm/axios@0.21.1/dist/axios.min.js';",
+  "/*! DOMPurify 2.0.8 | (c) Cure53 */ Ünïcode ✓ tail",
+  "window.location.href = '/login?next=%2F';",
+].join("\n") });
+cases.push({ mode: "html", path: "https://t.example/", input:
+  '<html><head><meta name="generator" content="WordPress 6.4.2"><meta name="Generator" content="Powered by Slider Revolution 5.4.8.1 - responsive"></head>'
+  + '<body><app-root ng-version="15.2.9"></app-root><meta http-equiv="refresh" content="0; url=/portal"></body></html>' });
+for (const u of ["https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min.js",
+  "https://unpkg.com/vue@2.6.14/dist/vue.min.js", "https://t.example/js/select2-4.0.13.min.js?ver=5.8",
+  "https://t.example/node_modules/@angular/core/fesm2015/core.js", "https://t.example/app.js?v=1.2.3"]) {
+  cases.push({ mode: "url", input: u, path: "" });
+}
+
+const versionPairs = [["1", "1.0"], ["2.0", "2.0.0"], ["2.29.10", "2.29.9"], ["1.0.0-beta", "1.0.0"],
+  ["1.0.0-beta.2", "1.0.0-beta.10"], ["10.0", "9.9.9"], ["1.2.3", "1.2.3"], ["4.17.21", "4.17.4"],
+  ["1.0.0-rc1", "1.0.0-RC1"], ["2", "10"], ["1.0a", "1.0"], ["", "0"], ["3.5.0", "3.5"],
+  ["99999999999999999999.1", "99999999999999999998.9"]];
+const unsafeUrls = ["https://t.example/logout", "https://t.example/users/sign_out.json",
+  "https://t.example/api/item/5/delete.json", "https://t.example/data/config.json",
+  "https://t.example/js/delete.js", "https://logout.example/app.js", "https://t.example/x?action=logout",
+  "https://t.example/removed-items", "https://t.example/oauth/revoke", "https://t.example/"];
+
+// ---------------------------------------------------------------- run each engine
+const pick = (f) => [f.component, f.version, f.file, f.line, f.col, f.evidence, f.method, f.confidence];
+
+const js = {
+  found: cases.map((c) => (c.mode === "html" ? det.detectHtmlExtras(c.input, c.path)
+    : c.mode === "url" ? det.detectPath(c.input) : det.detect(c.input, c.path)).map(pick)),
+  cmp: versionPairs.map(([a, b]) => det.verCmp(a, b)),
+};
+
+const PY = process.env.JSINV_PY || (process.platform === "win32" ? "python" : "python3");
+const py = spawnSync(PY, ["-c", `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import jsinv_core as core
+req = json.load(sys.stdin)
+def run(c):
+    if c["mode"] == "html": return core.detect_html_extras(c["input"], c["path"])
+    if c["mode"] == "url": return core.detect_path(c["input"])
+    return core.detect(c["input"], c["path"])
+keys = ["component", "version", "file", "line", "col", "evidence", "method", "confidence"]
+print(json.dumps({
+    "found": [[[f[k] for k in keys] for f in run(c)] for c in req["cases"]],
+    "cmp": [core.ver_cmp(a, b) for a, b in req["pairs"]],
+    "unsafe": [core.is_unsafe_url(u) for u in req["urls"]],
+}))
+`, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls }), encoding: "utf8" });
+if (py.status !== 0) {
+  console.log(`python failed (${PY}): ${py.error || py.stderr}`);
+  process.exit(1);
+}
+const pyOut = JSON.parse(py.stdout);
+
+const JAR = process.env.JSINV_JAR || path.join(REPO, "burp", "build", "libs", "jsinv-montoya.jar");
+let java = null;
+if (fs.existsSync(JAR)) {
+  const call = (req) => {
+    const r = spawnSync("java", ["-cp", JAR, "jsinv.engine.ParityCli"], { input: JSON.stringify(req), encoding: "utf8" });
+    if (r.status !== 0) {
+      console.log(`java failed: ${r.error || r.stderr}`);
+      process.exit(1);
+    }
+    return JSON.parse(r.stdout);
+  };
+  java = {
+    found: call({ op: "detect", cases }).found.map((fs_) => fs_.map(pick)),
+    cmp: call({ op: "versions", pairs: versionPairs }).cmp,
+    unsafe: call({ op: "unsafe", urls: unsafeUrls }).unsafe,
+  };
+} else {
+  console.log(`skip  java engine: ${path.relative(REPO, JAR)} not built (cd burp && gradle jar)`);
+}
+
+// ---------------------------------------------------------------- compare
+let passed = 0, failed = 0;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const check = (name, ok, detail) => {
+  if (ok) passed++;
+  else { failed++; console.log(`FAIL ${name}\n${detail}`); }
+};
+cases.forEach((c, i) => {
+  const label = `${c.mode} case ${i} (${c.input.slice(0, 40).replace(/\s+/g, " ")})`;
+  check(`${label}: js = python`, same(js.found[i], pyOut.found[i]),
+    `  py: ${JSON.stringify(pyOut.found[i])}\n  js: ${JSON.stringify(js.found[i])}`);
+  if (java) check(`${label}: java = python`, same(java.found[i], pyOut.found[i]),
+    `  py:   ${JSON.stringify(pyOut.found[i])}\n  java: ${JSON.stringify(java.found[i])}`);
+});
+versionPairs.forEach(([a, b], i) => {
+  check(`ver_cmp(${a}, ${b}): js = python`, js.cmp[i] === pyOut.cmp[i], `  py ${pyOut.cmp[i]} js ${js.cmp[i]}`);
+  if (java) check(`ver_cmp(${a}, ${b}): java = python`, java.cmp[i] === pyOut.cmp[i], `  py ${pyOut.cmp[i]} java ${java.cmp[i]}`);
+});
+if (java) unsafeUrls.forEach((u, i) => check(`is_unsafe_url(${u}): java = python`,
+  java.unsafe[i] === pyOut.unsafe[i], `  py ${pyOut.unsafe[i]} java ${java.unsafe[i]}`));
+// The corpus must actually exercise the engines, or agreement proves nothing.
+const total = pyOut.found.reduce((n, f) => n + f.length, 0);
+check("corpus produces findings", total > 60, `  only ${total} findings`);
+check("2.0 equals 2.0.0 everywhere", pyOut.cmp[1] === 0, `  python says ${pyOut.cmp[1]}`);
+
+console.log(`${passed} passed, ${failed} failed (${java ? "python, javascript, java" : "python, javascript"}; ${total} findings compared)`);
+process.exit(failed ? 1 : 0);

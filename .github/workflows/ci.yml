@@ -24,6 +24,15 @@ jobs:
         with:
           node-version: "20"
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
       - name: Python detection self-test
         run: python3 jsinv.py --selftest
 
@@ -33,9 +42,10 @@ jobs:
         # edited the generated file or forgot to rebuild after editing the core.
         run: |
           cp jsinv-ext/rules.js /tmp/rules-before.js
+          cp burp/src/main/resources/jsinv/rules.json /tmp/rules-before.json
           python3 gen_js_rules.py
-          if ! diff -q /tmp/rules-before.js jsinv-ext/rules.js; then
-            echo "::error::jsinv-ext/rules.js is stale. Run: python3 gen_js_rules.py && commit the result"
+          if ! diff -q /tmp/rules-before.js jsinv-ext/rules.js || ! diff -q /tmp/rules-before.json burp/src/main/resources/jsinv/rules.json; then
+            echo "::error::rules.js or rules.json is stale. Run: python3 gen_js_rules.py && commit the result"
             diff /tmp/rules-before.js jsinv-ext/rules.js | head -40
             exit 1
           fi
@@ -53,6 +63,11 @@ jobs:
           JS=$(node jsinv-ext/selftest.js | grep -oE '^[0-9]+ passed' | cut -d' ' -f1)
           echo "python=$PY javascript=$JS"
           test -n "$PY" && test "$PY" = "$JS"
+
+      - name: Montoya Burp extension builds, self-tests and runs against a simulated Burp
+        # Built before the parity steps below, which compare its engine with the other two.
+        working-directory: burp
+        run: gradle --no-daemon jar selftest fakeBurpTest
 
       - name: Extension portability lint and build
         # --check also fails if the committed extension/ folders are stale.
@@ -81,13 +96,18 @@ jobs:
       - name: CLI sends -H/--cookie only to the target host
         run: python3 tests/cred_scope_test.py
 
-      - name: OSV matching is the same in Python and the extension
+      - name: OSV matching is the same in Python, the browser extension and Burp
         run: node tests/osv-parity.mjs
+
+      - name: Detection is identical in Python, JavaScript and Java
+        run: node tests/engine-parity.mjs
 
       - uses: actions/upload-artifact@v4
         with:
           name: extension-packages
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            burp/build/libs/jsinv-montoya.jar
           if-no-files-found: error
 
   browser:
@@ -145,11 +165,11 @@ jobs:
           echo "none committed"
 
       - name: No real hostnames in the source
-        # Placeholder domains only: *.tld, example.*, localhost, 127.0.0.1.
+        # Placeholder domains only: *.tld, the reserved .test and .example, localhost, 127.0.0.1.
         run: |
-          HITS=$(grep -rhoE 'https?://[a-z0-9.-]+' --include='*.py' --include='*.js' --include='*.md' . \
+          HITS=$(grep -rhoE 'https?://[a-z0-9.-]+' --include='*.py' --include='*.js' --include='*.mjs' --include='*.java' --include='*.md' . \
             | sed 's|https\?://||' | sort -u \
-            | grep -vE '^(127\.0\.0\.1|localhost|[a-z0-9.-]*\.tld|example\.(com|org)|.*\.local)$' \
+            | grep -vE '^(127\.0\.0\.1|localhost|[a-z0-9.-]*\.(tld|test|example)|example\.(com|org)|.*\.local)$' \
             | grep -vE '^(raw\.)?githubusercontent\.com|^github\.com|^osv-vulnerabilities\.storage\.googleapis\.com|^cdnjs\.cloudflare\.com|^unpkg\.com|^cdn\.jsdelivr\.net|^repo1\.maven\.org|^security\.snyk\.io|^getbootstrap\.com|^datatables\.net|^hammerjs\.github\.io|^blog\.jquery\.com|^jquery\.org|^www\.python\.org|^docs\..*|^addons\.mozilla\.org|^img\.shields\.io|^osv\.dev' || true)
           if [ -n "$HITS" ]; then
             echo "::warning::unexpected hostnames found, check they are not from an engagement:"

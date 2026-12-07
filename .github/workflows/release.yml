@@ -8,6 +8,9 @@ name: Release
 #   # bump VERSION in build_ext.py and add a CHANGELOG entry
 #   git commit -am "release 2.2.0"
 #   git tag v2.2.0 && git push && git push --tags
+#
+# A tag with a suffix (v3.0.0-beta.1) is published as a pre-release, so the
+# download page keeps pointing at the last stable version.
 
 on:
   push:
@@ -34,14 +37,30 @@ jobs:
         with:
           node-version: "20"
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
       - name: Verify before releasing
         run: |
           python3 jsinv.py --selftest
           node jsinv-ext/selftest.js
           cp jsinv-ext/rules.js /tmp/rules-before.js
+          cp burp/src/main/resources/jsinv/rules.json /tmp/rules-before.json
           python3 gen_js_rules.py
           diff -q /tmp/rules-before.js jsinv-ext/rules.js \
             || { echo "::error::rules.js is stale"; exit 1; }
+          diff -q /tmp/rules-before.json burp/src/main/resources/jsinv/rules.json \
+            || { echo "::error::rules.json is stale"; exit 1; }
+
+      - name: Build the Montoya Burp extension
+        working-directory: burp
+        run: gradle --no-daemon jar selftest fakeBurpTest
 
       - name: Build packages
         run: python3 build_ext.py
@@ -70,7 +89,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
+            burp/build/libs/jsinv-montoya.jar
             dist/jsinv-chromium.zip
             dist/jsinv-firefox.xpi
             dist/jsinv-firefox-classic.xpi
@@ -78,8 +99,9 @@ jobs:
           body: |
             ## Install
 
-            | File | Browser | How |
+            | File | For | How |
             |---|---|---|
+            | `jsinv-montoya.jar` | Burp Suite (Pro or Community) | Extensions → Add → Java → this jar. No Jython needed. |
             | `jsinv-chromium.zip` | Chrome, Edge, Brave | unzip, then `chrome://extensions` → Developer mode → Load unpacked |
             | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on |
             | `jsinv-firefox-classic.xpi` | Firefox | only if the normal build's background never starts |

@@ -12,7 +12,7 @@
 // Snyk's database is proprietary and not publicly downloadable, so none ships
 // here: SnykDB ingests output you generate yourself with `snyk test --json`.
 
-import { npmName, verGe, verLt, verKey, makeVuln, normalizeSeverity, severityRank,
+import { npmName, verGe, verLt, verCmp, makeVuln, normalizeSeverity, severityRank,
   severityLabel, cvssBaseScore } from "./detect.js";
 
 const VER_TOKEN = "§§version§§";
@@ -210,9 +210,8 @@ export class OsvDB {
       }
       if (introduced === null || introduced === "0" || verGe(version, introduced)) {
         if (fixed && verGe(version, fixed)) continue;
-        if (lastAffected && JSON.stringify(verKey(version)) > JSON.stringify(verKey(lastAffected))) {
-          if (!verLt(version, lastAffected) && version !== lastAffected) continue;
-        }
+        // A string compare of the keys put 2.29.10 below 2.29.9 ("1" < "9").
+        if (lastAffected && verCmp(version, lastAffected) > 0) continue;
         return true;
       }
     }
@@ -324,12 +323,12 @@ export class SnykDB {
         const m = /^(<=|>=|<|>|=)?\s*v?([0-9][\w.\-+]*)$/.exec(part);
         if (!m) { ok = false; break; }
         const op = m[1] || "=", ref = m[2];
-        const cmp = JSON.stringify(verKey(version)) === JSON.stringify(verKey(ref));
-        if (op === "<" && !verLt(version, ref)) ok = false;
-        else if (op === "<=" && !(verLt(version, ref) || cmp)) ok = false;
-        else if (op === ">" && (verLt(version, ref) || cmp)) ok = false;
-        else if (op === ">=" && !verGe(version, ref)) ok = false;
-        else if (op === "=" && !cmp) ok = false;
+        const c = verCmp(version, ref);
+        if (op === "<" && !(c < 0)) ok = false;
+        else if (op === "<=" && c > 0) ok = false;
+        else if (op === ">" && !(c > 0)) ok = false;
+        else if (op === ">=" && !(c >= 0)) ok = false;
+        else if (op === "=" && c !== 0) ok = false;
         if (!ok) break;
       }
       if (ok) return true;
@@ -344,8 +343,7 @@ export class SnykDB {
     for (const v of entries) {
       if (!SnykDB.versionAffected(v, version)) continue;
       const ident = v.identifiers || {};
-      const fixed = (v.fixedIn || []).slice().sort((a, b) =>
-        JSON.stringify(verKey(a)) < JSON.stringify(verKey(b)) ? -1 : 1);
+      const fixed = (v.fixedIn || []).slice().sort(verCmp);
       out.push(makeVuln(v.severity, (ident.CVE || []).join(", "),
         v.title || v.description || "", {
           below: fixed[0] || "", info: v.url || "", source: "snyk",

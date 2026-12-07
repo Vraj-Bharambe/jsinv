@@ -61,26 +61,25 @@ or `git clone` this repo: the browser extension is in it ready to load, no build
 
 ### Burp Suite extension
 
-Works in Burp Suite Professional and Community. It is written in Python, so Burp runs
-it through Jython.
+Works in Burp Suite Professional and Community. Two builds do the same job:
 
-1. **Give Burp a Python runtime (once).** Download the
-   [Jython standalone 2.7 JAR](https://www.jython.org/download), then in Burp open
-   **Settings › Extensions › Python environment** and select the JAR.
-2. **Unzip `jsinv-cli.zip`.** Keep `jsinv_burp.py` and `jsinv_core.py` in the same
-   folder: the extension imports the core from beside itself.
-3. **Add the extension.** **Extensions › Installed › Add**, set *Extension type* to
-   **Python**, choose `jsinv_burp.py`, then **Next**. A **JS Components** tab appears.
-4. **CVE mapping is automatic.** On first load the extension downloads the retire.js
+| Build | Get it | Add it in Burp |
+|---|---|---|
+| **Java (Montoya API), 3.0 beta**: no Jython, faster | `jsinv-montoya.jar` from the [3.0 beta pre-release](https://github.com/Vraj-Bharambe/jsinv/releases), or `cd burp && gradle jar` in a clone | **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar |
+| **Python (Jython), 2.3 stable** | `jsinv_burp.py` and `jsinv_core.py` from `jsinv-cli.zip`, kept in one folder | First select the [Jython standalone 2.7 JAR](https://www.jython.org/download) under **Settings › Extensions › Python environment**, then **Add**, type **Python**, choose `jsinv_burp.py` |
+
+Load one of them, not both. A **JS Components** tab appears. Then:
+
+1. **CVE mapping is automatic.** On first load the extension downloads the retire.js
    and OSV databases into `~/.jsinv` and loads them; the Log tab shows the progress
    (the OSV archive is about 220 MB). After that they load from disk on every start.
    **Databases › Update databases** downloads fresh copies whenever you want.
    Offline, or must not contact anything but the target? Untick **Databases ›
    Download missing databases automatically** and use **Databases › Load…** with
    files you copied over yourself.
-5. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
+2. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
    **Import › Proxy history** to analyse what Burp already captured.
-6. **Optional: send findings to the browser.** **Tools › Browser sync**, then
+3. **Optional: send findings to the browser.** **Tools › Browser sync**, then
    **Tools › Copy browser pairing code**, and paste the code into the browser
    extension's Settings under **Burp connection**.
 
