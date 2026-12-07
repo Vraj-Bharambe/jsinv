@@ -1,12 +1,14 @@
 // tests/osv-parity.mjs - the CLI/Burp (jsinv_core.py) and the browser extension
-// (jsinv-ext/vulndb.js) each parse OSV records. Same records in, same findings out.
+// (jsinv-ext/vulndb.js) and the Montoya Burp extension (burp/, Java) each parse OSV
+// records. Same records in, same findings out.
 //
 // Covers: introduced/fixed ranges, last_affected, a version list with no range,
 // CVSS-only severity, a non-npm record under an npm name, two affected entries in
 // one record, a prerelease, and a display name that maps to an npm name.
 //
-//   node tests/osv-parity.mjs          (JSINV_PY overrides the Python to run)
+//   node tests/osv-parity.mjs   (JSINV_PY: the Python; JSINV_JAR: the Java jar, skipped if not built)
 
+import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -30,6 +32,10 @@ const RECORDS = [
                  ranges: range({ introduced: "0" })}] },
   { id: "GHSA-purify", summary: "listed versions only", database_specific: { severity: "LOW" },
     affected: [npm("dompurify", undefined, ["2.0.0", "2.0.1"])] },
+  // last_affected compared as strings once put 2.29.10 below 2.29.9
+  { id: "GHSA-last", aliases: ["CVE-2022-31129"], summary: "last_affected two digits",
+    database_specific: { severity: "HIGH" },
+    affected: [npm("moment", range({ introduced: "2.18.0" }, { last_affected: "2.29.9" }))] },
   { id: "GHSA-twice", aliases: ["CVE-2019-1"], summary: "two affected entries",
     database_specific: { severity: "CRITICAL" },
     affected: [npm("jquery", range({ introduced: "0" }, { fixed: "1.9.0" })),
@@ -41,6 +47,7 @@ const QUERIES = [
   ["jQuery", "3.5.0"], ["jQuery", "3.5.0-rc1"],
   ["moment", "2.29.1"], ["Moment.js", "2.29.1"], ["moment", "2.29.2"], ["moment", "1.9.0"],
   ["DOMPurify", "2.0.0"], ["DOMPurify", "2.0.2"], ["unknown", "1.0.0"],
+  ["moment", "2.29.10"], ["moment", "2.29.9"], ["jQuery", "3.5"],
 ];
 
 const compacted = RECORDS.map((r) => OsvDB.compact(r));
@@ -75,12 +82,32 @@ const check = (name, a, b) => {
   if (canon(a) === canon(b)) passed++;
   else { failed++; console.log(`FAIL ${name}\n  js: ${canon(a)}\n  py: ${canon(b)}`); }
 };
+const JAR = process.env.JSINV_JAR || path.join(REPO, "burp", "build", "libs", "jsinv-montoya.jar");
+let javaOut = null;
+if (fs.existsSync(JAR)) {
+  const r = spawnSync("java", ["-cp", JAR, "jsinv.engine.ParityCli"],
+    { input: JSON.stringify({ op: "osv", records: RECORDS, queries: QUERIES }), encoding: "utf8" });
+  if (r.status !== 0) {
+    console.log(`java failed: ${r.error || r.stderr}`);
+    process.exit(1);
+  }
+  javaOut = JSON.parse(r.stdout);
+} else {
+  console.log(`skip  java engine: ${path.relative(REPO, JAR)} not built`);
+}
 RECORDS.forEach((r, i) => check(`compact ${r.id}`, jsOut.compact[i], pyOut.compact[i]));
 QUERIES.forEach(([c, v], i) => check(`${c} ${v}`, jsOut.found[i], pyOut.found[i]));
+if (javaOut) {
+  RECORDS.forEach((r, i) => check(`java compact ${r.id}`, javaOut.compact[i], pyOut.compact[i]));
+  QUERIES.forEach(([c, v], i) => check(`java ${c} ${v}`, javaOut.found[i], pyOut.found[i]));
+}
 // Guard against both sides agreeing on nothing: the fixture must actually match.
 check("lodash 4.17.20 is found", jsOut.found[0].map((x) => x.id), ["GHSA-lodash"]);
 check("non-npm record ignored", compacted[3], null);
 check("one finding per record", jsOut.found[5].map((x) => x.id).sort(), ["GHSA-jquery", "GHSA-twice"]);
+check("last_affected 2.29.9 does not cover 2.29.10", pyOut.found[16].map((x) => x.id), []);
+check("last_affected 2.29.9 covers 2.29.9", pyOut.found[17].map((x) => x.id), ["GHSA-last"]);
+check("jQuery 3.5 counts as fixed by 3.5.0", pyOut.found[18].map((x) => x.id), []);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -48,7 +48,17 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "2.3.4"
+VERSION = "3.0.0-beta.1"
+
+
+def manifest_version(version):
+    """Browsers take only 1-4 dot-separated integers: a beta carries its number
+    as a fourth part (3.0.0-beta.1 -> 3.0.0.1); a release is unchanged."""
+    m = re.match(r'^(\d+\.\d+\.\d+)(?:-(?:beta|rc)\.(\d+))?$', version)
+    if not m:
+        raise SystemExit("VERSION %r is not X.Y.Z or X.Y.Z-beta.N" % version)
+    return m.group(1) + ("." + m.group(2) if m.group(2) else "")
+
 GECKO_ID = "jsinv@local.tool"
 # content_scripts "world": "MAIN" landed in Firefox 128; Zen is built on 128+.
 FIREFOX_MIN = "128.0"
@@ -63,7 +73,7 @@ SHARED_DIRS = ["icons"]
 COMMON = {
     "manifest_version": 3,
     "name": "jsinv - JS Component Inventory",
-    "version": VERSION,
+    "version": manifest_version(VERSION),
     "description": (
         "Inventories client-side libraries with versions, file paths and CVE "
         "severity. Reads runtime globals the way Wappalyzer does, and statically "
@@ -88,6 +98,8 @@ def chromium_manifest():
     m = json.loads(json.dumps(COMMON))
     m["background"] = {"service_worker": "background.js", "type": "module"}
     m["options_page"] = "options.html"
+    if m["version"] != VERSION:
+        m["version_name"] = VERSION     # Chromium shows "3.0.0-beta.1" instead of 3.0.0.1
     return m
 
 
