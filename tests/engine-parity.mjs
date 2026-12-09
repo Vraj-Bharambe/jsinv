@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const det = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "detect.js")).href);
+const { RetireDB } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "vulndb.js")).href);
 const { SELFTEST } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "rules.js")).href);
 
 // ---------------------------------------------------------------- the corpus
@@ -54,6 +55,20 @@ const unsafeUrls = ["https://t.example/logout", "https://t.example/users/sign_ou
   "https://t.example/js/delete.js", "https://logout.example/app.js", "https://t.example/x?action=logout",
   "https://t.example/removed-items", "https://t.example/oauth/revoke", "https://t.example/"];
 
+// retire.js names drop the dot in ".js" (prototypejs); jsinv's names keep it.
+const vuln = (below, cve) => ({ below, severity: "high", identifiers: { CVE: [cve], summary: cve } });
+const RETIRE_DB = {
+  prototypejs: { vulnerabilities: [vuln("1.7.4", "CVE-2020-27511")] },
+  alpinejs: { vulnerabilities: [vuln("3.0.0", "CVE-TEST-ALPINE")] },
+  nextjs: { vulnerabilities: [vuln("14.1.1", "CVE-TEST-NEXT")] },
+  threejs: { vulnerabilities: [vuln("0.125.0", "CVE-TEST-THREE")] },
+  angularjs: { vulnerabilities: [vuln("1.8.0", "CVE-TEST-ANGULARJS")] },
+  "jquery-ui": { vulnerabilities: [vuln("1.13.0", "CVE-2021-41184")] },
+};
+const retireQueries = [["Prototype.js", "1.7.3"], ["Alpine.js", "2.8.0"], ["Next.js", "13.0.0"],
+  ["three.js", "0.120.0"], ["jQuery UI", "1.12.1"], ["Angular", "1.5.0"], ["AngularJS", "1.5.0"],
+  ["Prototype.js", "1.7.4"]];
+
 // ---------------------------------------------------------------- run each engine
 const pick = (f) => [f.component, f.version, f.file, f.line, f.col, f.evidence, f.method, f.confidence];
 
@@ -61,14 +76,24 @@ const js = {
   found: cases.map((c) => (c.mode === "html" ? det.detectHtmlExtras(c.input, c.path)
     : c.mode === "url" ? det.detectPath(c.input) : det.detect(c.input, c.path)).map(pick)),
   cmp: versionPairs.map(([a, b]) => det.verCmp(a, b)),
+  retire: (() => {
+    const db = new RetireDB(RETIRE_DB);
+    return retireQueries.map(([c, v]) => db.vulnsFor(c, v).map((x) => x.cve));
+  })(),
 };
 
 const PY = process.env.JSINV_PY || (process.platform === "win32" ? "python" : "python3");
 const py = spawnSync(PY, ["-c", `
 import json, sys
 sys.path.insert(0, sys.argv[1])
+import os, tempfile
 import jsinv_core as core
 req = json.load(sys.stdin)
+fd, tmp = tempfile.mkstemp(suffix=".json")
+with os.fdopen(fd, "w") as f:
+    json.dump(req["retire_db"], f)
+retire = core.RetireDB(tmp)
+os.remove(tmp)
 def run(c):
     if c["mode"] == "html": return core.detect_html_extras(c["input"], c["path"])
     if c["mode"] == "url": return core.detect_path(c["input"])
@@ -78,8 +103,10 @@ print(json.dumps({
     "found": [[[f[k] for k in keys] for f in run(c)] for c in req["cases"]],
     "cmp": [core.ver_cmp(a, b) for a, b in req["pairs"]],
     "unsafe": [core.is_unsafe_url(u) for u in req["urls"]],
+    "retire": [[v["cve"] for v in retire.vulns_for(c, v)] for c, v in req["retire_queries"]],
 }))
-`, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls }), encoding: "utf8" });
+`, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls,
+  retire_db: RETIRE_DB, retire_queries: retireQueries }), encoding: "utf8" });
 if (py.status !== 0) {
   console.log(`python failed (${PY}): ${py.error || py.stderr}`);
   process.exit(1);
@@ -101,6 +128,7 @@ if (fs.existsSync(JAR)) {
     found: call({ op: "detect", cases }).found.map((fs_) => fs_.map(pick)),
     cmp: call({ op: "versions", pairs: versionPairs }).cmp,
     unsafe: call({ op: "unsafe", urls: unsafeUrls }).unsafe,
+    retire: call({ op: "retire", db: RETIRE_DB, queries: retireQueries }).found.map((vs) => vs.map((x) => x.cve)),
   };
 } else {
   console.log(`skip  java engine: ${path.relative(REPO, JAR)} not built (cd burp && gradle jar)`);
@@ -126,6 +154,14 @@ versionPairs.forEach(([a, b], i) => {
 });
 if (java) unsafeUrls.forEach((u, i) => check(`is_unsafe_url(${u}): java = python`,
   java.unsafe[i] === pyOut.unsafe[i], `  py ${pyOut.unsafe[i]} java ${java.unsafe[i]}`));
+retireQueries.forEach(([c, v], i) => {
+  check(`retire ${c} ${v}: js = python`, same(js.retire[i], pyOut.retire[i]), `  py ${pyOut.retire[i]} js ${js.retire[i]}`);
+  if (java) check(`retire ${c} ${v}: java = python`, same(java.retire[i], pyOut.retire[i]), `  py ${pyOut.retire[i]} java ${java.retire[i]}`);
+});
+// A name that does not match retire.js's key shows the library with no CVEs at all.
+check("Prototype.js 1.7.3 gets its retire.js CVE", same(pyOut.retire[0], ["CVE-2020-27511"]), `  got ${pyOut.retire[0]}`);
+check("Alpine.js, Next.js and three.js resolve", pyOut.retire.slice(1, 4).every((x) => x.length === 1), `  got ${JSON.stringify(pyOut.retire.slice(1, 4))}`);
+check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);
 // The corpus must actually exercise the engines, or agreement proves nothing.
 const total = pyOut.found.reduce((n, f) => n + f.length, 0);
 check("corpus produces findings", total > 60, `  only ${total} findings`);

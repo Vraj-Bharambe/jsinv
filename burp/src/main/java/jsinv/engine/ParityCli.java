@@ -15,6 +15,7 @@ import java.util.Map;
  *   {"op":"osv","records":[...],"queries":[["lodash","4.17.20"],...]}
  *   {"op":"versions","pairs":[["1.0","1"],...]}   -> compare results
  *   {"op":"unsafe","urls":[...]}
+ *   {"op":"retire","db":{...jsrepository...},"queries":[["Prototype.js","1.7.3"],...]}
  */
 public final class ParityCli {
     public static void main(String[] args) throws IOException {
@@ -58,6 +59,16 @@ public final class ParityCli {
                     res.add(Core.compareVersions(Json.str(p.get(0)), Json.str(p.get(1))));
                 }
                 out.put("cmp", res);
+                break;
+            }
+            case "retire": {
+                RetireDB db = new RetireDB(Json.obj(req.get("db")), null);
+                List<Object> res = new ArrayList<>();
+                for (Object q : Json.arr(req.get("queries"))) {
+                    List<Object> p = Json.arr(q);
+                    res.add(db.vulnsFor(Json.str(p.get(0)), Json.str(p.get(1))));
+                }
+                out.put("found", res);
                 break;
             }
             case "unsafe": {

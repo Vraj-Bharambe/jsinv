@@ -57,7 +57,22 @@ or `git clone` this repo: the browser extension is in it ready to load, no build
 | Browser | From a clone | From the release |
 |---|---|---|
 | Chrome, Edge, Brave | `chrome://extensions` › Developer mode › **Load unpacked** › the `extension/chromium` folder | Unzip `jsinv-chromium.zip` and load that folder the same way |
-| Firefox, Zen | `about:debugging#/runtime/this-firefox` › **Load Temporary Add-on** › `extension/firefox/manifest.json` | Load `jsinv-firefox.xpi` the same way |
+| Firefox, Zen | `about:debugging#/runtime/this-firefox` › **Load Temporary Add-on** › `extension/firefox/manifest.json` (removed when the browser restarts) | **Permanent:** open `jsinv-firefox-signed.xpi` in Firefox › **Add** |
+
+**Keeping it in Firefox.** Release Firefox only keeps add-ons signed by Mozilla. The
+release workflow signs one, unlisted (nothing is published on addons.mozilla.org),
+once the repository has two secrets:
+
+1. Sign in at [addons.mozilla.org](https://addons.mozilla.org/developers/), accept the
+   distribution agreement, and open **Tools › Manage API Keys** to generate a JWT issuer
+   and secret.
+2. In GitHub: **Settings › Secrets and variables › Actions** › add `AMO_JWT_ISSUER` and
+   `AMO_JWT_SECRET`.
+3. Tag a release. It now carries `jsinv-firefox-signed.xpi`.
+
+Without signing, Firefox Developer Edition, Nightly or ESR can keep the unsigned
+`jsinv-firefox.xpi`: set `xpinstall.signatures.required` to `false` in `about:config`,
+then open the file. Chrome's **Load unpacked** already survives restarts.
 
 ### Burp Suite extension
 

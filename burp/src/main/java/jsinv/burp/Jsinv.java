@@ -533,7 +533,18 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         synchronized (inv.lock) {
             m.put("rows", Json.parse(Json.write(Report.rowsToJson(inv.scopedRows()))));
         }
+        m.put("scope", burpScope());
         return m;
+    }
+
+    /** Target > Scope as Burp exports it, for the browser's In-scope only; null if unreadable. */
+    Object burpScope() {
+        try {
+            Object cfg = Json.parse(api.burpSuite().exportProjectOptionsAsJson("target.scope"));
+            return Json.obj(Json.obj(cfg).get("target")).get("scope");
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     synchronized void setSync(boolean on) {

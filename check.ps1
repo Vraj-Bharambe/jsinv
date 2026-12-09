@@ -206,6 +206,13 @@ if ($LASTEXITCODE -eq 0) {
     Bad "OSV parity"
     ShowTail $osvOut 20
 }
+$scopeOut = & node "tests\scope-test.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "browser In-scope only rules: $($scopeOut | Select-Object -Last 1)"
+} else {
+    Bad "scope rules"
+    ShowTail $scopeOut 20
+}
 $parityOut = & node "tests\engine-parity.mjs" 2>&1
 if ($LASTEXITCODE -eq 0) {
     Ok "detection parity: $($parityOut | Select-Object -Last 1)"

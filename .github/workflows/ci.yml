@@ -99,6 +99,9 @@ jobs:
       - name: OSV matching is the same in Python, the browser extension and Burp
         run: node tests/osv-parity.mjs
 
+      - name: Browser In-scope only rules
+        run: node tests/scope-test.mjs
+
       - name: Detection is identical in Python, JavaScript and Java
         run: node tests/engine-parity.mjs
 

@@ -132,6 +132,8 @@ public final class FakeBurpTest {
         c.setRequestProperty("X-Jsinv-Token", token);
         String body = new String(c.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         check("sync serves the findings to a paired browser", c.getResponseCode() == 200 && body.contains("CVE-2020-11022"));
+        check("sync carries Burp's Target > Scope for the browser", body.contains("\"scope\":{")
+                && body.contains("\"prefix\":\"https://app.test/\""));
         HttpURLConnection bad = (HttpURLConnection) new URL("http://127.0.0.1:27850/v1/findings").openConnection();
         check("sync refuses a request without the token", bad.getResponseCode() == 401);
 
