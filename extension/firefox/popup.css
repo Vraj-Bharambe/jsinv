@@ -280,6 +280,20 @@ svg {
 .menu button small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
 .menu button:hover, .menu button:focus-visible { background: var(--bg); outline: none; }
 .menu button.danger b { color: var(--crit); }
+/* In-scope only: a check box drawn in the menu item, ticked from aria-checked */
+.menu .tick {
+  display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px;
+  border: 1.5px solid var(--muted); border-radius: 3px;
+}
+.menu [aria-checked="true"] .tick {
+  border-color: var(--accent);
+  background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.2 2.2 4.8-4.8' fill='none' stroke='white' stroke-width='1.8'/%3E%3C/svg%3E") center / 10px no-repeat;
+}
+.link-btn {
+  display: block; margin: 8px auto 0; padding: 0; border: 0; background: none;
+  color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-align: center;
+}
+.link-btn:hover { text-decoration: underline; }
 .menu button.is-armed { background: color-mix(in srgb, var(--crit) var(--tint), transparent); }
 
 /* ---------------------------------------------------------------- triage strip */

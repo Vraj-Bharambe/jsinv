@@ -2,6 +2,29 @@
 
 Notable changes per release, newest first.
 
+## [3.0.0-beta.2]
+
+### Fixed
+- **Prototype.js, Alpine.js, Next.js and three.js now get their retire.js CVEs.**
+  retire.js names them without the dot (`prototypejs`), so the lookup missed and the
+  library showed with no advisories, in every engine. Names ending in `.js` now also
+  match the dotless form. `tests/engine-parity.mjs` checks all four in Python,
+  JavaScript and Java, and that Angular is still not matched to AngularJS.
+
+### Added
+- **Browser: In-scope only** (Scan menu, and Settings). Pages outside the engagement
+  scope are not scanned and are sent no request; findings already collected for them
+  are hidden, not deleted, until it is unticked. Scope is Burp's own Target › Scope
+  when Burp sync is on, otherwise a host list in Settings (`acme.tld`, `*.client.tld`,
+  `host:8443`). It is judged on the page, so a CDN library an in-scope page loads still
+  counts. `tests/scope-test.mjs` covers Burp's simple and advanced rules; the browser
+  end-to-end test drives it in Chromium.
+- **Both Burp extensions send their Target › Scope with the sync payload.**
+- **Firefox: a signed, permanent install.** With addons.mozilla.org API keys stored as
+  repository secrets, the release workflow signs the Firefox build (unlisted: nothing is
+  published on AMO) and attaches `jsinv-firefox-signed.xpi`. The Firefox manifest
+  declares `data_collection_permissions: none`, which Mozilla requires of new add-ons.
+
 ## [3.0.0-beta.1]
 
 A public beta: published as a GitHub pre-release. 2.3.x stays the stable line.

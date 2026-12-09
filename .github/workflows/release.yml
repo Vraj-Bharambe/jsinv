@@ -27,6 +27,12 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      # Optional: addons.mozilla.org API keys (Developer Hub > Manage API Keys),
+      # stored as repository secrets. With them the release also carries a
+      # Mozilla-signed .xpi that Firefox installs permanently.
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
     steps:
       - uses: actions/checkout@v4
 
@@ -85,6 +91,15 @@ jobs:
              gen_js_rules.py build_windows.bat README.md LICENSE dist/jsinv-cli/
           (cd dist && zip -rq jsinv-cli.zip jsinv-cli)
 
+      - name: Sign the Firefox add-on with Mozilla (unlisted, for this release page only)
+        # "Unlisted" means signed for self-distribution: nothing appears on
+        # addons.mozilla.org. Skipped when the API keys are not configured.
+        if: env.AMO_JWT_ISSUER != ''
+        run: |
+          npx --yes web-ext@8 sign --channel=unlisted --source-dir extension/firefox \
+            --artifacts-dir /tmp/amo --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+          cp /tmp/amo/*.xpi dist/jsinv-firefox-signed.xpi
+
       - name: Create the release
         uses: softprops/action-gh-release@v2
         with:
@@ -93,6 +108,7 @@ jobs:
           files: |
             burp/build/libs/jsinv-montoya.jar
             dist/jsinv-chromium.zip
+            dist/jsinv-firefox-signed.xpi
             dist/jsinv-firefox.xpi
             dist/jsinv-firefox-classic.xpi
             dist/jsinv-cli.zip
@@ -103,13 +119,14 @@ jobs:
             |---|---|---|
             | `jsinv-montoya.jar` | Burp Suite (Pro or Community) | Extensions → Add → Java → this jar. No Jython needed. |
             | `jsinv-chromium.zip` | Chrome, Edge, Brave | unzip, then `chrome://extensions` → Developer mode → Load unpacked |
-            | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on |
+            | `jsinv-firefox-signed.xpi` | Firefox, Zen, LibreWolf | open it in Firefox (or drag it onto the window) → Add. Permanent. Present when the release was signed. |
+            | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on (gone after a restart) |
             | `jsinv-firefox-classic.xpi` | Firefox | only if the normal build's background never starts |
             | `jsinv-cli.zip` | — | `python3 jsinv.py --selftest` to verify, then see the README |
 
-            A Firefox temporary add-on does not survive a restart. To keep it,
-            sign the `.xpi` through AMO, or use a build where signature
-            enforcement can be disabled.
+            Without the signed file, Firefox Developer Edition, Nightly or ESR can
+            keep the unsigned `.xpi` once `xpinstall.signatures.required` is set to
+            false in `about:config`. Release Firefox always requires a signature.
 
             Vulnerability databases are not bundled. In the extension, step 1
             (Databases) downloads and loads the latest retire.js and OSV in one

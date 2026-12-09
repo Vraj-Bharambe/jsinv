@@ -22,6 +22,7 @@ import {
 import { RetireDB, OsvDB, SnykDB, VulnStore } from "./vulndb.js";
 import { readZipJson } from "./zip.js";
 import { api } from "./platform.js";
+import { pageScope } from "./scope.js";
 
 const SKIP_EXT = /\.(png|jpe?g|gif|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|zip|gz|avif|webp)(\?|$)/i;
 const ASSET_EXT = /\.(m?js|cjs|css|json|map)(\?|$)/i;
@@ -53,7 +54,23 @@ let settings = {
   sameOriginOnly: true, allowHosts: "",
   burpSync: false, burpPairing: "",
   autoDb: true,     // download retire.js + OSV on start when none is loaded
+  scopeOnly: false, // "In-scope only": pages outside scope are not scanned or shown
+  scopeHosts: "",   // used when Burp's scope is not synced: "acme.tld *.client.tld"
 };
+
+/**
+ * The page's place in the engagement scope: Burp's Target > Scope when the sync
+ * carries it, else the typed host list. inScope is null when no scope is set.
+ */
+function scopeOf(state) {
+  const nav = state.navigations || [];
+  const url = nav.length ? nav[nav.length - 1] : (state.origin ? state.origin + "/" : "");
+  const burpScope = settings.burpSync ? burpState.scope : null;
+  return { on: !!settings.scopeOnly, ...pageScope(url, { burpScope, hosts: settings.scopeHosts }) };
+}
+
+/** True when In-scope only is on and this page is known to be outside scope. */
+const outOfScope = (state) => !!settings.scopeOnly && scopeOf(state).inScope === false;
 
 /**
  * May the extension ORIGINATE a request to this URL?
@@ -431,7 +448,9 @@ async function syncBurp() {
     const store = (await api.storage.local.get("burpRows")).burpRows || {};
     mergeBurp(store, data.rows);
     await api.storage.local.set({ burpRows: store });
-    burpState = { ...burpState, lastOk: Date.now(), error: "", total: Object.keys(store).length };
+    // Burp's Target > Scope rides along (2.3.5+ / 3.0 beta 2+); older Burp builds send none.
+    const scope = data.scope && typeof data.scope === "object" ? data.scope : null;
+    burpState = { ...burpState, lastOk: Date.now(), error: "", total: Object.keys(store).length, scope };
   } catch (e) {
     burpState.error = e && e.name === "AbortError" ? "Burp did not answer in time"
       : /fetch|network/i.test(String(e)) ? "Burp is not reachable. Is Tools > Browser sync on?"
@@ -569,6 +588,8 @@ function addFindings(state, findings, origin) {
 async function analyzeUrl(tabId, url, depth = 0) {
   const state = tabState(tabId);
   const key = url.split("#")[0];
+  // Before "seen": unticking In-scope only and pressing Scan must still work.
+  if (outOfScope(state)) return;
   if (state.seen.has(key)) return;
   if (SKIP_EXT.test(key)) return;
   state.seen.add(key);
@@ -766,7 +787,7 @@ function badge(tabId) {
     badgeTimers.delete(tabId);
     const s = tabs.get(tabId);
     if (!s) return;
-    const rows = consolidate(s.findings);
+    const rows = outOfScope(s) ? [] : consolidate(s.findings);
     const vulnCount = rows.filter((r) => r.vulns.length).length;
     const text = vulnCount ? String(vulnCount) : (rows.length ? String(rows.length) : "");
     const color = vulnCount ? "#b3261e" : "#5f6368";
@@ -884,6 +905,7 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         const tabId = sender.tab && sender.tab.id;
         if (tabId == null) return respond({ ok: false });
         const s = tabState(tabId);
+        if (outOfScope(s)) return respond({ ok: true, skipped: "out of scope" });
         s.runtime = msg.data;
         const { findings, urls } = detectRuntime(msg.data);
         // Drop previous runtime findings so repeat sweeps do not pile up.
@@ -965,8 +987,12 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
           r.max_severity = severityLabel(maxSeverity(r.vulns));
           r.max_severity_rank = r.vulns.length ? maxSeverity(r.vulns) : "";
         }
+        // Hidden, not deleted: unticking In-scope only brings them back.
+        const scope = scopeOf(s);
+        scope.hidden = scope.on && scope.inScope === false ? rows.length : 0;
+        if (scope.hidden) rows.length = 0;
         return respond({
-          ok: true, rows,
+          ok: true, rows, scope,
           assets: s.assets, redirects: s.redirects, navigations: s.navigations || [],
           scanning: s.scanning, outOfScope: s.outOfScope || 0,
           origin: s.origin, dbInfo: await fullDbInfo(), errors: s.errors.slice(0, 10),

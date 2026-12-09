@@ -46,7 +46,8 @@ export class RetireDB {
 
   static variants(name) {
     const n = name.trim().toLowerCase();
-    return new Set([n, n.replace(".js", ""), n.replace(/ /g, "-"),
+    // retire.js drops the dot in ".js": Prototype.js is "prototypejs" there.
+    return new Set([n, n.replace(/\.js/g, ""), n.replace(/\.js/g, "js"), n.replace(/ /g, "-"),
                     n.replace(/ /g, ""), n.replace(/-/g, ""), n.replace(/_/g, "-")]
       .filter(Boolean));
   }

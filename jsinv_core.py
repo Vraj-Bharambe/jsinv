@@ -39,7 +39,7 @@ import re
 import sys
 from functools import cmp_to_key
 
-__version__ = "3.0.0-beta.1"
+__version__ = "3.0.0-beta.2"
 
 # --------------------------------------------------------------------------- py2/3
 try:
@@ -875,8 +875,9 @@ class RetireDB(object):
     def _variants(name):
         n = name.strip().lower()
         out = set([n])
-        for cand in (n.replace(".js", ""), n.replace(" ", "-"), n.replace(" ", ""),
-                     n.replace("-", ""), n.replace("_", "-")):
+        # retire.js drops the dot in ".js": Prototype.js is "prototypejs" there.
+        for cand in (n.replace(".js", ""), n.replace(".js", "js"), n.replace(" ", "-"),
+                     n.replace(" ", ""), n.replace("-", ""), n.replace("_", "-")):
             if cand:
                 out.add(cand)
         return out

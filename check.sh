@@ -123,6 +123,11 @@ if JSINV_PY=python3 node tests/osv-parity.mjs > /tmp/jsinv-osv.log 2>&1; then
 else
   bad "OSV parity"; cat /tmp/jsinv-osv.log
 fi
+if node tests/scope-test.mjs > /tmp/jsinv-scope.log 2>&1; then
+  ok "browser In-scope only rules: $(tail -1 /tmp/jsinv-scope.log)"
+else
+  bad "scope rules"; cat /tmp/jsinv-scope.log
+fi
 if JSINV_PY=python3 node tests/engine-parity.mjs > /tmp/jsinv-parity.log 2>&1; then
   ok "detection parity: $(tail -1 /tmp/jsinv-parity.log)"
 else

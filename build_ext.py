@@ -48,7 +48,7 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "3.0.0-beta.1"
+VERSION = "3.0.0-beta.2"
 
 
 def manifest_version(version):
@@ -66,7 +66,7 @@ FIREFOX_MIN = "128.0"
 SHARED_FILES = [
     "background.js", "bridge.js", "collector.js", "detect.js", "export.js", "platform.js",
     "popup.html", "popup.css", "popup.js", "options.html", "options.css",
-    "options.js", "rules.js", "selftest.js", "vulndb.js", "zip.js",
+    "options.js", "rules.js", "scope.js", "selftest.js", "vulndb.js", "zip.js",
 ]
 SHARED_DIRS = ["icons"]
 
@@ -109,7 +109,10 @@ def firefox_manifest():
     m["background"] = {"scripts": ["background.js"], "type": "module"}
     m["options_ui"] = {"page": "options.html", "open_in_tab": True}
     m["browser_specific_settings"] = {
-        "gecko": {"id": GECKO_ID, "strict_min_version": FIREFOX_MIN},
+        # Required by Mozilla for new add-ons since Nov 2025; jsinv sends no personal
+        # data anywhere. Firefox before 140 ignores the key with a warning.
+        "gecko": {"id": GECKO_ID, "strict_min_version": FIREFOX_MIN,
+                  "data_collection_permissions": {"required": ["none"]}},
         # Zen, LibreWolf, Floorp and the rest identify as gecko-derived.
         "gecko_android": {"strict_min_version": FIREFOX_MIN},
     }

@@ -43,6 +43,9 @@ public final class FakeBurp {
     public final Map<String, Object[]> site = new ConcurrentHashMap<>();
     public final List<HttpRequestResponse> history = new ArrayList<>();
     public Predicate<String> scope = u -> true;
+    /** What Burp's exportProjectOptionsAsJson("target.scope") returns. */
+    public String scopeJson = "{\"target\":{\"scope\":{\"advanced_mode\":false,\"exclude\":[],"
+            + "\"include\":[{\"enabled\":true,\"prefix\":\"https://app.test/\"}]}}}";
     public HttpHandler handler;
     public ContextMenuItemsProvider menus;
     public Runnable unloading;
@@ -241,8 +244,11 @@ public final class FakeBurp {
             }
             return dflt(m);
         });
+        Object suite = proxy(burp.api.montoya.burpsuite.BurpSuite.class, (p, m, a) ->
+                m.getName().equals("exportProjectOptionsAsJson") ? scopeJson : dflt(m));
         return proxy(MontoyaApi.class, (p, m, a) -> {
             switch (m.getName()) {
+                case "burpSuite": return suite;
                 case "extension": return extension;
                 case "http": return http;
                 case "userInterface": return ui;

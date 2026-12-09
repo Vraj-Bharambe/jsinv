@@ -31,6 +31,7 @@ INSTALL
 Only use against systems you are authorised to test.
 """
 
+import json
 import os
 import sys
 import threading
@@ -1430,7 +1431,16 @@ if BURP:
             with self.lock:
                 rows = core.rows_to_json(self.model.scoped_rows())
             return {"tool": "jsinv-burp", "core": core.__version__,
-                    "generated": time.strftime("%Y-%m-%dT%H:%M:%S"), "rows": rows}
+                    "generated": time.strftime("%Y-%m-%dT%H:%M:%S"), "rows": rows,
+                    "scope": self._burp_scope()}
+
+        def _burp_scope(self):
+            """Target > Scope as Burp exports it, for the browser's In-scope only."""
+            try:
+                cfg = json.loads(self._cb.saveConfigAsJson("target.scope"))
+                return (cfg.get("target") or {}).get("scope")
+            except Exception:
+                return None
 
         def _sync_set(self, on):
             if self.sync is not None:

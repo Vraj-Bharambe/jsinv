@@ -59,7 +59,8 @@ public final class RetireDB implements VulnSource {
         String n = name.strip().toLowerCase();
         Set<String> out = new LinkedHashSet<>();
         out.add(n);
-        for (String c : new String[]{n.replace(".js", ""), n.replace(" ", "-"), n.replace(" ", ""),
+        // retire.js drops the dot in ".js": Prototype.js is "prototypejs" there.
+        for (String c : new String[]{n.replace(".js", ""), n.replace(".js", "js"), n.replace(" ", "-"), n.replace(" ", ""),
                 n.replace("-", ""), n.replace("_", "-")}) {
             if (!c.isEmpty()) out.add(c);
         }
