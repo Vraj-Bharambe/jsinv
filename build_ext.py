@@ -48,7 +48,7 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "3.0.0-beta.2"
+VERSION = "3.0.0-beta.3"
 
 
 def manifest_version(version):
@@ -63,6 +63,8 @@ GECKO_ID = "jsinv@local.tool"
 # content_scripts "world": "MAIN" needs Firefox 128, and data_collection_permissions
 # (which addons.mozilla.org requires) needs 140. ESR 128 is end-of-life.
 FIREFOX_MIN = "140.0"
+
+FIREFOX_CSP = "script-src 'self'; object-src 'self'"
 
 SHARED_FILES = [
     "background.js", "bridge.js", "collector.js", "detect.js", "export.js", "platform.js",
@@ -110,6 +112,10 @@ def firefox_manifest():
     # Firefox has no extension service workers: MV3 background is an event page.
     m["background"] = {"scripts": ["background.js"], "type": "module"}
     m["options_ui"] = {"page": "options.html", "open_in_tab": True}
+    # Firefox's default MV3 policy adds upgrade-insecure-requests, which rewrites the
+    # background's http:// fetches to https:// (localhost excepted): every plain-HTTP
+    # target, typically an internal app, then had 0 files analysed. Scripts stay 'self'.
+    m["content_security_policy"] = {"extension_pages": FIREFOX_CSP}
     m["browser_specific_settings"] = {
         # Required by Mozilla for new add-ons since Nov 2025. "none" is accurate:
         # nothing read from pages leaves the browser. Burp sync only pulls from Burp
@@ -261,6 +267,10 @@ def check_manifest(m, target):
             errs.append("gecko.id must look like an email or a {GUID}, got %r" % gid)
         if "world" in str(m.get("content_scripts")) and not gecko.get("strict_min_version"):
             errs.append('content_scripts "world" needs strict_min_version (Firefox 128+)')
+        csp = (m.get("content_security_policy") or {}).get("extension_pages", "")
+        if "upgrade-insecure-requests" in csp or "script-src 'self'" not in csp:
+            errs.append("Firefox needs a CSP without upgrade-insecure-requests (or http:// "
+                        "targets cannot be fetched) and with script-src 'self'")
         if gecko.get("data_collection_permissions") and \
                 int(gecko.get("strict_min_version", "0").split(".")[0]) < 140:
             errs.append("data_collection_permissions needs strict_min_version 140+")

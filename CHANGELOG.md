@@ -2,6 +2,23 @@
 
 Notable changes per release, newest first.
 
+## [3.0.0-beta.3]
+
+### Fixed
+- **Firefox: plain-HTTP sites were never scanned statically.** Firefox's default
+  Manifest V3 policy for extension pages includes `upgrade-insecure-requests`, so the
+  background's `http://` requests were silently rewritten to `https://` and failed
+  (localhost excepted). On any HTTP target, typically an internal application, the
+  panel showed "0 files analysed" and only what the live page exposed. The Firefox
+  manifest now sets its own policy, `script-src 'self'; object-src 'self'`, and the
+  build refuses a Firefox manifest whose policy upgrades requests. Found by running
+  the submission build in Firefox 162 against a named HTTP host.
+- **retire.js's jQuery UI widget entries have readable names**: "jQuery UI Dialog",
+  "jQuery UI Tooltip", "jQuery UI Autocomplete" instead of `jquery-ui-dialog`. They
+  stay separate rows because their advisories differ from jQuery UI's.
+- Settings: bold words inside an option's description no longer break onto a line
+  of their own.
+
 ## [3.0.0-beta.2]
 
 ### Fixed

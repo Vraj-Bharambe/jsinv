@@ -15,6 +15,9 @@
   "jquery": "jQuery",
   "jquery migrate": "jQuery Migrate",
   "jquery ui": "jQuery UI",
+  "jquery ui autocomplete": "jQuery UI Autocomplete",
+  "jquery ui dialog": "jQuery UI Dialog",
+  "jquery ui tooltip": "jQuery UI Tooltip",
   "knockout": "Knockout",
   "leaflet": "Leaflet",
   "litelement": "lit-element",
@@ -41,7 +44,7 @@
   "video": "Video.js",
   "vue": "Vue.js"
  },
- "CORE_VERSION": "3.0.0-beta.2",
+ "CORE_VERSION": "3.0.0-beta.3",
  "GENERIC_NAME_BLOCKLIST": [
   "adapted",
   "all",
