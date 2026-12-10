@@ -2,6 +2,16 @@
 
 Notable changes per release, newest first.
 
+## [3.0.0-beta.4]
+
+### Fixed
+- **Firefox with "Never remember history": databases could not be saved.** In
+  permanent private browsing Firefox refuses the add-on's IndexedDB writes ("A
+  mutation operation was attempted on a database that did not allow mutations"), so
+  Update now and Load failed and nothing was ever loaded. The databases now fall back
+  to the add-on's own storage there, which persists. Tested in Firefox 162 in both
+  modes: OSV's 237,509 records load and survive an add-on reload.
+
 ## [3.0.0-beta.3]
 
 ### Fixed
