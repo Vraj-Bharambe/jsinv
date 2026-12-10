@@ -69,6 +69,14 @@ public final class ParityCli {
                     res.add(db.vulnsFor(Json.str(p.get(0)), Json.str(p.get(1))));
                 }
                 out.put("found", res);
+                List<Object> scanned = new ArrayList<>();
+                for (Object q : Json.arr(req.get("scans"))) {
+                    List<Object> p = Json.arr(q);
+                    List<Object> fs = new ArrayList<>();
+                    for (Finding f : db.scan(Json.str(p.get(0)), Json.str(p.get(1)))) fs.add(f.toMap());
+                    scanned.add(fs);
+                }
+                out.put("scanned", scanned);
                 break;
             }
             case "unsafe": {

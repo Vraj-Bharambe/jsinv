@@ -84,17 +84,34 @@ public final class Detect {
     }
 
     /** 1. A library signature: every distinct version, not just the first match. */
+    /** Version held in a minified variable: the nearest earlier ref = "x.y" (as jsinv_core.resolve_ref). */
+    static String resolveRef(String t, String ref, int before) {
+        if (ref == null || ref.isEmpty()) return "";
+        Matcher m = Pattern.compile("(?:^|[^\\w$.])" + Pattern.quote(ref) + "\\s*=\\s*[\"']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"']")
+                .matcher(t).region(Math.max(0, before - 400000), before);
+        String last = "";
+        while (m.find()) last = m.group(1);
+        return last;
+    }
+
     private static void signature(Rules.Rule r, String t, Adder add) {
         {
             Set<String> seen = new HashSet<>();
             Matcher m = r.pattern.matcher(t);
+            boolean named = r.pattern.pattern().contains("(?<v>");
             while (m.find()) {
-                List<String> groups = new ArrayList<>();
-                for (int g = 1; g <= m.groupCount(); g++) {
-                    String v = m.group(g);
-                    if (v != null && !v.isEmpty()) groups.add(v);
+                String ver;
+                if (named) {
+                    ver = m.group("v") != null ? m.group("v") : resolveRef(t, m.group("ref"), m.start());
+                    if (ver.isEmpty()) continue;
+                } else {
+                    List<String> groups = new ArrayList<>();
+                    for (int g = 1; g <= m.groupCount(); g++) {
+                        String v = m.group(g);
+                        if (v != null && !v.isEmpty()) groups.add(v);
+                    }
+                    ver = groups.size() > 1 ? String.join(".", groups) : (groups.isEmpty() ? "" : groups.get(0));
                 }
-                String ver = groups.size() > 1 ? String.join(".", groups) : (groups.isEmpty() ? "" : groups.get(0));
                 if (!seen.add(ver)) continue;
                 add.add(r.name, ver, m.start(), "signature", ver.isEmpty() ? "medium" : "high");
                 if (seen.size() >= MAX_SIG_VERSIONS) break;

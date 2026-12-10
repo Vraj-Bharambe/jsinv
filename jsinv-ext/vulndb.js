@@ -18,12 +18,40 @@ import { npmName, verGe, verLt, verCmp, makeVuln, normalizeSeverity, severityRan
 const VER_TOKEN = "§§version§§";
 
 /** retire.js jsrepository JSON: extra signatures plus CVE mapping. */
+/** SHA-1 of the UTF-8 text, hex. Synchronous because scan() is; only used for
+ *  retire.js's handful of hash-identified files. Checked against a known digest in tests. */
+export function sha1Hex(text) {
+  const b = new TextEncoder().encode(text), n = b.length;
+  const words = new Uint32Array(((n + 8 >> 6) + 1) * 16);
+  for (let i = 0; i < n; i++) words[i >> 2] |= b[i] << (24 - (i & 3) * 8);
+  words[n >> 2] |= 0x80 << (24 - (n & 3) * 8);
+  words[words.length - 1] = n * 8;
+  words[words.length - 2] = Math.floor(n / 0x20000000);
+  let [a0, b0, c0, d0, e0] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+  const w = new Uint32Array(80), rol = (x, s) => (x << s) | (x >>> (32 - s));
+  for (let o = 0; o < words.length; o += 16) {
+    for (let t = 0; t < 80; t++) w[t] = t < 16 ? words[o + t] : rol(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+    let [a, bb, c, d, e] = [a0, b0, c0, d0, e0];
+    for (let t = 0; t < 80; t++) {
+      const f = t < 20 ? (bb & c) | (~bb & d) : t < 40 || t >= 60 ? bb ^ c ^ d : (bb & c) | (bb & d) | (c & d);
+      const k = t < 20 ? 0x5a827999 : t < 40 ? 0x6ed9eba1 : t < 60 ? 0x8f1bbcdc : 0xca62c1d6;
+      const tmp = (rol(a, 5) + f + e + k + w[t]) >>> 0;
+      e = d; d = c; c = rol(bb, 30); bb = a; a = tmp;
+    }
+    a0 = (a0 + a) >>> 0; b0 = (b0 + bb) >>> 0; c0 = (c0 + c) >>> 0; d0 = (d0 + d) >>> 0; e0 = (e0 + e) >>> 0;
+  }
+  return [a0, b0, c0, d0, e0].map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
 export class RetireDB {
   constructor(data) {
     this.data = {};
     this.filecontent = [];
     this.filename = [];
     this.uri = [];
+    this.replace = [];
+    this.hashes = new Map();
+    this.funcs = []; // [name, [js expressions]]: retire.js's in-page version reads
     this.index = new Map();
     this.count = 0;
     for (const [name, entry] of Object.entries(data || {})) {
@@ -41,6 +69,14 @@ export class RetireDB {
           if (re) bucket.push([name, re]);
         }
       }
+      // filecontentreplace: "/regex/$1.$2/" builds the version from several groups.
+      for (const spec of ex.filecontentreplace || []) {
+        const m = /^\/(.*[^\\])\/([^/]+)\/$/s.exec(spec);
+        const re = m && RetireDB.compile(m[1]);
+        if (re) this.replace.push([name, re, m[2]]);
+      }
+      for (const [h, ver] of Object.entries(ex.hashes || {})) this.hashes.set(h.toLowerCase(), [name, ver]);
+      if ((ex.func || []).length) this.funcs.push([name, ex.func.filter((f) => typeof f === "string")]);
     }
   }
 
@@ -105,6 +141,19 @@ export class RetireDB {
             body.slice(Math.max(0, m.index - 30), m.index + 110).replace(/\s+/g, " ").trim(),
             "retire:content"));
         }
+      }
+      for (const [name, re, tmpl] of this.replace) {
+        const m = re.exec(body);
+        if (m) {
+          const line = (body.slice(0, m.index).match(/\n/g) || []).length + 1;
+          out.push(mk(name, tmpl.replace(/\$(\d)/g, (_, g) => m[g] || ""), line,
+            m.index - body.lastIndexOf("\n", m.index - 1),
+            body.slice(Math.max(0, m.index - 30), m.index + 110).replace(/\s+/g, " ").trim(), "retire:content"));
+        }
+      }
+      if (this.hashes.size) {
+        const hit = this.hashes.get(sha1Hex(body));
+        if (hit) out.push(mk(hit[0], hit[1], 1, 1, "sha1 match", "retire:hash"));
       }
     }
     const base = (url || "").split("?")[0].split("/").pop() || "";

@@ -61,6 +61,18 @@ const S = {
   VER_SUFFIX_JUNK: rx("VER_SUFFIX_JUNK"),
 };
 
+/** Version held in a minified variable: the nearest earlier `ref = "x.y"`.
+ *  shortcut: nearest assignment, not scope-aware (same as jsinv_core.resolve_ref). */
+function resolveRef(text, ref, before) {
+  if (!ref) return "";
+  const esc = ref.replace(/\$/g, "\\$");
+  const re = new RegExp(`(?:^|[^\\w$.])${esc}\\s*=\\s*["']([0-9]+\\.[0-9]+[\\w.\\-]*)["']`, "g");
+  const from = Math.max(0, before - 400000);
+  let last = "";
+  for (const m of allMatches(re, text.slice(from, before))) last = m[1];
+  return last;
+}
+
 /** Iterate all matches of a /g regex without leaking lastIndex. */
 function* allMatches(re, text) {
   re.lastIndex = 0;
@@ -269,8 +281,14 @@ export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_L
   for (const [name, re] of SIG_COMPILED) {
     const versSeen = new Set();
     for (const m of allMatches(re, text)) {
-      const groups = m.slice(1).filter(Boolean);
-      const ver = groups.length > 1 ? groups.join(".") : (groups[0] || "");
+      let ver;
+      if (m.groups && "v" in m.groups) {
+        ver = m.groups.v || resolveRef(text, m.groups.ref, m.index);
+        if (!ver) continue;
+      } else {
+        const groups = m.slice(1).filter(Boolean);
+        ver = groups.length > 1 ? groups.join(".") : (groups[0] || "");
+      }
       if (versSeen.has(ver)) continue;
       versSeen.add(ver);
       add(name, ver, m.index, "signature", ver ? "high" : "medium");

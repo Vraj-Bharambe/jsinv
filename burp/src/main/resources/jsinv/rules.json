@@ -800,6 +800,167 @@
   {
    "expect": [
     [
+     "jQuery",
+     "3.4.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "var b=\"3.4.1\",w=function(e,t){return new w.fn.init(e,t)};w.fn=w.prototype={jquery:b,constructor:w}",
+   "label": "min: jQuery via variable",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "jQuery UI",
+     "1.11.4"
+    ]
+   ],
+   "forbid": [],
+   "input": "t.ui=t.ui||{},t.extend(t.ui,{version:\"1.11.4\",keyCode:{BACKSPACE:8}})",
+   "label": "min: jQuery UI",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Ember.js",
+     "3.2.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "e(\"ember/version\",[\"exports\"],function(e){e.default=\"3.2.1\"})",
+   "label": "min: Ember module",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Dojo",
+     "1.8.5"
+    ]
+   ],
+   "forbid": [],
+   "input": "c.version={major:1,minor:8,patch:5,flag:\"\",revision:NaN}",
+   "label": "min: Dojo",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Handlebars.js",
+     "4.0.13"
+    ]
+   ],
+   "forbid": [],
+   "input": "e.HandlebarsEnvironment=s;var n=r(5),a=i(r(6));e.VERSION=\"4.0.13\";e.COMPILER_REVISION=7",
+   "label": "min: Handlebars",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "DOMPurify",
+     "2.3.8"
+    ]
+   ],
+   "forbid": [],
+   "input": "if(o.version=\"2.3.8\",o.removed=[],!n||!n.document)return o",
+   "label": "min: DOMPurify",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Axios",
+     "1.19.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "var Ht=\"1.19.0\",Wt=je.isFunction;dn.Axios=cn,dn.VERSION=Ht,dn.toFormData=Xe,dn.AxiosError=He",
+   "label": "min: Axios via variable",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Lodash",
+     "3.10.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "var w,b=\"3.10.0\",x=1;Nn.sample=Yr,Nn.VERSION=b,Pn(\"bind bindKey curry\".split(\" \"),f)",
+   "label": "min: Lodash via variable",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "ua-parser-js",
+     "2.0.9"
+    ]
+   ],
+   "forbid": [],
+   "input": "return this},Gi.VERSION=\"2.0.9\",Gi.BROWSER=_i([h,g,k,m])",
+   "label": "min: ua-parser-js",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "highlight.js",
+     "10.4.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "e.debugMode=()=>{o=!1},e.safeMode=()=>{o=!0},e.versionString=\"10.4.0\";",
+   "label": "min: highlight.js",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "zrender",
+     "5.2.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "t.showDebugDirtyRect=function(t,e){return e},t.util=$,t.version=\"5.2.0\"",
+   "label": "min: zrender",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "CKEditor 5",
+     "34.0.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "const i=\"34.0.0\",r=i,n=window;if(n.CKEDITOR_VERSION)throw 1;n.CKEDITOR_VERSION=i",
+   "label": "min: CKEditor 5 via variable",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "jQuery",
+     "3.5.0"
+    ]
+   ],
+   "forbid": [
+    [
+     "jQuery",
+     "1.0.0"
+    ]
+   ],
+   "input": "var b=\"1.0.0\";function f(){var b=\"3.5.0\",w=1;w.fn=w.prototype={jquery:b}}",
+   "label": "min: variable takes the nearest earlier value",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
      "Handlebars.js",
      "4.0.11"
     ]
@@ -1050,6 +1211,66 @@
   [
    "jQuery File Upload",
    "jQuery File Upload Plugin[\\s\\S]{0,40}?([0-9]+\\.[0-9]+\\.[0-9]+)"
+  ],
+  [
+   "jQuery",
+   "\\.fn\\s*=\\s*[\\w$]+\\.prototype\\s*=\\s*\\{\\s*jquery\\s*:\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+  ],
+  [
+   "jQuery UI",
+   "\\.extend\\(\\s*[\\w$]+\\.ui\\s*,\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+  ],
+  [
+   "jQuery UI",
+   "[\\w$]+\\.ui\\.version\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+  ],
+  [
+   "jQuery UI",
+   "[\\w$]+\\.ui\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+  ],
+  [
+   "Ember.js",
+   "[\"\\']ember/version[\"\\'][^{]{0,80}\\{[^}]{0,40}?\\.default\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+  ],
+  [
+   "Dojo",
+   "\\.version\\s*=\\s*\\{\\s*major\\s*:\\s*([0-9]+)\\s*,\\s*minor\\s*:\\s*([0-9]+)\\s*,\\s*patch\\s*:\\s*([0-9]+)\\s*,\\s*flag\\s*:"
+  ],
+  [
+   "Handlebars.js",
+   "\\b([\\w$]+)\\.HandlebarsEnvironment\\s*=\\s*[\\w$]+\\s*;[\\s\\S]{0,400}?\\b\\1\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+  ],
+  [
+   "DOMPurify",
+   "\\b([\\w$]+)\\.version\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']\\s*[,;]\\s*\\1\\.removed\\s*="
+  ],
+  [
+   "Axios",
+   "\\b([\\w$]+)\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*,[\\s\\S]{0,200}?\\b\\1\\.AxiosError\\s*="
+  ],
+  [
+   "Axios",
+   "\\baxios\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+  ],
+  [
+   "Lodash",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;][\\s\\S]{0,200}?[\"\\']bind[\"\\',\\s]+bindKey"
+  ],
+  [
+   "ua-parser-js",
+   "\\b([\\w$]+)\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;]\\s*\\1\\.BROWSER\\s*="
+  ],
+  [
+   "highlight.js",
+   "\\.safeMode\\s*=[\\s\\S]{0,300}?\\.versionString\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+  ],
+  [
+   "zrender",
+   "\\b([\\w$]+)\\.showDebugDirtyRect\\s*=[\\s\\S]{0,3000}?\\b\\1\\.version\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+  ],
+  [
+   "CKEditor 5",
+   "\\.CKEDITOR_VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
   ],
   [
    "Bootstrap",

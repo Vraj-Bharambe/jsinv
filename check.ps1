@@ -206,6 +206,13 @@ if ($LASTEXITCODE -eq 0) {
     Bad "OSV parity"
     ShowTail $osvOut 20
 }
+$funcsOut = & node "tests\collector-funcs.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "retire.js in-page reads, without eval: $($funcsOut | Select-Object -Last 1)"
+} else {
+    Bad "retire.js in-page reads"
+    ShowTail $funcsOut 20
+}
 $scopeOut = & node "tests\scope-test.mjs" 2>&1
 if ($LASTEXITCODE -eq 0) {
     Ok "browser In-scope only rules: $($scopeOut | Select-Object -Last 1)"
