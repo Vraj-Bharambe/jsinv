@@ -40,7 +40,7 @@ import re
 import sys
 from functools import cmp_to_key
 
-__version__ = "3.0.0-beta.2"
+__version__ = "3.0.0-beta.3"
 
 # --------------------------------------------------------------------------- py2/3
 try:
@@ -233,6 +233,9 @@ HEADER_SIGS = {
 CANONICAL = {
     "hammer": "Hammer.js", "hammerjs": "Hammer.js", "slick": "Slick Carousel",
     "jquery": "jQuery", "jquery ui": "jQuery UI", "jquery migrate": "jQuery Migrate",
+    # retire.js tracks these widgets apart from jQuery UI, with advisories of their own
+    "jquery ui dialog": "jQuery UI Dialog", "jquery ui autocomplete": "jQuery UI Autocomplete",
+    "jquery ui tooltip": "jQuery UI Tooltip",
     "lodash": "Lodash", "underscore": "Underscore.js", "moment": "Moment.js",
     "handlebars": "Handlebars.js", "backbone": "Backbone.js", "ember": "Ember.js",
     "dompurify": "DOMPurify", "bootstrap": "Bootstrap", "angularjs": "AngularJS",
