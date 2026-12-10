@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "jsinv - JS Component Inventory",
-  "version": "3.0.0.3",
+  "version": "3.0.0.4",
   "description": "Inventories client-side JavaScript libraries with versions, file paths and CVE severity, for security testing. Reads versions from the live page and scans every script, sourcemap and lazy chunk it loads.",
   "permissions": [
     "storage",
@@ -54,5 +54,5 @@
     "type": "module"
   },
   "options_page": "options.html",
-  "version_name": "3.0.0-beta.3"
+  "version_name": "3.0.0-beta.4"
 }

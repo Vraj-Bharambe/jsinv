@@ -48,7 +48,7 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "3.0.0-beta.3"
+VERSION = "3.0.0-beta.4"
 
 
 def manifest_version(version):
