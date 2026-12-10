@@ -199,7 +199,8 @@ button.clear:hover { color: var(--crit); border-color: var(--crit); }
 
 h2 + .opt { margin-top: 10px; }
 .opt span { color: var(--muted); font-size: 13px; flex: 1; }
-.opt b { display: block; color: var(--text); font-weight: 600; font-size: 13.5px; margin-bottom: 2px; }
+.opt > span > b:first-child { display: block; color: var(--text); font-weight: 600; font-size: 13.5px; margin-bottom: 2px; }
+.opt b { color: var(--text); font-weight: 600; }
 .opt code { color: var(--text); }
 
 /* Checkboxes drawn as switches: same input, same semantics. */
