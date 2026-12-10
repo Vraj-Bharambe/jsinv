@@ -60,8 +60,9 @@ def manifest_version(version):
     return m.group(1) + ("." + m.group(2) if m.group(2) else "")
 
 GECKO_ID = "jsinv@local.tool"
-# content_scripts "world": "MAIN" landed in Firefox 128; Zen is built on 128+.
-FIREFOX_MIN = "128.0"
+# content_scripts "world": "MAIN" needs Firefox 128, and data_collection_permissions
+# (which addons.mozilla.org requires) needs 140. ESR 128 is end-of-life.
+FIREFOX_MIN = "140.0"
 
 SHARED_FILES = [
     "background.js", "bridge.js", "collector.js", "detect.js", "export.js", "platform.js",
@@ -75,12 +76,13 @@ COMMON = {
     "name": "jsinv - JS Component Inventory",
     "version": manifest_version(VERSION),
     "description": (
-        "Inventories client-side libraries with versions, file paths and CVE "
-        "severity. Reads runtime globals the way Wappalyzer does, and statically "
-        "scans every asset, sourcemap and lazy chunk the page loads."
+        "Inventories client-side JavaScript libraries with versions, file paths and "
+        "CVE severity, for security testing. Reads versions from the live page and "
+        "scans every script, sourcemap and lazy chunk it loads."
     ),
+    # Every entry must be used: addons.mozilla.org rejects unneeded permissions.
     "permissions": ["storage", "unlimitedStorage", "webRequest", "webNavigation",
-                    "scripting", "tabs", "downloads", "alarms"],
+                    "tabs", "downloads", "alarms"],
     "host_permissions": ["<all_urls>"],
     "content_scripts": [
         {"matches": ["<all_urls>"], "js": ["collector.js"],
@@ -109,12 +111,12 @@ def firefox_manifest():
     m["background"] = {"scripts": ["background.js"], "type": "module"}
     m["options_ui"] = {"page": "options.html", "open_in_tab": True}
     m["browser_specific_settings"] = {
-        # Required by Mozilla for new add-ons since Nov 2025; jsinv sends no personal
-        # data anywhere. Firefox before 140 ignores the key with a warning.
+        # Required by Mozilla for new add-ons since Nov 2025. "none" is accurate:
+        # nothing read from pages leaves the browser. Burp sync only pulls from Burp
+        # (a GET carrying the pairing token); databases are plain downloads.
+        # No gecko_android: desktop only (downloads/export do not work on Android).
         "gecko": {"id": GECKO_ID, "strict_min_version": FIREFOX_MIN,
                   "data_collection_permissions": {"required": ["none"]}},
-        # Zen, LibreWolf, Floorp and the rest identify as gecko-derived.
-        "gecko_android": {"strict_min_version": FIREFOX_MIN},
     }
     return m
 
@@ -259,6 +261,9 @@ def check_manifest(m, target):
             errs.append("gecko.id must look like an email or a {GUID}, got %r" % gid)
         if "world" in str(m.get("content_scripts")) and not gecko.get("strict_min_version"):
             errs.append('content_scripts "world" needs strict_min_version (Firefox 128+)')
+        if gecko.get("data_collection_permissions") and \
+                int(gecko.get("strict_min_version", "0").split(".")[0]) < 140:
+            errs.append("data_collection_permissions needs strict_min_version 140+")
         for perm in m.get("permissions", []):
             if perm in ("offscreen", "sidePanel", "declarativeNetRequestWithHostAccess",
                         "favicon", "system.display"):

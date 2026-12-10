@@ -64,6 +64,8 @@ const RETIRE_DB = {
   threejs: { vulnerabilities: [vuln("0.125.0", "CVE-TEST-THREE")] },
   angularjs: { vulnerabilities: [vuln("1.8.0", "CVE-TEST-ANGULARJS")] },
   "jquery-ui": { vulnerabilities: [vuln("1.13.0", "CVE-2021-41184")] },
+  tinyMCE: { vulnerabilities: [{ below: "4.2.4", severity: "medium", identifiers: { summary: "xss", retid: "61" } },
+    { below: "4.6.0", severity: "low", identifiers: { summary: "dos", issue: "1633" } }] },
   // the extractors jsinv used to skip: filecontentreplace, and SHA-1 of the file
   dojo: { vulnerabilities: [vuln("1.4.2", "CVE-TEST-DOJO")], extractors: {
     filecontentreplace: ["/dojo.version=\\{major:([0-9]+),minor:([0-9]+),patch:([0-9]+)/$1.$2.$3/"] } },
@@ -79,7 +81,7 @@ const retireScans = [["https://t.example/a.js", "x;dojo.version={major:1,minor:4
 const scanKey = (f) => [String(f.component).toLowerCase(), f.version, f.method];
 const retireQueries = [["Prototype.js", "1.7.3"], ["Alpine.js", "2.8.0"], ["Next.js", "13.0.0"],
   ["three.js", "0.120.0"], ["jQuery UI", "1.12.1"], ["Angular", "1.5.0"], ["AngularJS", "1.5.0"],
-  ["Prototype.js", "1.7.4"]];
+  ["Prototype.js", "1.7.4"], ["TinyMCE", "4.0.20"]];
 
 // ---------------------------------------------------------------- run each engine
 const pick = (f) => [f.component, f.version, f.file, f.line, f.col, f.evidence, f.method, f.confidence];
@@ -90,7 +92,7 @@ const js = {
   cmp: versionPairs.map(([a, b]) => det.verCmp(a, b)),
   retire: (() => {
     const db = new RetireDB(RETIRE_DB);
-    return retireQueries.map(([c, v]) => db.vulnsFor(c, v).map((x) => x.cve));
+    return retireQueries.map(([c, v]) => db.vulnsFor(c, v).map((x) => x.cve || x.id));
   })(),
   scans: retireScans.map(([u, b]) => new RetireDB(RETIRE_DB).scan(u, b).map(scanKey)),
 };
@@ -116,7 +118,7 @@ print(json.dumps({
     "found": [[[f[k] for k in keys] for f in run(c)] for c in req["cases"]],
     "cmp": [core.ver_cmp(a, b) for a, b in req["pairs"]],
     "unsafe": [core.is_unsafe_url(u) for u in req["urls"]],
-    "retire": [[v["cve"] for v in retire.vulns_for(c, v)] for c, v in req["retire_queries"]],
+    "retire": [[v["cve"] or v["id"] for v in retire.vulns_for(c, v)] for c, v in req["retire_queries"]],
     "scans": [[[f["component"].lower(), f["version"], f["method"]] for f in retire.scan(u, b)] for u, b in req["retire_scans"]],
 }))
 `, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls,
@@ -142,7 +144,7 @@ if (fs.existsSync(JAR)) {
     found: call({ op: "detect", cases }).found.map((fs_) => fs_.map(pick)),
     cmp: call({ op: "versions", pairs: versionPairs }).cmp,
     unsafe: call({ op: "unsafe", urls: unsafeUrls }).unsafe,
-    retire: call({ op: "retire", db: RETIRE_DB, queries: retireQueries }).found.map((vs) => vs.map((x) => x.cve)),
+    retire: call({ op: "retire", db: RETIRE_DB, queries: retireQueries }).found.map((vs) => vs.map((x) => x.cve || x.id)),
     scans: call({ op: "retire", db: RETIRE_DB, queries: [], scans: retireScans }).scanned.map((fs_) => fs_.map(scanKey)),
   };
 } else {
@@ -181,6 +183,7 @@ retireScans.forEach(([u], i) => {
   if (java) check(`retire scan ${u}: java = python`, same(java.scans[i], pyOut.scans[i]), `  py ${JSON.stringify(pyOut.scans[i])} java ${JSON.stringify(java.scans[i])}`);
 });
 check("filecontentreplace builds 1.4.1 from three groups", same(pyOut.scans[0], [["dojo", "1.4.1", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[0])}`);
+check("an advisory with no CVE or GHSA is named by its retire.js number or issue", same(pyOut.retire.at(-1), ["retire.js #61", "issue #1633"]), `  got ${JSON.stringify(pyOut.retire.at(-1))}`);
 check("a 300 KB easyXDM file is found (Java used to overflow)", same(pyOut.scans[3], [["easyxdm", "2.4.19", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[3])}`);
 check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-deparam", "0.5.3", "retire:hash"]]), `  got ${JSON.stringify(pyOut.scans[1])}`);
 check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);

@@ -18,12 +18,21 @@ let tabId = null;
 const open = new Set();
 
 // ---------------------------------------------------------------- utilities
-function esc(s) {
-  return String(s == null ? "" : s)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+/** Build an element. Strings become text nodes, never markup, so page and
+ *  database values cannot inject HTML. */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "style") el.style.cssText = v;
+    else el.setAttribute(k, String(v));
+  }
+  el.append(...kids.flat(Infinity).filter((x) => x != null && x !== false && x !== ""));
+  return el;
 }
 
+/** The grey explanation box shown instead of rows. */
+const stateBox = (title, ...body) => h("div", { class: "state" }, h("strong", {}, title), ...body);
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 45) return "just now";
@@ -53,19 +62,17 @@ function renderTriage(rows) {
   const bar = $("triageBar");
   const legend = $("triageLegend");
 
-  bar.innerHTML = [...SEV_KEYS, "info", "clean"]
+  bar.replaceChildren(...[...SEV_KEYS, "info", "clean"]
     .filter((k) => counts[k] > 0)
-    .map((k) => `<span class="seg-${k}" style="width:${(counts[k] / total) * 100}%"></span>`)
-    .join("");
+    .map((k) => h("span", { class: `seg-${k}`, style: `width:${(counts[k] / total) * 100}%` })));
 
-  const tile = (k, label) =>
-    `<button class="stat stat-${k}" data-sev="${k}" aria-pressed="${sevFilter === k}" ` +
-    `title="Show only ${label}"><b>${counts[k]}</b>${label}</button>`;
+  const tile = (k, label) => h("button", { class: `stat stat-${k}`, "data-sev": k,
+    "aria-pressed": sevFilter === k, title: `Show only ${label}` }, h("b", {}, String(counts[k])), label);
   const parts = SEV_KEYS.filter((k) => counts[k] > 0).map((k) => tile(k, severityLabel(k)));
   if (counts.info) parts.push(tile("info", "Info"));
   if (counts.clean) parts.push(tile("clean", "No known issue"));
-  legend.innerHTML = parts.join("") ||
-    '<span class="stat stat-empty">No components identified on this page yet.</span>';
+  legend.replaceChildren(...(parts.length ? parts
+    : [h("span", { class: "stat stat-empty" }, "No components identified on this page yet.")]));
   for (const b of legend.querySelectorAll(".stat[data-sev]")) {
     b.addEventListener("click", () => {
       sevFilter = sevFilter === b.dataset.sev ? "" : b.dataset.sev;
@@ -90,46 +97,40 @@ function renderDetail(r) {
   const out = [];
 
   if (r.vulns && r.vulns.length) {
-    out.push("<h4>Known vulnerabilities</h4>");
+    out.push(h("h4", {}, "Known vulnerabilities"));
     for (const v of r.vulns) {
       const sev = v.severity || "";
-      out.push(
-        `<div class="vuln sv-${esc(sev)}">` +
-        `<div class="vuln-head">` +
-        `<span class="sev sev-${esc(sev || "none")}">${esc(severityLabel(sev))}</span>` +
-        `<span class="vuln-id">${esc(v.cve || v.id || "no identifier")}</span>` +
-        (v.source ? `<span class="vuln-src">via ${esc(v.source)}</span>` : "") +
-        (v.cvss_score != null ? `<span class="vuln-src">CVSS ${esc(v.cvss_score)}</span>` : "") +
-        `</div>` +
-        (v.summary ? `<div class="vuln-sum">${esc(v.summary)}</div>` : "") +
-        (v.below
-          ? `<div class="vuln-fix">Fixed in <code>${esc(v.below)}</code></div>`
-          : `<div class="vuln-fix">No fixed release published &mdash; consider replacement.</div>`) +
-        `</div>`);
+      out.push(h("div", { class: `vuln sv-${sev}` },
+        h("div", { class: "vuln-head" },
+          h("span", { class: `sev sev-${sev || "none"}` }, severityLabel(sev)),
+          h("span", { class: "vuln-id" }, v.cve || v.id || "no identifier"),
+          v.source && h("span", { class: "vuln-src" }, `via ${v.source}`),
+          v.cvss_score != null && h("span", { class: "vuln-src" }, `CVSS ${v.cvss_score}`)),
+        v.summary && h("div", { class: "vuln-sum" }, String(v.summary)),
+        v.below
+          ? h("div", { class: "vuln-fix" }, "Fixed in ", h("code", {}, String(v.below)))
+          : h("div", { class: "vuln-fix" }, "No fixed release published \u2014 consider replacement.")));
     }
   }
 
-  out.push(`<h4>Evidence (${r.locations.length} location${r.locations.length === 1 ? "" : "s"})</h4>`);
+  out.push(h("h4", {}, `Evidence (${r.locations.length} location${r.locations.length === 1 ? "" : "s"})`));
   for (const loc of r.locations.slice(0, 8)) {
-    out.push(
-      `<div class="loc"><b>${esc(loc.file)}${loc.line > 1 ? `:${loc.line}:${loc.col}` : ""}</b>` +
-      ` &mdash; ${esc(loc.method)}` +
-      (loc.evidence ? `<span class="ev">${esc(loc.evidence)}</span>` : "") +
-      `</div>`);
+    out.push(h("div", { class: "loc" },
+      h("b", {}, `${loc.file}${loc.line > 1 ? `:${loc.line}:${loc.col}` : ""}`),
+      ` \u2014 ${loc.method}`,
+      loc.evidence && h("span", { class: "ev" }, String(loc.evidence))));
   }
   if (r.locations.length > 8) {
-    out.push(`<div class="loc">… and ${r.locations.length - 8} more; export for the full list.</div>`);
+    out.push(h("div", { class: "loc" }, `\u2026 and ${r.locations.length - 8} more; export for the full list.`));
   }
 
-  out.push(
-    `<div class="meta" style="margin-top:8px">` +
-    `Confidence <code>${esc(r.confidence)}</code> &middot; ` +
-    `detected via <code>${esc((r.methods || []).join(", "))}</code> &middot; ` +
-    `found by <code>${esc((r.origins || []).join(", "))}</code>` +
-    (r.version ? "" : "<br>No version string is present in the shipped build. " +
-      "Normal for a production bundle that tree-shook its version registration.") +
-    `</div>`);
-  return out.join("");
+  out.push(h("div", { class: "meta", style: "margin-top:8px" },
+    "Confidence ", h("code", {}, String(r.confidence)), " \u00b7 ",
+    "detected via ", h("code", {}, (r.methods || []).join(", ")), " \u00b7 ",
+    "found by ", h("code", {}, (r.origins || []).join(", ")),
+    !r.version && [h("br"), "No version string is present in the shipped build. " +
+      "Normal for a production bundle that tree-shook its version registration."]));
+  return out;
 }
 
 function render() {
@@ -146,16 +147,14 @@ function render() {
 
   const list = $("list");
   if (!rows.length) {
-    list.innerHTML = state.rows.length
-      ? `<div class="state"><strong>Nothing matches that filter</strong>` +
-        `Clear the search, or click the highlighted tile again to show everything.</div>`
-      : emptyState();
-    const off = $("scopeOff");
-    if (off) off.addEventListener("click", () => setScopeOnly(false, true));
+    list.replaceChildren(state.rows.length
+      ? stateBox("Nothing matches that filter",
+        "Clear the search, or click the highlighted tile again to show everything.")
+      : emptyState());
     return;
   }
 
-  list.innerHTML = rows.map((r, i) => {
+  list.replaceChildren(...rows.map((r, i) => {
     const sev = sevOf(r);
     const key = `${r.component}@${r.version}`;
     const isOpen = open.has(key);
@@ -164,24 +163,21 @@ function render() {
       ? cves.join(", ")
       : (r.vulns && r.vulns.length ? `${r.vulns.length} advisory` : "");
     const chips = cves.length
-      ? `<span class="chip">${esc(cves[0])}</span>` +
-        (cves.length > 1 ? `<span class="chip chip-more">+${cves.length - 1}</span>` : "")
-      : (cveText ? `<span class="chip">${esc(cveText)}</span>` : "");
-    return (
-      `<div class="row${isOpen ? " is-open" : ""}" data-key="${esc(key)}">` +
-      `<button class="row-head" data-idx="${i}" aria-expanded="${isOpen}">` +
-      `<span class="sev sev-${esc(sev || "none")}">${sev ? esc(severityLabel(sev)) : "—"}</span>` +
-      `<span class="name-cell"><span class="name" title="${esc(r.component)}">${esc(r.component)}</span>` +
-      ((r.origins || []).includes("burp") ? `<span class="src" title="Also found by Burp">Burp</span>` : "") +
-      `</span>` +
-      `<span class="ver${r.version ? "" : " ver-none"}">${esc(r.version || "no version")}</span>` +
-      `<span class="cves" title="${esc(cveText)}">${chips}</span>` +
-      `<span class="conf conf-${esc(r.confidence)}" title="Confidence: ${esc(r.confidence)}">` +
-      `<i></i><i></i><i></i><span class="sr">${esc(r.confidence)}</span></span>` +
-      `</button>` +
-      (isOpen ? `<div class="detail">${renderDetail(r)}</div>` : "") +
-      `</div>`);
-  }).join("");
+      ? [h("span", { class: "chip" }, cves[0]),
+         cves.length > 1 && h("span", { class: "chip chip-more" }, `+${cves.length - 1}`)]
+      : [cveText && h("span", { class: "chip" }, cveText)];
+    return h("div", { class: `row${isOpen ? " is-open" : ""}`, "data-key": key },
+      h("button", { class: "row-head", "data-idx": i, "aria-expanded": isOpen },
+        h("span", { class: `sev sev-${sev || "none"}` }, sev ? severityLabel(sev) : "\u2014"),
+        h("span", { class: "name-cell" },
+          h("span", { class: "name", title: r.component }, r.component),
+          (r.origins || []).includes("burp") && h("span", { class: "src", title: "Also found by Burp" }, "Burp")),
+        h("span", { class: `ver${r.version ? "" : " ver-none"}` }, r.version || "no version"),
+        h("span", { class: "cves", title: cveText }, chips),
+        h("span", { class: `conf conf-${r.confidence}`, title: `Confidence: ${r.confidence}` },
+          h("i"), h("i"), h("i"), h("span", { class: "sr" }, String(r.confidence)))),
+      isOpen && h("div", { class: "detail" }, renderDetail(r)));
+  }));
 
   for (const btn of list.querySelectorAll(".row-head")) {
     btn.addEventListener("click", () => {
@@ -196,24 +192,24 @@ function render() {
 function emptyState() {
   const sc = state.scope || {};
   if (sc.on && sc.inScope === false) {
-    return `<div class="state"><strong>Outside your scope</strong>` +
-      `${sc.source === "burp" ? "Burp's Target › Scope" : "Your scope list"} does not include this page, ` +
-      `so jsinv does not scan it or send it requests` +
-      `${sc.hidden ? `. ${sc.hidden} earlier finding${sc.hidden === 1 ? " is" : "s are"} hidden, not deleted` : ""}. ` +
-      `<button id="scopeOff" class="link-btn">Untick In-scope only and scan this page</button></div>`;
+    const off = h("button", { id: "scopeOff", class: "link-btn" }, "Untick In-scope only and scan this page");
+    off.addEventListener("click", () => setScopeOnly(false, true));
+    return stateBox("Outside your scope",
+      `${sc.source === "burp" ? "Burp's Target \u203a Scope" : "Your scope list"} does not include this page, ` +
+      "so jsinv does not scan it or send it requests" +
+      `${sc.hidden ? `. ${sc.hidden} earlier finding${sc.hidden === 1 ? " is" : "s are"} hidden, not deleted` : ""}. `,
+      off);
   }
   if (!/^https?:/.test(state.origin || "")) {
-    return `<div class="state"><strong>No page to scan</strong>` +
-      `Open the application you are testing, then reopen this panel.</div>`;
+    return stateBox("No page to scan", "Open the application you are testing, then reopen this panel.");
   }
   if (state.assets.length) {
-    return `<div class="state"><strong>No components identified</strong>` +
-      `${state.assets.length} files were analysed but nothing matched. ` +
-      `Try Deep scan, or run the CLI with <code>--grep</code> to see what the files contain.</div>`;
+    return stateBox("No components identified",
+      `${state.assets.length} files were analysed but nothing matched. Try Deep scan, or run the CLI with `,
+      h("code", {}, "--grep"), " to see what the files contain.");
   }
-  return `<div class="state"><strong>Nothing scanned yet</strong>` +
-    `Reload the page with this panel closed, then reopen it. ` +
-    `Press Scan to force a fresh sweep.</div>`;
+  return stateBox("Nothing scanned yet",
+    "Reload the page with this panel closed, then reopen it. Press Scan to force a fresh sweep.");
 }
 
 function renderStatus() {
@@ -392,14 +388,12 @@ async function refresh() {
     backgroundDead = true;
     renderStatus();
     $("triage").hidden = true;
-    $("list").innerHTML =
-      '<div class="state"><strong>The extension background is not responding</strong>' +
-      'Nothing can be scanned until it starts. Open the browser\'s extension ' +
-      'console and look for a load error, then reload the extension. ' +
+    $("list").replaceChildren(stateBox("The extension background is not responding",
+      "Nothing can be scanned until it starts. Open the browser's extension " +
+      "console and look for a load error, then reload the extension. " +
       (ENGINE === "firefox"
-        ? 'In Firefox: about:debugging &rarr; This Firefox &rarr; Inspect.'
-        : 'In Chromium: chrome://extensions &rarr; Service worker.') +
-      '</div>';
+        ? "In Firefox: about:debugging \u2192 This Firefox \u2192 Inspect."
+        : "In Chromium: chrome://extensions \u2192 Service worker.")));
     return;
   }
   backgroundDead = false;
@@ -421,13 +415,9 @@ async function maybeWarnHostAccess() {
   const ok = await hasHostAccess();
   if (ok) return;
   hostWarned = true;
-  const bar = document.createElement("div");
-  bar.className = "state";
-  bar.innerHTML =
-    "<strong>Host access has not been granted</strong>" +
+  $("list").prepend(stateBox("Host access has not been granted",
     "This browser treats site access as opt-in, so page assets cannot be " +
-    "fetched. Open Settings and press Grant site access.";
-  $("list").prepend(bar);
+    "fetched. Open Settings and press Grant site access."));
 }
 
 async function init() {
@@ -442,7 +432,7 @@ async function init() {
   tabId = tab && tab.id;
   state.origin = tab && tab.url && /^https?:/.test(tab.url) ? new URL(tab.url).origin : "";
   if (tabId == null) {
-    $("list").innerHTML = emptyState();
+    $("list").replaceChildren(emptyState());
     return;
   }
   await refresh();
