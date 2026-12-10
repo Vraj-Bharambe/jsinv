@@ -62,6 +62,13 @@ Permissions:
 - `downloads`: CSV and Markdown report export.
 - `alarms`: the optional Burp sync, once a minute.
 
+Content security policy: the manifest sets `extension_pages` to
+`script-src 'self'; object-src 'self'`. That is Firefox's MV3 default without
+`upgrade-insecure-requests`: with it, Firefox rewrites the background's `http://`
+requests to `https://`, and the add-on cannot read the scripts of the plain-HTTP
+sites it is used to test (often internal applications). Scripts are still limited
+to the add-on's own files.
+
 Known linter warning: `KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION`. The add-on
 is desktop-only (no `gecko_android`), and `strict_min_version` is 140, where
 desktop supports `data_collection_permissions`.
