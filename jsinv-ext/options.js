@@ -50,7 +50,7 @@ function progressBar(show) {
     el = document.createElement("div");
     el.id = "dbprogress";
     el.className = "progress";
-    el.innerHTML = "<span></span>";
+    el.append(document.createElement("span"));
     $("dbmsg").parentNode.insertBefore(el, $("dbmsg"));
   }
   el.style.display = show ? "block" : "none";

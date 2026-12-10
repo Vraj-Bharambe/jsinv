@@ -68,8 +68,10 @@ function buildFixture() {
     // runtime-only values: these exist in no file, which is the whole point
     'window.litHtmlVersions=["2.8.0"];' +
     'window.Hammer={VERSION:"2.0.8"};' +
-    // only retire.js's in-page read finds this one (jsinv's own probe reads window.tinymce)
+    // TinyMCE 4 exposes window.tinyMCE (capital MCE); jsinvTestLib is known only to the
+    // retire.js database below, read as a property path
     'window.tinyMCE={majorVersion:"4",minorVersion:"0.20"};' +
+    'window.jsinvTestLib={VERSION:"1.2.3"};' +
     'window.jQuery={fn:{jquery:"1.12.4"}};' +
     'window.moment={version:"2.24.0"};' +
     '</script></body></html>');
@@ -337,18 +339,22 @@ check("no scope set: rows shown, marked unknown", () => noneInv.rows.length === 
 await setScope({ scopeOnly: false });
 
 console.log("\nretire.js in-page reads");
-// retire.js database with an in-page read ("func"); the collector evaluates it without eval
+// retire.js database with an in-page read ("func"); the collector reads it as a path
 await probe.evaluate(async (id) => {
   await chrome.runtime.sendMessage({ type: "loadDb", kind: "retire", payload: {
     tinyMCE: { extractors: { func: ["tinyMCE.majorVersion + '.'+ tinyMCE.minorVersion"] },
-      vulnerabilities: [{ below: "4.2.4", severity: "medium", identifiers: { CVE: ["CVE-TEST-TINYMCE"], summary: "test" } }] } } });
+      vulnerabilities: [{ below: "4.2.4", severity: "medium", identifiers: { CVE: ["CVE-TEST-TINYMCE"], summary: "test" } }] },
+    jsinvtestlib: { extractors: { func: ["jsinvTestLib.VERSION"] },
+      vulnerabilities: [{ below: "2.0.0", severity: "high", identifiers: { CVE: ["CVE-TEST-DBREAD"], summary: "test" } }] } } });
   await chrome.runtime.sendMessage({ type: "rescan", tabId: id });
 }, tab);
 await page.waitForTimeout(3000);
 const inv4 = await probe.evaluate(async (id) =>
   await chrome.runtime.sendMessage({ type: "getInventory", tabId: id }), tab);
-check("retire.js in-page read finds TinyMCE 4.0.20 with its CVE", () =>
+check("TinyMCE 4.0.20 (window.tinyMCE) found with its retire.js CVE", () =>
   inv4.rows.some((r) => /tinymce/i.test(r.component) && r.version === "4.0.20" && r.vulns.some((v) => v.cve === "CVE-TEST-TINYMCE")));
+check("a library known only to the database is read by its property path", () =>
+  inv4.rows.some((r) => /jsinvtestlib/i.test(r.component) && r.version === "1.2.3" && r.vulns.some((v) => v.cve === "CVE-TEST-DBREAD")));
 
 const popup = await ctx.newPage();
 const popupErrors = [];
