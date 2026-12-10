@@ -32,13 +32,15 @@ Design rules learned the hard way, do not regress them:
       any change, in both the CLI (--selftest) and the extension (Self-test).
 """
 
+import hashlib
 import io
 import json
 import math
 import re
 import sys
+from functools import cmp_to_key
 
-__version__ = "2.3.4"
+__version__ = "3.0.0-beta.2"
 
 # --------------------------------------------------------------------------- py2/3
 try:
@@ -77,6 +79,26 @@ SIGNATURES = [
     ("jQuery Migrate",      r'jQuery Migrate\s*[-@]?\s*v?([0-9][\w.\-]*)'),
     ("jQuery Validate",     r'jQuery Validation Plugin\s*[-v]*\s*([0-9][\w.\-]*)'),
     ("jQuery File Upload",  r'jQuery File Upload Plugin[\s\S]{0,40}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    # --- minified production code --------------------------------------
+    # A build that strips license comments leaves no banner. These match the code
+    # itself, as retire.js's AST queries do. Group "v" is the version; group "ref"
+    # is a minified variable holding it, resolved to its nearest earlier
+    # 'name="x.y.z"' (retire's "$$" resolution).
+    ("jQuery",              r'\.fn\s*=\s*[\w$]+\.prototype\s*=\s*\{\s*jquery\s*:\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("jQuery UI",           r'\.extend\(\s*[\w$]+\.ui\s*,\s*\{\s*version\s*:\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("jQuery UI",           r'[\w$]+\.ui\.version\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("jQuery UI",           r'[\w$]+\.ui\s*=\s*\{\s*version\s*:\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("Ember.js",            r'["\']ember/version["\'][^{]{0,80}\{[^}]{0,40}?\.default\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("Dojo",                r'\.version\s*=\s*\{\s*major\s*:\s*([0-9]+)\s*,\s*minor\s*:\s*([0-9]+)\s*,\s*patch\s*:\s*([0-9]+)\s*,\s*flag\s*:'),
+    ("Handlebars.js",       r'\b([\w$]+)\.HandlebarsEnvironment\s*=\s*[\w$]+\s*;[\s\S]{0,400}?\b\1\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("DOMPurify",           r'\b([\w$]+)\.version\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']\s*[,;]\s*\1\.removed\s*='),
+    ("Axios",               r'\b([\w$]+)\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*,[\s\S]{0,200}?\b\1\.AxiosError\s*='),
+    ("Axios",               r'\baxios\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("Lodash",              r'\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*[,;][\s\S]{0,200}?["\']bind["\',\s]+bindKey'),
+    ("ua-parser-js",        r'\b([\w$]+)\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*[,;]\s*\1\.BROWSER\s*='),
+    ("highlight.js",        r'\.safeMode\s*=[\s\S]{0,300}?\.versionString\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("zrender",             r'\b([\w$]+)\.showDebugDirtyRect\s*=[\s\S]{0,3000}?\b\1\.version\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("CKEditor 5",          r'\.CKEDITOR_VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
     # --- frameworks --------------------------------------------------------
     ("Bootstrap",           r'Bootstrap\s+v([0-9][\w.\-]*)'),
     ("AngularJS",           r'full\s*:\s*["\']([0-9]+\.[0-9]+\.[0-9]+[\w.\-]*)["\'][^}]{0,80}(?:major|codeName)'),
@@ -266,6 +288,19 @@ RE_NG_VERSION = re.compile(r'\bng-version\s*=\s*["\']([0-9][^"\']*)', re.I)
 VER_SUFFIX_JUNK = re.compile(
     r'[.\-_](?:min|slim|dev|prod|esm|umd|cjs|js|css|map|pack|bundle|module)$', re.I)
 
+def resolve_ref(text, ref, before):
+    """Version held in a minified variable: the nearest earlier 'ref = "x.y"'.
+    shortcut: nearest assignment, not scope-aware; a reused short name in another
+    scope can point at the wrong string, so the value must still look like a version."""
+    if not ref:
+        return ""
+    rx = re.compile(r'(?:^|[^\w$.])' + re.escape(ref) + r'\s*=\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\']')
+    last = None
+    for m in rx.finditer(text, max(0, before - 400000), before):
+        last = m
+    return last.group(1) if last else ""
+
+
 SIG_COMPILED = [(n, re.compile(p, re.I)) for n, p in SIGNATURES]
 MARKER_COMPILED = [(n, re.compile(p)) for n, p in MARKERS]
 PRESENCE_COMPILED = [(n, re.compile(p)) for n, p in PRESENCE]
@@ -337,12 +372,27 @@ def ver_key(v):
     return out
 
 
+_VER_PAD = (0, 0, "")
+
+
+def ver_cmp(a, b):
+    """-1, 0 or 1. A missing part counts as zero, so 2.0 == 2.0.0: a fix in
+    "2.0.0" covers a site on "2.0". The JavaScript and Java engines do the same."""
+    ka, kb = ver_key(a), ver_key(b)
+    for i in range(max(len(ka), len(kb))):
+        x = ka[i] if i < len(ka) else _VER_PAD
+        y = kb[i] if i < len(kb) else _VER_PAD
+        if x != y:
+            return -1 if x < y else 1
+    return 0
+
+
 def ver_lt(a, b):
-    return ver_key(a) < ver_key(b)
+    return ver_cmp(a, b) < 0
 
 
 def ver_ge(a, b):
-    return ver_key(a) >= ver_key(b)
+    return ver_cmp(a, b) >= 0
 
 
 def line_col(text, pos):
@@ -387,9 +437,15 @@ def detect(text, path, do_presence=True, scan_limit=None):
     # taking only the first hid the vulnerable one entirely (R1).
     for name, rx in SIG_COMPILED:
         vers_seen = set()
+        named = "v" in rx.groupindex
         for m in rx.finditer(text):
-            groups = [g for g in m.groups() if g]
-            ver = ".".join(groups) if len(groups) > 1 else (groups[0] if groups else "")
+            if named:
+                ver = m.group("v") or resolve_ref(text, m.group("ref"), m.start())
+                if not ver:
+                    continue
+            else:
+                groups = [g for g in m.groups() if g]
+                ver = ".".join(groups) if len(groups) > 1 else (groups[0] if groups else "")
             if ver in vers_seen:
                 continue
             vers_seen.add(ver)
@@ -824,6 +880,8 @@ class RetireDB(object):
     """retire.js signature repository: extra signatures plus CVE mapping."""
 
     VER_TOKEN = u"§§version§§"
+    # filecontentreplace: "/regex/$1.$2/" builds the version from several groups.
+    RE_REPLACE = re.compile(r'^/(.*[^\\])/([^/]+)/$', re.S)
 
     def __init__(self, path):
         f = io.open(path, "r", encoding="utf-8", errors="replace")
@@ -833,7 +891,7 @@ class RetireDB(object):
             f.close()
         self.path = path
         self.data = dict((k, v) for k, v in raw.items() if not k.startswith("-"))
-        self.filecontent, self.filename, self.uri = [], [], []
+        self.filecontent, self.filename, self.uri, self.replace = [], [], [], []
         self.hashes, self.index = {}, {}
         for name in self.data:
             entry = self.data[name]
@@ -852,6 +910,11 @@ class RetireDB(object):
                 c = self._compile(pat)
                 if c:
                     self.uri.append((name, c))
+            for spec in ex.get("filecontentreplace", []) or []:
+                m = self.RE_REPLACE.match(spec)
+                c = self._compile(m.group(1)) if m else None
+                if c:
+                    self.replace.append((name, c, m.group(2)))
             for h in (ex.get("hashes", {}) or {}):
                 self.hashes[h.lower()] = (name, ex["hashes"][h])
 
@@ -859,8 +922,9 @@ class RetireDB(object):
     def _variants(name):
         n = name.strip().lower()
         out = set([n])
-        for cand in (n.replace(".js", ""), n.replace(" ", "-"), n.replace(" ", ""),
-                     n.replace("-", ""), n.replace("_", "-")):
+        # retire.js drops the dot in ".js": Prototype.js is "prototypejs" there.
+        for cand in (n.replace(".js", ""), n.replace(".js", "js"), n.replace(" ", "-"),
+                     n.replace(" ", ""), n.replace("-", ""), n.replace("_", "-")):
             if cand:
                 out.add(cand)
         return out
@@ -902,6 +966,11 @@ class RetireDB(object):
 
     def scan(self, url, body, sha1=None):
         out = []
+        if sha1 is None and body and self.hashes:
+            try:
+                sha1 = hashlib.sha1(body.encode("utf-8")).hexdigest()
+            except Exception:
+                sha1 = None
         if sha1 and sha1.lower() in self.hashes:
             name, ver = self.hashes[sha1.lower()]
             out.append(finding(name, ver, url, 1, 1, "sha1=" + sha1, "retire:hash", "high"))
@@ -913,6 +982,13 @@ class RetireDB(object):
                     ln, col = line_col(body, m.start())
                     out.append(finding(name, ver, url, ln, col, snippet(body, m.start()),
                                        "retire:content", "high" if ver else "medium"))
+            for name, rx, tmpl in self.replace:
+                m = rx.search(body)
+                if m:
+                    ver = re.sub(r"\$(\d)", lambda g: m.group(int(g.group(1))) or "", tmpl)
+                    ln, col = line_col(body, m.start())
+                    out.append(finding(name, ver, url, ln, col, snippet(body, m.start()),
+                                       "retire:content", "high"))
         base = (url or "").split("?")[0].rsplit("/", 1)[-1]
         for name, rx in self.filename:
             m = rx.search(base)
@@ -1122,7 +1198,7 @@ class OsvDB(object):
             if introduced in (None, "0") or ver_ge(version, introduced):
                 if fixed and ver_ge(version, fixed):
                     continue
-                if last_affected and ver_key(version) > ver_key(last_affected):
+                if last_affected and ver_cmp(version, last_affected) > 0:
                     continue
                 return True
         return False
@@ -1258,13 +1334,13 @@ class SnykDB(object):
                 op, ref = m.group(1) or "=", m.group(2)
                 if op == "<" and not ver_lt(version, ref):
                     ok = False
-                elif op == "<=" and ver_key(version) > ver_key(ref):
+                elif op == "<=" and ver_cmp(version, ref) > 0:
                     ok = False
-                elif op == ">" and not ver_key(version) > ver_key(ref):
+                elif op == ">" and not ver_cmp(version, ref) > 0:
                     ok = False
                 elif op == ">=" and not ver_ge(version, ref):
                     ok = False
-                elif op == "=" and ver_key(version) != ver_key(ref):
+                elif op == "=" and ver_cmp(version, ref) != 0:
                     ok = False
                 if not ok:
                     break
@@ -1285,7 +1361,7 @@ class SnykDB(object):
             fixed = v.get("fixedIn") or []
             out.append(make_vuln(v.get("severity"), ", ".join(cves),
                                  v.get("title") or v.get("description") or "",
-                                 below=(sorted(fixed, key=ver_key)[0] if fixed else ""),
+                                 below=(sorted(fixed, key=cmp_to_key(ver_cmp))[0] if fixed else ""),
                                  info=(v.get("url") or ""), source="snyk",
                                  vuln_id=v.get("id") or "",
                                  cvss_score=v.get("cvssScore")))
@@ -1753,6 +1829,21 @@ SELFTEST = [
     ("angular attr", '<body ng-version="15.2.9">', "text", [("Angular", "15.2.9")], []),
     ("moment", 'hooks.version="2.24.0";', "text", [("Moment.js", "2.24.0")], []),
     ("dompurify", 'DOMPurify.version="2.0.7";', "text", [("DOMPurify", "2.0.7")], []),
+    # production builds with license comments stripped (excerpts of real cdnjs files
+    # after terser); retire.js finds these with AST queries
+    ("min: jQuery via variable", 'var b="3.4.1",w=function(e,t){return new w.fn.init(e,t)};w.fn=w.prototype={jquery:b,constructor:w}', "text", [("jQuery", "3.4.1")], []),
+    ("min: jQuery UI", 't.ui=t.ui||{},t.extend(t.ui,{version:"1.11.4",keyCode:{BACKSPACE:8}})', "text", [("jQuery UI", "1.11.4")], []),
+    ("min: Ember module", 'e("ember/version",["exports"],function(e){e.default="3.2.1"})', "text", [("Ember.js", "3.2.1")], []),
+    ("min: Dojo", 'c.version={major:1,minor:8,patch:5,flag:"",revision:NaN}', "text", [("Dojo", "1.8.5")], []),
+    ("min: Handlebars", 'e.HandlebarsEnvironment=s;var n=r(5),a=i(r(6));e.VERSION="4.0.13";e.COMPILER_REVISION=7', "text", [("Handlebars.js", "4.0.13")], []),
+    ("min: DOMPurify", 'if(o.version="2.3.8",o.removed=[],!n||!n.document)return o', "text", [("DOMPurify", "2.3.8")], []),
+    ("min: Axios via variable", 'var Ht="1.19.0",Wt=je.isFunction;dn.Axios=cn,dn.VERSION=Ht,dn.toFormData=Xe,dn.AxiosError=He', "text", [("Axios", "1.19.0")], []),
+    ("min: Lodash via variable", 'var w,b="3.10.0",x=1;Nn.sample=Yr,Nn.VERSION=b,Pn("bind bindKey curry".split(" "),f)', "text", [("Lodash", "3.10.0")], []),
+    ("min: ua-parser-js", 'return this},Gi.VERSION="2.0.9",Gi.BROWSER=_i([h,g,k,m])', "text", [("ua-parser-js", "2.0.9")], []),
+    ("min: highlight.js", 'e.debugMode=()=>{o=!1},e.safeMode=()=>{o=!0},e.versionString="10.4.0";', "text", [("highlight.js", "10.4.0")], []),
+    ("min: zrender", 't.showDebugDirtyRect=function(t,e){return e},t.util=$,t.version="5.2.0"', "text", [("zrender", "5.2.0")], []),
+    ("min: CKEditor 5 via variable", 'const i="34.0.0",r=i,n=window;if(n.CKEDITOR_VERSION)throw 1;n.CKEDITOR_VERSION=i', "text", [("CKEditor 5", "34.0.0")], []),
+    ("min: variable takes the nearest earlier value", 'var b="1.0.0";function f(){var b="3.5.0",w=1;w.fn=w.prototype={jquery:b}}', "text", [("jQuery", "3.5.0")], [("jQuery", "1.0.0")]),
     ("handlebars", 'Handlebars.VERSION="4.0.11";', "text", [("Handlebars.js", "4.0.11")], []),
     ("bootstrap banner", '/*! Bootstrap v4.3.1 (https://getbootstrap.com/) */', "text",
      [("Bootstrap", "4.3.1")], []),

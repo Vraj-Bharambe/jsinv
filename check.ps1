@@ -79,6 +79,9 @@ Step "2. Generated rules are in sync with the core"
 # the generated file or forgot to rebuild after touching jsinv_core.py.
 $before = Join-Path $env:TEMP "jsinv-rules-before.js"
 Copy-Item "jsinv-ext\rules.js" $before -Force
+$jsonPath = "burp\src\main\resources\jsinv\rules.json"
+$beforeJson = Join-Path $env:TEMP "jsinv-rules-before.json"
+Copy-Item $jsonPath $beforeJson -Force
 $genOut = & $py gen_js_rules.py 2>&1
 $genCode = $LASTEXITCODE
 if ($genCode -ne 0) {
@@ -89,10 +92,11 @@ if ($genCode -ne 0) {
     # would quietly normalise away.
     $hashBefore = (Get-FileHash $before -Algorithm SHA256).Hash
     $hashAfter = (Get-FileHash "jsinv-ext\rules.js" -Algorithm SHA256).Hash
-    if ($hashBefore -eq $hashAfter) {
-        Ok "rules.js matches jsinv_core.py"
+    $jsonSame = (Get-FileHash $beforeJson -Algorithm SHA256).Hash -eq (Get-FileHash $jsonPath -Algorithm SHA256).Hash
+    if ($hashBefore -eq $hashAfter -and $jsonSame) {
+        Ok "rules.js and rules.json match jsinv_core.py"
     } else {
-        Bad "rules.js was STALE - it has now been regenerated; review and commit it"
+        Bad "rules.js or rules.json was STALE - regenerated now; review and commit them"
         $diff = Compare-Object (Get-Content $before) (Get-Content "jsinv-ext\rules.js")
         ShowTail $diff 10
     }
@@ -138,7 +142,25 @@ if ($buildCode -eq 0) {
     ShowTail $buildOut 25
 }
 
-Step "6. Python syntax (all targets, including the Jython extension)"
+Step "6. Montoya Burp extension (Java)"
+# Built first: the parity tests below compare its engine with Python and JavaScript.
+if ((Get-Command gradle -ErrorAction SilentlyContinue) -and (Get-Command java -ErrorAction SilentlyContinue)) {
+    Push-Location burp
+    $javaOut = & gradle --no-daemon -q jar selftest fakeBurpTest 2>&1
+    $javaCode = $LASTEXITCODE
+    Pop-Location
+    if ($javaCode -eq 0) {
+        Ok "jar built; $($javaOut | Select-String -Pattern 'java engine' | Select-Object -Last 1)"
+        Ok "simulated Burp: $($javaOut | Select-Object -Last 1)"
+    } else {
+        Bad "Montoya extension"
+        ShowTail $javaOut 30
+    }
+} else {
+    Write-Host "   skip Java 17+ and Gradle not installed: the parity tests below skip Java" -ForegroundColor Yellow
+}
+
+Step "7. Python syntax (all targets, including the Jython extension)"
 $pycOut = & $py -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py 2>&1
 $pycCode = $LASTEXITCODE
 if ($pycCode -eq 0) {
@@ -179,14 +201,35 @@ if ($LASTEXITCODE -eq 0) {
 $env:JSINV_PY = $py
 $osvOut = & node "tests\osv-parity.mjs" 2>&1
 if ($LASTEXITCODE -eq 0) {
-    Ok "OSV matching, python vs extension: $($osvOut | Select-Object -Last 1)"
+    Ok "OSV matching, all engines: $($osvOut | Select-Object -Last 1)"
 } else {
     Bad "OSV parity"
     ShowTail $osvOut 20
 }
+$funcsOut = & node "tests\collector-funcs.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "retire.js in-page reads, without eval: $($funcsOut | Select-Object -Last 1)"
+} else {
+    Bad "retire.js in-page reads"
+    ShowTail $funcsOut 20
+}
+$scopeOut = & node "tests\scope-test.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "browser In-scope only rules: $($scopeOut | Select-Object -Last 1)"
+} else {
+    Bad "scope rules"
+    ShowTail $scopeOut 20
+}
+$parityOut = & node "tests\engine-parity.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "detection parity: $($parityOut | Select-Object -Last 1)"
+} else {
+    Bad "detection parity"
+    ShowTail $parityOut 30
+}
 Remove-Item -Recurse -Force "__pycache__" -ErrorAction SilentlyContinue
 
-Step "7. JavaScript parses"
+Step "8. JavaScript parses"
 $parseOut = & node "tests\parse-check.mjs" 2>&1
 $parseCode = $LASTEXITCODE
 if ($parseCode -eq 0) {
@@ -197,7 +240,7 @@ if ($parseCode -eq 0) {
 }
 
 if (-not $Quick) {
-    Step "8. Browser end-to-end (Chromium)"
+    Step "9. Browser end-to-end (Chromium)"
     # No xvfb needed on Windows: Chromium runs headed natively.
     & node -e "require('playwright')" 2>$null
     $hasPlaywright = ($LASTEXITCODE -eq 0)

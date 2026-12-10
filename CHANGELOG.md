@@ -2,6 +2,88 @@
 
 Notable changes per release, newest first.
 
+## [3.0.0-beta.2]
+
+### Fixed
+- **Minified production code: jsinv now finds everything retire.js finds, and more.**
+  Builds strip license banners, and the version then sits in code such as
+  `var b="3.4.1";w.fn=w.prototype={jquery:b}`. Measured on 200 vulnerable files of 56
+  libraries from cdnjs, minified with terser (no comments) and also wrapped as a
+  webpack chunk: retire.js `--deep` found 87, jsinv 56 before and 89 now, with none
+  that retire.js finds and jsinv misses. Unminified: retire.js 148, jsinv 155. New
+  rules cover jQuery, jQuery UI, Ember, Dojo, Handlebars, DOMPurify, Axios, Lodash,
+  ua-parser-js, highlight.js, zrender and CKEditor 5, matching code structure the
+  way retire.js's AST queries do. A rule can name the version's variable
+  (`(?P<ref>...)`), resolved to its nearest earlier `name="x.y.z"`.
+- **retire.js extractors jsinv skipped:** `filecontentreplace` (TinyMCE, Dojo,
+  three.js, jQuery) in all engines; file SHA-1 `hashes` in the browser and Burp
+  (the CLI had them).
+- **Browser: retire.js's in-page version reads** (`func`, 49 expressions) are taken
+  from the loaded database and evaluated without `eval`, so they work under a strict
+  CSP and cannot run page functions. `tests/collector-funcs.mjs`.
+- **Burp (Java): a retire.js pattern no longer kills the scan of a large file.**
+  easyXDM's `(?:.|\r|\n)+` overflowed Java's regex stack and the file's whole
+  retire.js scan was lost; it is rewritten to the equivalent `[\s\S]+`, and one
+  failing pattern now only skips itself.
+- **Prototype.js, Alpine.js, Next.js and three.js now get their retire.js CVEs.**
+  retire.js names them without the dot (`prototypejs`), so the lookup missed and the
+  library showed with no advisories, in every engine. Names ending in `.js` now also
+  match the dotless form. `tests/engine-parity.mjs` checks all four in Python,
+  JavaScript and Java, and that Angular is still not matched to AngularJS.
+
+### Added
+- **Browser: In-scope only** (Scan menu, and Settings). Pages outside the engagement
+  scope are not scanned and are sent no request; findings already collected for them
+  are hidden, not deleted, until it is unticked. Scope is Burp's own Target › Scope
+  when Burp sync is on, otherwise a host list in Settings (`acme.tld`, `*.client.tld`,
+  `host:8443`). It is judged on the page, so a CDN library an in-scope page loads still
+  counts. `tests/scope-test.mjs` covers Burp's simple and advanced rules; the browser
+  end-to-end test drives it in Chromium.
+- **Both Burp extensions send their Target › Scope with the sync payload.**
+- **Firefox: a signed, permanent install.** With addons.mozilla.org API keys stored as
+  repository secrets, the release workflow signs the Firefox build (unlisted: nothing is
+  published on AMO) and attaches `jsinv-firefox-signed.xpi`. The Firefox manifest
+  declares `data_collection_permissions: none`, which Mozilla requires of new add-ons.
+
+## [3.0.0-beta.1]
+
+A public beta: published as a GitHub pre-release. 2.3.x stays the stable line.
+The plan for the rest of 3.0 is in the roadmap document linked from the release.
+
+### Added
+- **Burp extension on the Montoya API (Java), `jsinv-montoya.jar`.** It does what the
+  Jython extension does, with no Jython to install: passive capture, Proxy history and
+  Site map import, the active scan with its logout and delete guard, one-click
+  retire.js and OSV updates, Burp issues, In-scope only, browser sync, CSV and
+  Markdown export, Self-test and Diagnostics. Analysis runs on worker threads; the
+  proxy handler only queues responses, and drops the oldest waiting one rather than
+  slow Burp down. Messages are kept as temp-file copies, as PortSwigger asks.
+  The Jython extension still ships during the beta.
+- **One detection engine in three languages, held identical by tests.**
+  `gen_js_rules.py` now also writes `burp/src/main/resources/jsinv/rules.json`, which
+  the Java engine loads. `tests/engine-parity.mjs` runs Python, JavaScript and Java on
+  the same inputs and fails on any difference in component, version, line, column or
+  evidence; `tests/osv-parity.mjs` and `tests/sync_server_test.py` now cover Java too.
+- **The Burp extension is tested without Burp.** `burp/src/test/java/jsinv/FakeBurp.java`
+  stands in for the Montoya API, so CI runs the real handler, queue, issues, scope
+  filter, active scan, sync server and unload (`gradle fakeBurpTest`, 23 checks).
+
+### Fixed
+- **Browser extension: an OSV advisory ending at 2.29.9 no longer matches 2.29.10.**
+  Versions were compared as text there, so "10" sorted below "9". Snyk ranges and the
+  "fixed in" version had the same flaw.
+- **One rule for comparing versions, everywhere.** A missing part now counts as zero,
+  so a site on 2.0 counts as fixed by an advisory that says 2.0.0. Python treated
+  2.0 as older than 2.0.0 and reported it as still vulnerable; JavaScript already
+  padded. Version numbers too long for a JavaScript number are now compared exactly.
+
+### Changed
+- Version `3.0.0-beta.1`. Browsers accept only numbers, so the extension manifests
+  carry `3.0.0.1`; Chromium shows the full name.
+- CI and releases build the jar with Java 21 and Gradle; the release attaches it, and
+  a tag with a suffix is published as a pre-release.
+
+
 ## [2.3.4]
 
 ### Fixed

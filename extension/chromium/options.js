@@ -161,7 +161,7 @@ for (const btn of document.querySelectorAll("button.clear")) {
 }
 
 // ---------------------------------------------------------------- settings
-const BOOLS = ["autoScan", "fetchMaps", "probeManifests", "sameOriginOnly", "autoDb"];
+const BOOLS = ["autoScan", "fetchMaps", "probeManifests", "sameOriginOnly", "autoDb", "scopeOnly"];
 
 async function loadSettings() {
   const resp = await api.runtime.sendMessage({ type: "getSettings" });
@@ -169,6 +169,7 @@ async function loadSettings() {
   for (const k of BOOLS) $(k).checked = !!resp.settings[k];
   $("scanLimit").value = resp.settings.scanLimit;
   $("allowHosts").value = resp.settings.allowHosts || "";
+  $("scopeHosts").value = resp.settings.scopeHosts || "";
 }
 
 async function saveSettings() {
@@ -177,6 +178,7 @@ async function saveSettings() {
   const n = parseInt($("scanLimit").value, 10);
   if (!Number.isNaN(n) && n >= 100_000) settings.scanLimit = n;
   settings.allowHosts = $("allowHosts").value.trim();
+  settings.scopeHosts = $("scopeHosts").value.trim();
   const resp = await api.runtime.sendMessage({ type: "setSettings", settings });
   say($("setmsg"), resp && resp.ok ? "Saved." : "Could not save.", !(resp && resp.ok));
   setTimeout(() => say($("setmsg"), ""), 2500);
@@ -185,6 +187,7 @@ async function saveSettings() {
 for (const k of BOOLS) $(k).addEventListener("change", saveSettings);
 $("scanLimit").addEventListener("change", saveSettings);
 $("allowHosts").addEventListener("change", saveSettings);
+$("scopeHosts").addEventListener("change", saveSettings);
 
 // ---------------------------------------------------------------- engine
 // Firefox MV3 host permissions are opt-in and must be requested from a click.

@@ -24,6 +24,61 @@
   const isVer = (v) => /^\d+(\.\d+){0,3}([-+][\w.]+)?$/.test(String(v == null ? "" : v));
   const str = (v) => (typeof v === "string" || typeof v === "number") ? String(v) : "";
 
+  // retire.js's "func" extractors are JS expressions it runs with eval. eval is
+  // blocked by most CSPs and would run whatever the database says, so this reads
+  // them instead: globals, property paths, [index], ||, &&, + and ?:, plus a few
+  // read-only calls. Anything else (require(), new X(), calling page functions
+  // other than these) yields undefined.
+  const CALLS = new Set(["toString", "split", "getAttribute", "querySelector"]);
+  function evalRead(src) {
+    const toks = src.match(/\s*(\|\||&&|[.()[\]?:+,]|'[^']*'|"[^"]*"|\d+(?:\.\d+)?|[A-Za-z_$][\w$]*|\S)/g) || [];
+    let i = 0;
+    const peek = () => (toks[i] || "").trim(), next = () => (toks[i++] || "").trim();
+    const expect = (t) => { if (next() !== t) throw new Error("expected " + t); };
+    const NONE = {};
+    const val = (v) => (v === NONE ? undefined : v);
+    function primary() {
+      const t = next();
+      if (t === "(") { const v = ternary(); expect(")"); return v; }
+      if (/^['"]/.test(t)) return t.slice(1, -1);
+      if (/^\d/.test(t)) return Number(t);
+      if (t === "new") throw new Error("new");
+      if (t === "undefined") return undefined;
+      if (t === "window") return window;
+      if (t === "document") return document;
+      if (/^[A-Za-z_$]/.test(t)) return t in window ? window[t] : undefined;
+      throw new Error("token " + t);
+    }
+    function postfix() {
+      let v = primary(), owner = null, key = null;
+      for (;;) {
+        const t = peek();
+        if (t === ".") { next(); owner = v; key = next(); v = v == null ? undefined : v[key]; }
+        else if (t === "[") { next(); const k = ternary(); expect("]"); owner = v; key = k; v = v == null ? undefined : v[k]; }
+        else if (t === "(") {
+          next(); const args = [];
+          while (peek() !== ")") { args.push(ternary()); if (peek() === ",") next(); else break; }
+          expect(")");
+          v = owner != null && CALLS.has(key) && typeof v === "function" ? v.apply(owner, args) : undefined;
+          owner = key = null;
+        } else return v;
+      }
+    }
+    function add() { let v = postfix(); while (peek() === "+") { next(); v = v + postfix(); } return v; }
+    function and() { let v = add(); while (peek() === "&&") { next(); const r = add(); v = v && r; } return v; }
+    function or() { let v = and(); while (peek() === "||") { next(); const r = and(); v = v || r; } return v; }
+    function ternary() {
+      const c = or();
+      if (peek() !== "?") return c;
+      next(); const a = ternary(); expect(":"); const b = ternary();
+      return c ? a : b;
+    }
+    const v = val(ternary());
+    if (i < toks.length) throw new Error("trailing input");
+    return v;
+  }
+  let retireFuncs = [];
+
   function collect() {
     const out = {
       url: location.href, title: document.title,
@@ -105,6 +160,19 @@
         const v = str(fn());
         if (v) add(name, isVer(v) ? v : "", "window." + name);
       } catch { /* a throwing getter must not stop the sweep */ }
+    }
+
+    // ---- 1b. retire.js's in-page reads, from the loaded database --------
+    const norm = (n) => String(n).toLowerCase().replace(/[^a-z0-9]/g, "").replace(/js$/, "");
+    const have = new Set(out.components.map((c) => norm(c.name) + "@" + c.version));
+    for (const [name, exprs] of retireFuncs) {
+      for (const src of exprs) {
+        let v;
+        try { v = str(evalRead(src)); } catch { continue; }
+        if (!v || !isVer(v)) continue;
+        if (!have.has(norm(name) + "@" + v)) add(name, v, "retire.js read: " + src.slice(0, 80));
+        break;
+      }
     }
 
     // ---- 2. runtime version registries (Lit and friends) ----------------
@@ -212,7 +280,12 @@
 
   // Re-collect on demand (the panel's Scan step) and after SPA navigation.
   window.addEventListener("message", (ev) => {
-    if (ev.source === window && ev.data && ev.data.__jsinv && ev.data.kind === "rescan") send();
+    if (ev.source !== window || !ev.data || !ev.data.__jsinv) return;
+    if (ev.data.kind === "rescan") send();
+    if (ev.data.kind === "funcs" && Array.isArray(ev.data.funcs)) {
+      retireFuncs = ev.data.funcs.filter((f) => Array.isArray(f) && Array.isArray(f[1])).slice(0, 500);
+      send();
+    }
   });
   let lastHref = location.href;
   setInterval(() => {

@@ -61,6 +61,18 @@ const S = {
   VER_SUFFIX_JUNK: rx("VER_SUFFIX_JUNK"),
 };
 
+/** Version held in a minified variable: the nearest earlier `ref = "x.y"`.
+ *  shortcut: nearest assignment, not scope-aware (same as jsinv_core.resolve_ref). */
+function resolveRef(text, ref, before) {
+  if (!ref) return "";
+  const esc = ref.replace(/\$/g, "\\$");
+  const re = new RegExp(`(?:^|[^\\w$.])${esc}\\s*=\\s*["']([0-9]+\\.[0-9]+[\\w.\\-]*)["']`, "g");
+  const from = Math.max(0, before - 400000);
+  let last = "";
+  for (const m of allMatches(re, text.slice(from, before))) last = m[1];
+  return last;
+}
+
 /** Iterate all matches of a /g regex without leaking lastIndex. */
 function* allMatches(re, text) {
   re.lastIndex = 0;
@@ -108,13 +120,14 @@ export function cleanVersion(v) {
 /** Version comparison matching the core's ver_key(): numeric parts before text. */
 export function verKey(v) {
   return String(v || "").split(/[.\-+_]/).filter(Boolean).map((p) =>
-    /^\d+$/.test(p) ? [0, parseInt(p, 10), ""] : [1, 0, p.toLowerCase()]);
+    /^\d+$/.test(p) ? [0, BigInt(p), ""] : [1, 0n, p.toLowerCase()]);   // BigInt: as exact as Python's int
 }
 
-function cmpKey(a, b) {
+/** -1, 0 or 1; a missing part counts as zero (2.0 == 2.0.0), as core.ver_cmp. */
+export function verCmp(a, b) {
   const ka = verKey(a), kb = verKey(b);
   for (let i = 0; i < Math.max(ka.length, kb.length); i++) {
-    const x = ka[i] || [0, 0, ""], y = kb[i] || [0, 0, ""];
+    const x = ka[i] || [0, 0n, ""], y = kb[i] || [0, 0n, ""];
     for (let j = 0; j < 3; j++) {
       if (x[j] < y[j]) return -1;
       if (x[j] > y[j]) return 1;
@@ -122,8 +135,8 @@ function cmpKey(a, b) {
   }
   return 0;
 }
-export const verLt = (a, b) => cmpKey(a, b) < 0;
-export const verGe = (a, b) => cmpKey(a, b) >= 0;
+export const verLt = (a, b) => verCmp(a, b) < 0;
+export const verGe = (a, b) => verCmp(a, b) >= 0;
 
 export function lineCol(text, pos) {
   const line = (text.slice(0, pos).match(/\n/g) || []).length + 1;
@@ -268,8 +281,14 @@ export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_L
   for (const [name, re] of SIG_COMPILED) {
     const versSeen = new Set();
     for (const m of allMatches(re, text)) {
-      const groups = m.slice(1).filter(Boolean);
-      const ver = groups.length > 1 ? groups.join(".") : (groups[0] || "");
+      let ver;
+      if (m.groups && "v" in m.groups) {
+        ver = m.groups.v || resolveRef(text, m.groups.ref, m.index);
+        if (!ver) continue;
+      } else {
+        const groups = m.slice(1).filter(Boolean);
+        ver = groups.length > 1 ? groups.join(".") : (groups[0] || "");
+      }
       if (versSeen.has(ver)) continue;
       versSeen.add(ver);
       add(name, ver, m.index, "signature", ver ? "high" : "medium");
@@ -528,7 +547,7 @@ export function consolidate(findings, { collapse = true } = {}) {
   });
   kept.sort((a, b) =>
     a.component.toLowerCase().localeCompare(b.component.toLowerCase()) ||
-    cmpKey(a.version || "0", b.version || "0"));
+    verCmp(a.version || "0", b.version || "0"));
   return kept;
 }
 
