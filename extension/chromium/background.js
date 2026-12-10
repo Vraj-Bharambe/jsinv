@@ -178,7 +178,35 @@ function idb() {
   });
 }
 
+// Firefox set to never remember history (permanent private browsing) refuses
+// IndexedDB writes with InvalidStateError; storage.local still works and persists
+// there, so the databases fall back to it.
+const fallbackKey = (key) => "vulndb:" + key;
+
 async function idbPut(key, value) {
+  try {
+    await idbPutRaw(key, value);
+  } catch (e) {
+    if (!e || e.name !== "InvalidStateError") throw e;
+    await api.storage.local.set({ [fallbackKey(key)]: value });
+  }
+  return true;
+}
+
+async function idbGet(key) {
+  let value;
+  try { value = await idbGetRaw(key); } catch { /* IndexedDB unavailable here */ }
+  if (value !== undefined) return value;
+  return (await api.storage.local.get(fallbackKey(key)))[fallbackKey(key)];
+}
+
+async function idbDelete(key) {
+  try { await idbDeleteRaw(key); } catch { /* IndexedDB unavailable here */ }
+  await api.storage.local.remove(fallbackKey(key));
+  return true;
+}
+
+async function idbPutRaw(key, value) {
   const db = await idb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, "readwrite");
@@ -188,7 +216,7 @@ async function idbPut(key, value) {
   });
 }
 
-async function idbGet(key) {
+async function idbGetRaw(key) {
   const db = await idb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, "readonly");
@@ -198,7 +226,7 @@ async function idbGet(key) {
   });
 }
 
-async function idbDelete(key) {
+async function idbDeleteRaw(key) {
   const db = await idb();
   return new Promise((resolve) => {
     const tx = db.transaction(DB_STORE, "readwrite");
