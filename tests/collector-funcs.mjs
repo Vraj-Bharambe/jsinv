@@ -1,5 +1,5 @@
-// retire.js "func" extractors, evaluated by collector.js without eval.
-// Runs collector.js in a VM against a fake page and checks what it reports.
+// retire.js "func" extractors: collector.js reads property paths as data and runs
+// nothing from the database. Runs collector.js in a VM against a fake page.
 import vm from "node:vm";
 import fs from "node:fs";
 
@@ -20,7 +20,10 @@ const FUNCS = [
   ["jPlayer", ["new jQuery.jPlayer().version.script"]],
   ["react", ["require('react').version"]],
   ["axios", ["axios && axios.VERSION"]],
-  ["evil", ["alert('x')", "constructor.constructor('return 1')()", "location.assign('https://x.tld')"]],
+  ["evil", ["alert('x')", "constructor.constructor('return 1')()", "location.assign('https://x.tld')",
+            "window.alert", "jsinvTestLib.VERSION + alert(1)"]],
+  ["jsinvtestlib", ["jsinvTestLib.VERSION"]],
+  ["altlib", ["window.missingLib.version || window.altLib.versions[1]"]],
 ];
 
 const posts = [];
@@ -32,6 +35,9 @@ const page = {
   Ext: { versions: { extjs: { version: "6.0.0" } } },
   pendo: { VERSION: "2.15.17_prod" },
   __THREE__: "120",
+  jsinvTestLib: { VERSION: "1.2.3" },
+  _: { VERSION: "4.17.20", chain() {} },
+  altLib: { versions: ["0.1.0", "2.0.0"] },
   getAllAngularRootElements() { called++; return []; },
   alert() { called++; },
   location: { href: "https://app.test/", assign() { called++; } },
@@ -52,15 +58,20 @@ vm.runInContext(src, page);
 listener({ source: vm.runInContext("window", page), data: { __jsinv: true, kind: "funcs", funcs: FUNCS } });
 
 const last = posts.filter((p) => p.kind === "runtime").pop();
-const got = Object.fromEntries((last ? last.data.components : [])
-  .filter((c) => /retire\.js read/.test(c.source)).map((c) => [c.name, c.version]));
 const all = last ? last.data.components : [];
-check("jQuery and Dojo, already read by jsinv's own probes, are not reported twice",
-  all.filter((c) => /^jquery$/i.test(c.name)).length === 1 && !got.jquery && !got.dojo);
-const want = { tinyMCE: "4.1.2", "@angular/core": "12.1.0",
-               ExtJS: "6.0.0", pendo: "2.15.17", threejs: "0.120.0" };
-for (const [k, v] of Object.entries(want)) check(`${k} read as ${v} (got ${got[k] || "nothing"})`, got[k] === v);
-check("new X(), require() and calls to page functions are not run", called === 0 && !got.jPlayer && !got.react && !got.evil);
-check("a library absent from the page reports nothing", !got.axios);
+const norm = (n) => String(n).toLowerCase().replace(/[^a-z0-9]/g, "").replace(/js$/, "");
+const found = (name, ver) => all.some((c) => norm(c.name) === norm(name) && c.version === ver);
+const fromDb = (name) => all.find((c) => c.name === name && /retire\.js read/.test(c.source));
+check("a property path from the database is read", fromDb("jsinvtestlib")?.version === "1.2.3");
+check("|| takes the first path present, [n] indexes", fromDb("altlib")?.version === "2.0.0");
+check("&& returns the last value when all are present", found("ExtJS", "6.0.0"));
+for (const [name, ver] of [["TinyMCE", "4.1.2"], ["pendo", "2.15.17"], ["three.js", "0.120.0"],
+                           ["Dojo", "1.4.1"], ["Angular", "12.1.0"]]) {
+  check(`${name} ${ver}: expression needing more than a path is a jsinv probe`, found(name, ver));
+}
+check("window._ is Lodash only, not also a component named \"_\"", found("Lodash", "4.17.20") && !all.some((c) => c.name === "_"));
+check("jQuery is reported once", all.filter((c) => norm(c.name) === "jquery").length === 1);
+check("nothing from the database runs: no calls, no new, no require", called === 0 && !fromDb("evil") && !fromDb("react") && !fromDb("jPlayer"));
+check("a library absent from the page reports nothing", !all.some((c) => norm(c.name) === "axios"));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

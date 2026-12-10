@@ -961,7 +961,9 @@ class RetireDB(object):
                                  ident.get("summary") or ident.get("bug") or "",
                                  below=below or "", at_or_above=above or "",
                                  info=(v.get("info") or [""])[0], source="retire",
-                                 vuln_id=(ident.get("githubID") or "")))
+                                 vuln_id=(ident.get("githubID")
+                                          or ("retire.js #%s" % ident["retid"] if ident.get("retid") else "")
+                                          or ("issue #%s" % ident["issue"] if ident.get("issue") else ""))))
         return out
 
     def scan(self, url, body, sha1=None):
