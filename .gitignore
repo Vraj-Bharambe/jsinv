@@ -21,6 +21,8 @@ collected.json
 *.har
 
 __pycache__/
+.gradle/
 *.pyc
+*$py.class
 node_modules/
 .DS_Store

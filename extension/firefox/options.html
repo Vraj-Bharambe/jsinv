@@ -174,10 +174,29 @@
         your authenticated scanner goes.
       </span>
     </label>
+    <label class="opt">
+      <input type="checkbox" id="scopeOnly">
+      <span>
+        <b>In-scope only</b>
+        Pages outside the engagement scope are not scanned, are sent no request, and
+        their findings are hidden (not deleted) until you untick this. Scope comes from
+        Burp's <em>Target › Scope</em> when Burp sync is on, otherwise from the list
+        below. Libraries an in-scope page loads from a CDN still count.
+      </span>
+    </label>
     <label class="opt opt-inline">
       <span>
-        <b>Also in scope</b>
-        Extra hosts the extension may request, space or comma separated.
+        <b>Scope hosts</b>
+        Used when Burp's scope is not synced. Space or comma separated:
+        <code>acme.tld</code> (subdomains included), <code>*.acme.tld</code>,
+        <code>portal.acme.tld:8443</code>.
+      </span>
+      <input type="text" id="scopeHosts" placeholder="acme.tld *.client.tld">
+    </label>
+    <label class="opt opt-inline">
+      <span>
+        <b>Extra hosts it may request</b>
+        Beyond the page's own origin, space or comma separated.
         <code>cdn.acme.tld</code> or <code>*.acme.tld</code>; subdomains included.
       </span>
       <input type="text" id="allowHosts" placeholder="cdn.acme.tld *.acme.tld">

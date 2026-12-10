@@ -49,10 +49,24 @@
     }
   });
 
+  // retire.js's in-page version reads come from the loaded database, so new
+  // database entries are evaluated without an extension update.
+  // Asked again on every rescan, so a database loaded after the page counts.
+  const pushFuncs = () => {
+    try {
+      return Promise.resolve(api.runtime.sendMessage({ type: "retireFuncs" })).then((r) => {
+        if (r && Array.isArray(r.funcs) && r.funcs.length) {
+          window.postMessage({ __jsinv: true, kind: "funcs", funcs: r.funcs }, "*");
+        }
+      }).catch(() => { /* no database loaded yet */ });
+    } catch { return Promise.resolve(); /* worker starting */ }
+  };
+  pushFuncs();
+
   // Popup -> page: ask the MAIN-world collector to sweep again.
   api.runtime.onMessage.addListener((msg, _sender, respond) => {
     if (msg && msg.type === "rescanPage") {
-      window.postMessage({ __jsinv: true, kind: "rescan" }, "*");
+      pushFuncs().then(() => window.postMessage({ __jsinv: true, kind: "rescan" }, "*"));
       respond({ ok: true });
     }
     return false;

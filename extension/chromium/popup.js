@@ -150,6 +150,8 @@ function render() {
       ? `<div class="state"><strong>Nothing matches that filter</strong>` +
         `Clear the search, or click the highlighted tile again to show everything.</div>`
       : emptyState();
+    const off = $("scopeOff");
+    if (off) off.addEventListener("click", () => setScopeOnly(false, true));
     return;
   }
 
@@ -192,6 +194,14 @@ function render() {
 }
 
 function emptyState() {
+  const sc = state.scope || {};
+  if (sc.on && sc.inScope === false) {
+    return `<div class="state"><strong>Outside your scope</strong>` +
+      `${sc.source === "burp" ? "Burp's Target › Scope" : "Your scope list"} does not include this page, ` +
+      `so jsinv does not scan it or send it requests` +
+      `${sc.hidden ? `. ${sc.hidden} earlier finding${sc.hidden === 1 ? " is" : "s are"} hidden, not deleted` : ""}. ` +
+      `<button id="scopeOff" class="link-btn">Untick In-scope only and scan this page</button></div>`;
+  }
   if (!/^https?:/.test(state.origin || "")) {
     return `<div class="state"><strong>No page to scan</strong>` +
       `Open the application you are testing, then reopen this panel.</div>`;
@@ -223,6 +233,10 @@ function renderStatus() {
   // declined to request because they sit outside the page's origin.
   if (state.outOfScope > 0) bits.push(`${state.outOfScope} skipped, off-origin`);
   if (state.burp && state.burp.here) bits.push(`${state.burp.here} from Burp`);
+  const sc = state.scope || {};
+  if (sc.on) {
+    bits.push(sc.inScope === null ? "no scope set" : sc.inScope ? "in scope" : "outside scope");
+  }
   $("substatus").textContent = bits.join(" · ");
   renderSteps();
 }
@@ -254,6 +268,14 @@ function renderSteps() {
     if (!oldest) setSub("dbSub", `${info.labels.map((l) => DB_NAMES[l] || l).join(" + ")} loaded`, "ok");
     else setSub("dbSub", `Updated ${ago(oldest)}`, Date.now() - oldest > STALE_MS ? "warn" : "ok");
   }
+
+  // In-scope only, in the Scan menu: say where the scope comes from.
+  const sc = state.scope || {};
+  $("scopeToggle").setAttribute("aria-checked", String(!!sc.on));
+  $("scopeSub").textContent = !sc.on ? "Scan and show only pages in scope"
+    : sc.source === "burp" ? "On · using Burp's Target › Scope"
+    : sc.source === "list" ? "On · using your list in Settings"
+    : "On · no scope set: add hosts in Settings or sync Burp";
 
   // 2 - scan
   if (!$("rescan").disabled) {
@@ -471,6 +493,17 @@ $("rescan").addEventListener("click", async () => {
     follow();
   }, 1800);
 });
+
+/** Turn In-scope only on or off; with rescan, sweep the page it now allows. */
+async function setScopeOnly(on, rescan = false) {
+  closeMenus();
+  await api.runtime.sendMessage({ type: "setSettings", settings: { scopeOnly: on } });
+  if (rescan) await api.runtime.sendMessage({ type: "rescan", tabId });
+  await refresh();
+  if (rescan) follow();
+}
+
+$("scopeToggle").addEventListener("click", () => setScopeOnly(!(state.scope && state.scope.on)));
 
 $("deep").addEventListener("click", async () => {
   closeMenus();

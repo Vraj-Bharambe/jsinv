@@ -35,11 +35,13 @@ step "2. Generated rules are in sync with the core"
 # out of sync. rules.js is generated; if regenerating changes it, someone edited
 # the generated file or forgot to rebuild after touching jsinv_core.py.
 cp jsinv-ext/rules.js /tmp/jsinv-rules-before.js
+cp burp/src/main/resources/jsinv/rules.json /tmp/jsinv-rules-before.json
 if python3 gen_js_rules.py > /tmp/jsinv-gen.log 2>&1; then
-  if diff -q /tmp/jsinv-rules-before.js jsinv-ext/rules.js > /dev/null; then
-    ok "rules.js matches jsinv_core.py"
+  if diff -q /tmp/jsinv-rules-before.js jsinv-ext/rules.js > /dev/null \
+     && diff -q /tmp/jsinv-rules-before.json burp/src/main/resources/jsinv/rules.json > /dev/null; then
+    ok "rules.js and rules.json match jsinv_core.py"
   else
-    bad "rules.js was STALE - it has now been regenerated; review and commit it"
+    bad "rules.js or rules.json was STALE - regenerated now; review and commit them"
     diff /tmp/jsinv-rules-before.js jsinv-ext/rules.js | head -20
   fi
 else
@@ -77,7 +79,20 @@ else
   bad "build_ext.py"; tail -25 /tmp/jsinv-build.log
 fi
 
-step "6. Python syntax (all targets, including the Jython extension)"
+step "6. Montoya Burp extension (Java)"
+# Built first: the parity tests below compare its engine with Python and JavaScript.
+if command -v gradle > /dev/null && command -v java > /dev/null; then
+  if (cd burp && gradle --no-daemon -q jar selftest fakeBurpTest) > /tmp/jsinv-java.log 2>&1; then
+    ok "jar built; $(grep -E '^[0-9]+ passed.*java engine' /tmp/jsinv-java.log | tail -1)"
+    ok "simulated Burp: $(grep -E '^[0-9]+ passed' /tmp/jsinv-java.log | tail -1)"
+  else
+    bad "Montoya extension"; grep -v "Picked up" /tmp/jsinv-java.log | tail -30
+  fi
+else
+  printf '   \033[33mskip\033[0m Java 17+ and Gradle not installed: the parity tests below skip Java\n'
+fi
+
+step "7. Python syntax (all targets, including the Jython extension)"
 if python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py 2>/tmp/jsinv-pyc.log; then
   ok "all python files compile"
 else
@@ -104,20 +119,35 @@ else
   bad "CLI credential scoping"; cat /tmp/jsinv-cred.log
 fi
 if JSINV_PY=python3 node tests/osv-parity.mjs > /tmp/jsinv-osv.log 2>&1; then
-  ok "OSV matching, python vs extension: $(tail -1 /tmp/jsinv-osv.log)"
+  ok "OSV matching, all engines: $(tail -1 /tmp/jsinv-osv.log)"
 else
   bad "OSV parity"; cat /tmp/jsinv-osv.log
 fi
+if node tests/collector-funcs.mjs > /tmp/jsinv-funcs.log 2>&1; then
+  ok "retire.js in-page reads, without eval: $(tail -1 /tmp/jsinv-funcs.log)"
+else
+  bad "retire.js in-page reads"; cat /tmp/jsinv-funcs.log
+fi
+if node tests/scope-test.mjs > /tmp/jsinv-scope.log 2>&1; then
+  ok "browser In-scope only rules: $(tail -1 /tmp/jsinv-scope.log)"
+else
+  bad "scope rules"; cat /tmp/jsinv-scope.log
+fi
+if JSINV_PY=python3 node tests/engine-parity.mjs > /tmp/jsinv-parity.log 2>&1; then
+  ok "detection parity: $(tail -1 /tmp/jsinv-parity.log)"
+else
+  bad "detection parity"; tail -30 /tmp/jsinv-parity.log
+fi
 rm -rf __pycache__ 2>/dev/null || true
 
-step "7. JavaScript parses"
+step "8. JavaScript parses"
 if node tests/parse-check.mjs > /tmp/jsinv-jsparse.log 2>&1; then
   ok "$(tail -1 /tmp/jsinv-jsparse.log)"
 else
   bad "javascript parse"; cat /tmp/jsinv-jsparse.log
 fi
 
-step "8. PowerShell runner (check.ps1) has no parse-fatal constructs"
+step "9. PowerShell runner (check.ps1) has no parse-fatal constructs"
 # check.ps1 cannot be executed here, so it is the one file where a syntax error
 # ships unnoticed. It did once. This is a narrow linter, not a parser.
 if python3 tests/ps_lint.py > /tmp/jsinv-pslint.log 2>&1; then
@@ -127,7 +157,7 @@ else
 fi
 
 if [ "$QUICK" = "0" ]; then
-  step "9. Browser end-to-end (Chromium)"
+  step "10. Browser end-to-end (Chromium)"
   if node -e "require('playwright')" 2>/dev/null || node -e "require('$HOME/.npm-global/lib/node_modules/playwright')" 2>/dev/null; then
     if command -v xvfb-run > /dev/null; then
       if xvfb-run -a node tests/e2e.mjs > /tmp/jsinv-e2e.log 2>&1; then

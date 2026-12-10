@@ -68,6 +68,8 @@ function buildFixture() {
     // runtime-only values: these exist in no file, which is the whole point
     'window.litHtmlVersions=["2.8.0"];' +
     'window.Hammer={VERSION:"2.0.8"};' +
+    // only retire.js's in-page read finds this one (jsinv's own probe reads window.tinymce)
+    'window.tinyMCE={majorVersion:"4",minorVersion:"0.20"};' +
     'window.jQuery={fn:{jquery:"1.12.4"}};' +
     'window.moment={version:"2.24.0"};' +
     '</script></body></html>');
@@ -303,6 +305,51 @@ check("loading a database re-scored without a rescan",
   () => inv2.assets.length === inv.assets.length);
 
 // --- the UI renders and agrees with the engine ---------------------------
+// In-scope only: hidden (not deleted) outside scope, back when in scope, and an
+// out-of-scope page is never scanned.
+const setScope = (settings) => probe.evaluate(async (st) =>
+  await chrome.runtime.sendMessage({ type: "setSettings", settings: st }), settings);
+const invOf = (id) => probe.evaluate(async (t) =>
+  await chrome.runtime.sendMessage({ type: "getInventory", tabId: t }), id);
+console.log("\nin-scope only");
+await setScope({ scopeOnly: true, scopeHosts: "acme.tld" });
+const outInv = await invOf(tab);
+check("out of scope: rows hidden, count kept", () => outInv.rows.length === 0
+  && outInv.scope.inScope === false && outInv.scope.hidden === inv2.rows.length);
+const page2 = await ctx.newPage();
+await page2.goto(`http://127.0.0.1:${PORT}/?again`, { waitUntil: "networkidle" });
+await page2.waitForTimeout(2500);
+const tab2 = await probe.evaluate(async () => {
+  const t = (await chrome.tabs.query({})).find((x) => x.url && x.url.includes("?again"));
+  return t ? t.id : null;
+});
+const inv3 = await invOf(tab2);
+check("out of scope: a new page is not scanned at all", () => inv3.assets.length === 0 && !inv3.runtimeSeen);
+await page2.close();
+await setScope({ scopeOnly: true, scopeHosts: "127.0.0.1" });
+const inInv = await invOf(tab);
+check("in scope: rows come back", () => inInv.rows.length === inv2.rows.length
+  && inInv.scope.inScope === true && inInv.scope.source === "list");
+await setScope({ scopeOnly: true, scopeHosts: "" });
+const noneInv = await invOf(tab);
+check("no scope set: rows shown, marked unknown", () => noneInv.rows.length === inv2.rows.length
+  && noneInv.scope.inScope === null);
+await setScope({ scopeOnly: false });
+
+console.log("\nretire.js in-page reads");
+// retire.js database with an in-page read ("func"); the collector evaluates it without eval
+await probe.evaluate(async (id) => {
+  await chrome.runtime.sendMessage({ type: "loadDb", kind: "retire", payload: {
+    tinyMCE: { extractors: { func: ["tinyMCE.majorVersion + '.'+ tinyMCE.minorVersion"] },
+      vulnerabilities: [{ below: "4.2.4", severity: "medium", identifiers: { CVE: ["CVE-TEST-TINYMCE"], summary: "test" } }] } } });
+  await chrome.runtime.sendMessage({ type: "rescan", tabId: id });
+}, tab);
+await page.waitForTimeout(3000);
+const inv4 = await probe.evaluate(async (id) =>
+  await chrome.runtime.sendMessage({ type: "getInventory", tabId: id }), tab);
+check("retire.js in-page read finds TinyMCE 4.0.20 with its CVE", () =>
+  inv4.rows.some((r) => /tinymce/i.test(r.component) && r.version === "4.0.20" && r.vulns.some((v) => v.cve === "CVE-TEST-TINYMCE")));
+
 const popup = await ctx.newPage();
 const popupErrors = [];
 popup.on("pageerror", (e) => popupErrors.push(e.message));
@@ -316,7 +363,7 @@ const selftest = await popup.evaluate(async () => {
   return { passed, failed: f };
 });
 console.log(`\npopup: ${rows} rows, self-test ${selftest.passed} passed / ${selftest.failed} failed`);
-check("popup renders one row per component", () => rows === inv2.rows.length);
+check("popup renders one row per component", () => rows === inv4.rows.length);
 check("popup raised no errors", () => popupErrors.length === 0);
 check("in-browser self-test passes", () => selftest.failed === 0);
 await popup.screenshot({ path: path.join(os.tmpdir(), "jsinv-popup.png") });
