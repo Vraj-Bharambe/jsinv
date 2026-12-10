@@ -64,7 +64,19 @@ const RETIRE_DB = {
   threejs: { vulnerabilities: [vuln("0.125.0", "CVE-TEST-THREE")] },
   angularjs: { vulnerabilities: [vuln("1.8.0", "CVE-TEST-ANGULARJS")] },
   "jquery-ui": { vulnerabilities: [vuln("1.13.0", "CVE-2021-41184")] },
+  // the extractors jsinv used to skip: filecontentreplace, and SHA-1 of the file
+  dojo: { vulnerabilities: [vuln("1.4.2", "CVE-TEST-DOJO")], extractors: {
+    filecontentreplace: ["/dojo.version=\\{major:([0-9]+),minor:([0-9]+),patch:([0-9]+)/$1.$2.$3/"] } },
+  // "(?:.|\r|\n)+" overflowed Java's regex stack on a large file (easyXDM's real pattern)
+  easyXDM: { vulnerabilities: [vuln("2.4.20", "CVE-TEST-EASYXDM")], extractors: {
+    filecontent: [" \\* easyXDM\n \\* http://easyxdm.net/(?:\r|\n|.)+version:\"(§§version§§)\""] } },
+  "jquery-deparam": { vulnerabilities: [vuln("0.5.4", "CVE-TEST-DEPARAM")], extractors: {
+    hashes: { "2a335785187cb7ddddcc55b6262b3b9929897609": "0.5.3" } } },
 };
+const retireScans = [["https://t.example/a.js", "x;dojo.version={major:1,minor:4,patch:1,flag:''}"],
+  ["https://t.example/b.js", "deparam fixture \u00e9"], ["https://t.example/c.js", "nothing here"],
+  ["https://t.example/d.js", " * easyXDM\n * http://easyxdm.net/\n" + "var a = 1;\n".repeat(30000) + 'version:"2.4.19"']];
+const scanKey = (f) => [String(f.component).toLowerCase(), f.version, f.method];
 const retireQueries = [["Prototype.js", "1.7.3"], ["Alpine.js", "2.8.0"], ["Next.js", "13.0.0"],
   ["three.js", "0.120.0"], ["jQuery UI", "1.12.1"], ["Angular", "1.5.0"], ["AngularJS", "1.5.0"],
   ["Prototype.js", "1.7.4"]];
@@ -80,6 +92,7 @@ const js = {
     const db = new RetireDB(RETIRE_DB);
     return retireQueries.map(([c, v]) => db.vulnsFor(c, v).map((x) => x.cve));
   })(),
+  scans: retireScans.map(([u, b]) => new RetireDB(RETIRE_DB).scan(u, b).map(scanKey)),
 };
 
 const PY = process.env.JSINV_PY || (process.platform === "win32" ? "python" : "python3");
@@ -104,9 +117,10 @@ print(json.dumps({
     "cmp": [core.ver_cmp(a, b) for a, b in req["pairs"]],
     "unsafe": [core.is_unsafe_url(u) for u in req["urls"]],
     "retire": [[v["cve"] for v in retire.vulns_for(c, v)] for c, v in req["retire_queries"]],
+    "scans": [[[f["component"].lower(), f["version"], f["method"]] for f in retire.scan(u, b)] for u, b in req["retire_scans"]],
 }))
 `, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls,
-  retire_db: RETIRE_DB, retire_queries: retireQueries }), encoding: "utf8" });
+  retire_db: RETIRE_DB, retire_queries: retireQueries, retire_scans: retireScans }), encoding: "utf8" });
 if (py.status !== 0) {
   console.log(`python failed (${PY}): ${py.error || py.stderr}`);
   process.exit(1);
@@ -129,6 +143,7 @@ if (fs.existsSync(JAR)) {
     cmp: call({ op: "versions", pairs: versionPairs }).cmp,
     unsafe: call({ op: "unsafe", urls: unsafeUrls }).unsafe,
     retire: call({ op: "retire", db: RETIRE_DB, queries: retireQueries }).found.map((vs) => vs.map((x) => x.cve)),
+    scans: call({ op: "retire", db: RETIRE_DB, queries: [], scans: retireScans }).scanned.map((fs_) => fs_.map(scanKey)),
   };
 } else {
   console.log(`skip  java engine: ${path.relative(REPO, JAR)} not built (cd burp && gradle jar)`);
@@ -161,6 +176,13 @@ retireQueries.forEach(([c, v], i) => {
 // A name that does not match retire.js's key shows the library with no CVEs at all.
 check("Prototype.js 1.7.3 gets its retire.js CVE", same(pyOut.retire[0], ["CVE-2020-27511"]), `  got ${pyOut.retire[0]}`);
 check("Alpine.js, Next.js and three.js resolve", pyOut.retire.slice(1, 4).every((x) => x.length === 1), `  got ${JSON.stringify(pyOut.retire.slice(1, 4))}`);
+retireScans.forEach(([u], i) => {
+  check(`retire scan ${u}: js = python`, same(js.scans[i], pyOut.scans[i]), `  py ${JSON.stringify(pyOut.scans[i])} js ${JSON.stringify(js.scans[i])}`);
+  if (java) check(`retire scan ${u}: java = python`, same(java.scans[i], pyOut.scans[i]), `  py ${JSON.stringify(pyOut.scans[i])} java ${JSON.stringify(java.scans[i])}`);
+});
+check("filecontentreplace builds 1.4.1 from three groups", same(pyOut.scans[0], [["dojo", "1.4.1", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[0])}`);
+check("a 300 KB easyXDM file is found (Java used to overflow)", same(pyOut.scans[3], [["easyxdm", "2.4.19", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[3])}`);
+check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-deparam", "0.5.3", "retire:hash"]]), `  got ${JSON.stringify(pyOut.scans[1])}`);
 check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);
 // The corpus must actually exercise the engines, or agreement proves nothing.
 const total = pyOut.found.reduce((n, f) => n + f.length, 0);

@@ -24,6 +24,9 @@ public final class RetireDB implements VulnSource {
     private final List<Rules.Rule> filecontent = new ArrayList<>();
     private final List<Rules.Rule> filename = new ArrayList<>();
     private final List<Rules.Rule> uri = new ArrayList<>();
+    private final List<Object[]> replace = new ArrayList<>(); // {name, Pattern, "$1.$2"}
+    private final Map<String, String[]> hashes = new HashMap<>();
+    private static final Pattern REPLACE_SPEC = Pattern.compile("^/(.*[^\\\\])/([^/]+)/$", Pattern.DOTALL);
 
     public RetireDB(String path) throws IOException {
         this(Json.obj(Json.parse(new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8))), path);
@@ -41,14 +44,37 @@ public final class RetireDB implements VulnSource {
             add(ex.get("filecontent"), name, filecontent);
             add(ex.get("filename"), name, filename);
             add(ex.get("uri"), name, uri);
+            // filecontentreplace: "/regex/$1.$2/" builds the version from several groups.
+            for (Object spec : Json.arr(ex.get("filecontentreplace"))) {
+                Matcher m = REPLACE_SPEC.matcher(Json.str(spec));
+                if (!m.matches()) continue;
+                List<Rules.Rule> one = new ArrayList<>();
+                add(List.of(m.group(1)), name, one);
+                if (!one.isEmpty()) replace.add(new Object[]{name, one.get(0).pattern, m.group(2)});
+            }
+            for (Map.Entry<String, Object> h : Json.obj(ex.get("hashes")).entrySet())
+                hashes.put(h.getKey().toLowerCase(), new String[]{name, Json.str(h.getValue())});
         }
+    }
+
+    // "(?:.|\r|\n)" means any character. Java's engine recurses once per character
+    // on a repeated alternation and overflows the stack on a large file; [\s\S] is
+    // the same set and loops instead. (easyXDM's retire.js patterns use it.)
+    private static final Pattern ANY_CHAR_ALT =
+            Pattern.compile("\\((?:\\?:)?(?:\\.|\r|\n|\\\\r|\\\\n)(?:\\|(?:\\.|\r|\n|\\\\r|\\\\n))+\\)");
+
+    static String javaSafe(String src) {
+        Matcher m = ANY_CHAR_ALT.matcher(src);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) m.appendReplacement(out, Matcher.quoteReplacement(m.group().contains(".") ? "[\\s\\S]" : m.group()));
+        return m.appendTail(out).toString();
     }
 
     private static void add(Object pats, String name, List<Rules.Rule> bucket) {
         for (Object p : Json.arr(pats)) {
             try {
                 bucket.add(new Rules.Rule(name, Pattern.compile(
-                        Json.str(p).replace(VER_TOKEN, "([0-9][0-9a-z_.\\-]+)"), Pattern.CASE_INSENSITIVE)));
+                        javaSafe(Json.str(p).replace(VER_TOKEN, "([0-9][0-9a-z_.\\-]+)")), Pattern.CASE_INSENSITIVE)));
             } catch (PatternSyntaxException ignored) {
                 // retire.js ships a few patterns only JavaScript compiles; skip them
             }
@@ -98,6 +124,26 @@ public final class RetireDB implements VulnSource {
         return out;
     }
 
+    /** One pathological pattern skips this file; it must not end the whole scan. */
+    private static boolean find(Matcher m) {
+        try {
+            return m.find();
+        } catch (StackOverflowError e) {
+            return false;
+        }
+    }
+
+    static String sha1(String body) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-1").digest(body.getBytes(StandardCharsets.UTF_8));
+            StringBuilder s = new StringBuilder();
+            for (byte b : d) s.append(String.format("%02x", b));
+            return s.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return "";
+        }
+    }
+
     /** retire.js content, file name and URI signatures, used as extra detection. */
     public List<Finding> scan(String url, String body) {
         List<Finding> out = new ArrayList<>();
@@ -105,12 +151,30 @@ public final class RetireDB implements VulnSource {
         if (body != null && !body.isEmpty()) {
             for (Rules.Rule r : filecontent) {
                 Matcher m = r.pattern.matcher(body);
-                if (m.find()) {
+                if (find(m)) {
                     String ver = group1(m);
                     int[] lc = Core.lineCol(body, m.start());
                     out.add(new Finding(r.name, ver, u, lc[0], lc[1], Core.snippet(body, m.start()),
                             "retire:content", ver.isEmpty() ? "medium" : "high"));
                 }
+            }
+            for (Object[] r : replace) {
+                Matcher m = ((Pattern) r[1]).matcher(body);
+                if (!find(m)) continue;
+                Matcher d = Pattern.compile("\\$(\\d)").matcher((String) r[2]);
+                StringBuilder ver = new StringBuilder();
+                while (d.find()) {
+                    int g = Integer.parseInt(d.group(1));
+                    d.appendReplacement(ver, Matcher.quoteReplacement(g <= m.groupCount() && m.group(g) != null ? m.group(g) : ""));
+                }
+                d.appendTail(ver);
+                int[] lc = Core.lineCol(body, m.start());
+                out.add(new Finding((String) r[0], ver.toString(), u, lc[0], lc[1], Core.snippet(body, m.start()),
+                        "retire:content", "high"));
+            }
+            if (!hashes.isEmpty()) {
+                String[] hit = hashes.get(sha1(body));
+                if (hit != null) out.add(new Finding(hit[0], hit[1], u, 1, 1, "sha1 match", "retire:hash", "high"));
             }
         }
         String base = u.split("\\?", 2)[0];

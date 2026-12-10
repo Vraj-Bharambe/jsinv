@@ -123,6 +123,11 @@ if JSINV_PY=python3 node tests/osv-parity.mjs > /tmp/jsinv-osv.log 2>&1; then
 else
   bad "OSV parity"; cat /tmp/jsinv-osv.log
 fi
+if node tests/collector-funcs.mjs > /tmp/jsinv-funcs.log 2>&1; then
+  ok "retire.js in-page reads, without eval: $(tail -1 /tmp/jsinv-funcs.log)"
+else
+  bad "retire.js in-page reads"; cat /tmp/jsinv-funcs.log
+fi
 if node tests/scope-test.mjs > /tmp/jsinv-scope.log 2>&1; then
   ok "browser In-scope only rules: $(tail -1 /tmp/jsinv-scope.log)"
 else

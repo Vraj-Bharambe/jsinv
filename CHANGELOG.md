@@ -5,6 +5,26 @@ Notable changes per release, newest first.
 ## [3.0.0-beta.2]
 
 ### Fixed
+- **Minified production code: jsinv now finds everything retire.js finds, and more.**
+  Builds strip license banners, and the version then sits in code such as
+  `var b="3.4.1";w.fn=w.prototype={jquery:b}`. Measured on 200 vulnerable files of 56
+  libraries from cdnjs, minified with terser (no comments) and also wrapped as a
+  webpack chunk: retire.js `--deep` found 87, jsinv 56 before and 89 now, with none
+  that retire.js finds and jsinv misses. Unminified: retire.js 148, jsinv 155. New
+  rules cover jQuery, jQuery UI, Ember, Dojo, Handlebars, DOMPurify, Axios, Lodash,
+  ua-parser-js, highlight.js, zrender and CKEditor 5, matching code structure the
+  way retire.js's AST queries do. A rule can name the version's variable
+  (`(?P<ref>...)`), resolved to its nearest earlier `name="x.y.z"`.
+- **retire.js extractors jsinv skipped:** `filecontentreplace` (TinyMCE, Dojo,
+  three.js, jQuery) in all engines; file SHA-1 `hashes` in the browser and Burp
+  (the CLI had them).
+- **Browser: retire.js's in-page version reads** (`func`, 49 expressions) are taken
+  from the loaded database and evaluated without `eval`, so they work under a strict
+  CSP and cannot run page functions. `tests/collector-funcs.mjs`.
+- **Burp (Java): a retire.js pattern no longer kills the scan of a large file.**
+  easyXDM's `(?:.|\r|\n)+` overflowed Java's regex stack and the file's whole
+  retire.js scan was lost; it is rewritten to the equivalent `[\s\S]+`, and one
+  failing pattern now only skips itself.
 - **Prototype.js, Alpine.js, Next.js and three.js now get their retire.js CVEs.**
   retire.js names them without the dot (`prototypejs`), so the lookup missed and the
   library showed with no advisories, in every engine. Names ending in `.js` now also

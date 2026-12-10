@@ -99,6 +99,9 @@ jobs:
       - name: OSV matching is the same in Python, the browser extension and Burp
         run: node tests/osv-parity.mjs
 
+      - name: retire.js in-page reads, evaluated without eval
+        run: node tests/collector-funcs.mjs
+
       - name: Browser In-scope only rules
         run: node tests/scope-test.mjs
 

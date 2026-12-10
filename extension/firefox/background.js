@@ -924,6 +924,15 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
         return respond({ ok: true, components: findings.length, resources: urls.length });
       }
 
+      case "retireFuncs": {
+        // bridge.js asks once per page for retire.js's in-page version reads; the
+        // collector evaluates them without eval (see collector.js, evalRead).
+        const tabId = sender.tab && sender.tab.id;
+        if (tabId != null && outOfScope(tabState(tabId))) return respond({ funcs: [] });
+        const funcs = vulndb ? vulndb.sources.flatMap(([, db]) => db.funcs || []) : [];
+        return respond({ funcs });
+      }
+
       case "pageSeen": {
         // From bridge.js at document_start. Survives a cold service worker, so this
         // is what guarantees every document in a redirect chain gets fingerprinted.
