@@ -18,9 +18,14 @@ Notable changes per release, newest first.
 - **retire.js extractors jsinv skipped:** `filecontentreplace` (TinyMCE, Dojo,
   three.js, jQuery) in all engines; file SHA-1 `hashes` in the browser and Burp
   (the CLI had them).
-- **Browser: retire.js's in-page version reads** (`func`, 49 expressions) are taken
-  from the loaded database and evaluated without `eval`, so they work under a strict
-  CSP and cannot run page functions. `tests/collector-funcs.mjs`.
+- **Browser: retire.js's in-page version reads** (`func`, 49 expressions) come from
+  the loaded database and are read as property paths (`jQuery.fn.jquery`), never
+  executed. The 10 that need more (TinyMCE's `tinyMCE`, pendo, three.js's
+  `__THREE__`, jPlayer, ...) are jsinv probes. `tests/collector-funcs.mjs`.
+- **Browser: a library found by a named probe is no longer listed again** under its
+  global's name (`window._` showed as Lodash and as "_").
+- **Advisories with no CVE or GHSA** show retire.js's own number or the issue
+  number instead of a blank ID, in every engine.
 - **Burp (Java): a retire.js pattern no longer kills the scan of a large file.**
   easyXDM's `(?:.|\r|\n)+` overflowed Java's regex stack and the file's whole
   retire.js scan was lost; it is rewritten to the equivalent `[\s\S]+`, and one
@@ -30,6 +35,16 @@ Notable changes per release, newest first.
   library showed with no advisories, in every engine. Names ending in `.js` now also
   match the dotless form. `tests/engine-parity.mjs` checks all four in Python,
   JavaScript and Java, and that Angular is still not matched to AngularJS.
+
+### Firefox and addons.mozilla.org
+- **Firefox 140 or newer, desktop only.** 140 is where `data_collection_permissions`
+  (required by AMO) works; ESR 128 is end-of-life. Android is no longer declared:
+  export and downloads do not work there.
+- Reviewed against Mozilla's linter and add-on policies: the unused `scripting`
+  permission is gone; the panel builds its DOM without `innerHTML`; no database
+  content is executed; the description no longer names another product.
+  `docs/amo-submission.md` has the reviewer notes, permission reasons, listing
+  text and build steps.
 
 ### Added
 - **Browser: In-scope only** (Scan menu, and Settings). Pages outside the engagement

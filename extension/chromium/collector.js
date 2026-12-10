@@ -24,58 +24,32 @@
   const isVer = (v) => /^\d+(\.\d+){0,3}([-+][\w.]+)?$/.test(String(v == null ? "" : v));
   const str = (v) => (typeof v === "string" || typeof v === "number") ? String(v) : "";
 
-  // retire.js's "func" extractors are JS expressions it runs with eval. eval is
-  // blocked by most CSPs and would run whatever the database says, so this reads
-  // them instead: globals, property paths, [index], ||, &&, + and ?:, plus a few
-  // read-only calls. Anything else (require(), new X(), calling page functions
-  // other than these) yields undefined.
-  const CALLS = new Set(["toString", "split", "getAttribute", "querySelector"]);
-  function evalRead(src) {
-    const toks = src.match(/\s*(\|\||&&|[.()[\]?:+,]|'[^']*'|"[^"]*"|\d+(?:\.\d+)?|[A-Za-z_$][\w$]*|\S)/g) || [];
-    let i = 0;
-    const peek = () => (toks[i] || "").trim(), next = () => (toks[i++] || "").trim();
-    const expect = (t) => { if (next() !== t) throw new Error("expected " + t); };
-    const NONE = {};
-    const val = (v) => (v === NONE ? undefined : v);
-    function primary() {
-      const t = next();
-      if (t === "(") { const v = ternary(); expect(")"); return v; }
-      if (/^['"]/.test(t)) return t.slice(1, -1);
-      if (/^\d/.test(t)) return Number(t);
-      if (t === "new") throw new Error("new");
-      if (t === "undefined") return undefined;
-      if (t === "window") return window;
-      if (t === "document") return document;
-      if (/^[A-Za-z_$]/.test(t)) return t in window ? window[t] : undefined;
-      throw new Error("token " + t);
+  // retire.js's "func" extractors, read as data and never executed: a property
+  // path such as "angular.version.full", or paths joined by || (first one present)
+  // and && (the last, when all are present). An expression with anything else in
+  // it (a call, "+", "new", a literal) is skipped; the few retire.js has of those
+  // are hand-written probes above (TinyMCE, pendo, three.js, jPlayer, Dojo, Angular).
+  const PATH = /^\s*(?:window\.)?([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[\d+\])*)\s*$/;
+  function readPath(path) {
+    let v = window;
+    for (const k of path.split(/\.|\[(\d+)\]/).filter(Boolean)) {
+      if (v == null) return undefined;
+      v = v[k];
     }
-    function postfix() {
-      let v = primary(), owner = null, key = null;
-      for (;;) {
-        const t = peek();
-        if (t === ".") { next(); owner = v; key = next(); v = v == null ? undefined : v[key]; }
-        else if (t === "[") { next(); const k = ternary(); expect("]"); owner = v; key = k; v = v == null ? undefined : v[k]; }
-        else if (t === "(") {
-          next(); const args = [];
-          while (peek() !== ")") { args.push(ternary()); if (peek() === ",") next(); else break; }
-          expect(")");
-          v = owner != null && CALLS.has(key) && typeof v === "function" ? v.apply(owner, args) : undefined;
-          owner = key = null;
-        } else return v;
-      }
-    }
-    function add() { let v = postfix(); while (peek() === "+") { next(); v = v + postfix(); } return v; }
-    function and() { let v = add(); while (peek() === "&&") { next(); const r = add(); v = v && r; } return v; }
-    function or() { let v = and(); while (peek() === "||") { next(); const r = and(); v = v || r; } return v; }
-    function ternary() {
-      const c = or();
-      if (peek() !== "?") return c;
-      next(); const a = ternary(); expect(":"); const b = ternary();
-      return c ? a : b;
-    }
-    const v = val(ternary());
-    if (i < toks.length) throw new Error("trailing input");
     return v;
+  }
+  function readExpr(src) {
+    for (const alt of String(src).split("||")) {
+      let v;
+      for (const part of alt.split("&&")) {
+        const m = PATH.exec(part);
+        if (!m) return undefined;
+        v = readPath(m[1]);
+        if (!v) break;
+      }
+      if (v) return v;
+    }
+    return undefined;
   }
   let retireFuncs = [];
 
@@ -116,13 +90,16 @@
       ["Modernizr", () => window.Modernizr && window.Modernizr._version],
       ["CKEditor", () => window.CKEDITOR && window.CKEDITOR.version],
       ["CKEditor 5", () => window.CKEDITOR_VERSION],
-      ["TinyMCE", () => window.tinymce && (window.tinymce.majorVersion + "." + window.tinymce.minorVersion)],
+      ["TinyMCE", () => { const t = window.tinymce || window.tinyMCE; return t && t.majorVersion && (t.majorVersion + "." + t.minorVersion); }],
+      ["pendo", () => window.pendo && typeof window.pendo.VERSION === "string" && window.pendo.VERSION.split("_")[0]],
+      ["jPlayer", () => { const j = window.jQuery && window.jQuery.jPlayer; return j && j.prototype && j.prototype.version && j.prototype.version.script; }],
       ["DOMPurify", () => window.DOMPurify && window.DOMPurify.version],
       ["Hammer.js", () => window.Hammer && window.Hammer.VERSION],
       ["Highcharts", () => window.Highcharts && window.Highcharts.version],
       ["Chart.js", () => window.Chart && window.Chart.version],
       ["Leaflet", () => window.L && window.L.version],
       ["three.js", () => window.THREE && window.THREE.REVISION],
+      ["three.js", () => !window.THREE && /^\d+$/.test(String(window.__THREE__ || "")) && `0.${window.__THREE__}.0`],
       ["Swiper", () => window.Swiper && window.Swiper.version],
       ["Bootstrap", () => (window.bootstrap && window.bootstrap.Tooltip && window.bootstrap.Tooltip.VERSION) ||
         (window.jQuery && window.jQuery.fn && window.jQuery.fn.tooltip &&
@@ -168,7 +145,7 @@
     for (const [name, exprs] of retireFuncs) {
       for (const src of exprs) {
         let v;
-        try { v = str(evalRead(src)); } catch { continue; }
+        try { v = str(readExpr(src)); } catch { continue; }
         if (!v || !isVer(v)) continue;
         if (!have.has(norm(name) + "@" + v)) add(name, v, "retire.js read: " + src.slice(0, 80));
         break;
@@ -204,6 +181,9 @@
       } catch { return false; }
     };
     const isDotted = (v) => /^\d+\.\d+/.test(String(v == null ? "" : v));
+    // A version a named probe already reported is that library (window._ is Lodash),
+    // not a second component called "_".
+    const named = new Set(out.components.map((c) => c.version));
     try {
       for (const k of Object.getOwnPropertyNames(window)) {
         if (/^(webkit|moz|on|chrome)/i.test(k)) continue;
@@ -217,7 +197,7 @@
           let v;
           try { v = o[prop]; } catch { continue; }
           if (isVer(v) && isDotted(v)) {
-            add(k, String(v), `window.${k}.${prop}`);
+            if (!named.has(String(v))) add(k, String(v), `window.${k}.${prop}`);
             break;
           }
         }

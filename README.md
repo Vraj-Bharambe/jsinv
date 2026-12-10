@@ -57,7 +57,7 @@ or `git clone` this repo: the browser extension is in it ready to load, no build
 | Browser | From a clone | From the release |
 |---|---|---|
 | Chrome, Edge, Brave | `chrome://extensions` › Developer mode › **Load unpacked** › the `extension/chromium` folder | Unzip `jsinv-chromium.zip` and load that folder the same way |
-| Firefox, Zen | `about:debugging#/runtime/this-firefox` › **Load Temporary Add-on** › `extension/firefox/manifest.json` (removed when the browser restarts) | **Permanent:** open `jsinv-firefox-signed.xpi` in Firefox › **Add** |
+| Firefox 140+, Zen (desktop) | `about:debugging#/runtime/this-firefox` › **Load Temporary Add-on** › `extension/firefox/manifest.json` (removed when the browser restarts) | **Permanent:** open `jsinv-firefox-signed.xpi` in Firefox › **Add** |
 
 **Keeping it in Firefox.** Release Firefox only keeps add-ons signed by Mozilla. The
 release workflow signs one, unlisted (nothing is published on addons.mozilla.org),

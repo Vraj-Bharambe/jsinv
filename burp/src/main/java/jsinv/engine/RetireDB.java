@@ -119,7 +119,9 @@ public final class RetireDB implements VulnSource {
             String summary = Json.truthy(ident.get("summary")) ? Json.str(ident.get("summary")) : Json.str(ident.get("bug"));
             List<Object> info = Json.arr(v.get("info"));
             out.add(Core.makeVuln(v.get("severity"), String.join(", ", cves), summary, below, above,
-                    info.isEmpty() ? "" : Json.str(info.get(0)), "retire", Json.str(ident.get("githubID")), null, ""));
+                    info.isEmpty() ? "" : Json.str(info.get(0)), "retire", !Json.str(ident.get("githubID")).isEmpty() ? Json.str(ident.get("githubID"))
+                            : !Json.str(ident.get("retid")).isEmpty() ? "retire.js #" + Json.str(ident.get("retid"))
+                            : !Json.str(ident.get("issue")).isEmpty() ? "issue #" + Json.str(ident.get("issue")) : "", null, ""));
         }
         return out;
     }

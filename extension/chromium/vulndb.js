@@ -118,7 +118,7 @@ export class RetireDB {
       out.push(makeVuln(v.severity, (ident.CVE || []).join(", "),
         ident.summary || ident.bug || "", {
           below: below || "", atOrAbove: above || "",
-          info: (v.info || [""])[0], source: "retire", id: ident.githubID || "",
+          info: (v.info || [""])[0], source: "retire", id: ident.githubID || (ident.retid ? `retire.js #${ident.retid}` : ident.issue ? `issue #${ident.issue}` : ""),
         }));
     }
     return out;
