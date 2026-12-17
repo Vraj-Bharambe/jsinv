@@ -128,6 +128,7 @@ jobs:
             keep the unsigned `.xpi` once `xpinstall.signatures.required` is set to
             false in `about:config`. Release Firefox always requires a signature.
 
-            Vulnerability databases are not bundled. In the extension, step 1
-            (Databases) downloads and loads the latest retire.js and OSV in one
-            click; the README has the command-line downloads.
+            The Burp jar carries the retire.js database from its build, as an
+            offline fallback. Otherwise databases are not bundled: in the browser
+            extension, step 1 (Databases) downloads and loads the latest retire.js
+            and OSV in one click; the README has the command-line downloads.
