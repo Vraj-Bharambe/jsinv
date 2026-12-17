@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "jsinv - JS Component Inventory",
-  "version": "3.0.0.5",
+  "version": "3.0.1",
   "description": "Lists a website's JavaScript libraries with versions and known CVEs, from pages, bundles and sourcemaps. For security testing.",
   "permissions": [
     "storage",
@@ -54,6 +54,5 @@
     "type": "module"
   },
   "options_page": "options.html",
-  "minimum_chrome_version": "111",
-  "version_name": "3.0.0-beta.5"
+  "minimum_chrome_version": "111"
 }
