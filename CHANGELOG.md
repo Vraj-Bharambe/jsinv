@@ -2,6 +2,15 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### All front-ends
+- **OSV now finds advisories for libraries retire.js names differently from npm.**
+  Next.js, three.js, highlight.js, DataTables, the jQuery UI widgets, Froala and
+  mustache.js were looked up under their retire.js names (`nextjs`, `threejs`...),
+  which OSV doesn't use, so OSV returned nothing for them. Next.js alone has 188
+  advisories in OSV.
+
 ## [3.0.1]
 
 The first stable 3.0 release. It is numbered 3.0.1 rather than 3.0.0 because the

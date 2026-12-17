@@ -862,6 +862,11 @@ NPM_NAMES = {
     "styled-components": "styled-components", "emotion": "@emotion/react",
     "alpine.js": "alpinejs", "htmx": "htmx.org", "jquery validate": "jquery-validation",
     "jquery file upload": "blueimp-file-upload", "bootstrap datepicker": "bootstrap-datepicker",
+    # retire.js component names that differ from the npm package OSV files them under
+    "nextjs": "next", "threejs": "three", "highlightjs": "highlight.js",
+    "jquery.datatables": "datatables.net", "jquery-ui-dialog": "jquery-ui",
+    "jquery-ui-tooltip": "jquery-ui", "jquery-ui-autocomplete": "jquery-ui",
+    "froala": "froala-editor", "mustache.js": "mustache",
 }
 
 
