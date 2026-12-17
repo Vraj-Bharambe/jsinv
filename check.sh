@@ -113,6 +113,11 @@ if node tests/export-test.mjs > /tmp/jsinv-exp.log 2>&1; then
 else
   bad "report output (extension)"; cat /tmp/jsinv-exp.log
 fi
+if python3 tests/npm_name_test.py > /tmp/jsinv-npm.log 2>&1; then
+  ok "OSV package names (python): $(tail -1 /tmp/jsinv-npm.log)"
+else
+  bad "OSV package names (python)"; cat /tmp/jsinv-npm.log
+fi
 if python3 tests/cred_scope_test.py > /tmp/jsinv-cred.log 2>&1; then
   ok "CLI keeps -H/--cookie on the target host: $(tail -1 /tmp/jsinv-cred.log)"
 else
