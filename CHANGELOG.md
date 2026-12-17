@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [3.0.2]
 
 ### All front-ends
 - **OSV now finds advisories for libraries retire.js names differently from npm.**
