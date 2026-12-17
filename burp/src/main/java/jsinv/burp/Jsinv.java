@@ -60,7 +60,7 @@ import jsinv.engine.VulnStore;
  * it to a temp file and queues it. Analysis runs on worker threads.
  */
 public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItemsProvider {
-    static final String NAME = "jsinv";
+    static final String NAME = "Vulnerable JS Library Scanner";
     static final String[] INTERESTING = {".js", ".mjs", ".cjs", ".map", ".css", ".json", ".html", ".htm"};
     static final String[] SKIP = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2",
             ".ttf", ".eot", ".mp4", ".webm", ".pdf", ".zip"};

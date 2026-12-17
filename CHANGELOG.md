@@ -2,6 +2,14 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Burp Suite
+- **Burp lists the extension as "Vulnerable JS Library Scanner"**, a name that says
+  what it does, ahead of the BApp Store submission. Before, the Java build showed
+  "jsinv" and the Jython build "JS Component Inventory". The tab is still
+  "JS Components".
+
 ## [3.0.0-beta.5]
 
 ### Chrome Web Store
