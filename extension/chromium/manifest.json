@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "jsinv - JS Component Inventory",
-  "version": "3.0.0.4",
-  "description": "Inventories client-side JavaScript libraries with versions, file paths and CVE severity, for security testing. Reads versions from the live page and scans every script, sourcemap and lazy chunk it loads.",
+  "version": "3.0.0.5",
+  "description": "Lists a website's JavaScript libraries with versions and known CVEs, from pages, bundles and sourcemaps. For security testing.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -54,5 +54,6 @@
     "type": "module"
   },
   "options_page": "options.html",
-  "version_name": "3.0.0-beta.4"
+  "minimum_chrome_version": "111",
+  "version_name": "3.0.0-beta.5"
 }
