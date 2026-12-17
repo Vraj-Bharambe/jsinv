@@ -48,7 +48,7 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "3.0.0-beta.4"
+VERSION = "3.0.0-beta.5"
 
 
 def manifest_version(version):
@@ -78,9 +78,9 @@ COMMON = {
     "name": "jsinv - JS Component Inventory",
     "version": manifest_version(VERSION),
     "description": (
-        "Inventories client-side JavaScript libraries with versions, file paths and "
-        "CVE severity, for security testing. Reads versions from the live page and "
-        "scans every script, sourcemap and lazy chunk it loads."
+        # The Chrome Web Store refuses a description over 132 characters.
+        "Lists a website's JavaScript libraries with versions and known CVEs, from pages, "
+        "bundles and sourcemaps. For security testing."
     ),
     # Every entry must be used: addons.mozilla.org rejects unneeded permissions.
     "permissions": ["storage", "unlimitedStorage", "webRequest", "webNavigation",
@@ -102,6 +102,8 @@ def chromium_manifest():
     m = json.loads(json.dumps(COMMON))
     m["background"] = {"service_worker": "background.js", "type": "module"}
     m["options_page"] = "options.html"
+    # content_scripts "world": "MAIN" needs Chrome 111.
+    m["minimum_chrome_version"] = "111"
     if m["version"] != VERSION:
         m["version_name"] = VERSION     # Chromium shows "3.0.0-beta.1" instead of 3.0.0.1
     return m
@@ -253,6 +255,10 @@ def check_manifest(m, target):
             errs.append("chromium manifest must use background.service_worker")
         if "browser_specific_settings" in m:
             errs.append("browser_specific_settings is Firefox-only")
+        if int(m.get("minimum_chrome_version", "0")) < 111:
+            errs.append('content_scripts "world": "MAIN" needs minimum_chrome_version 111')
+    if len(m.get("description", "")) > 132:
+        errs.append("description is over 132 characters: the Chrome Web Store refuses the upload")
     # world:"MAIN" is what makes the runtime read possible; losing it is silent
     worlds = [c.get("world") for c in m.get("content_scripts", [])]
     if "MAIN" not in worlds:

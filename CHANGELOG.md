@@ -2,6 +2,20 @@
 
 Notable changes per release, newest first.
 
+## [3.0.0-beta.5]
+
+### Chrome Web Store
+- **Description shortened to 126 characters.** The Chrome Web Store refuses a
+  manifest description over 132; the build now checks it.
+- **`minimum_chrome_version` 111**, where content scripts can run in the page's own
+  world (the in-page version reads need it); the build checks it.
+- **Store icon padded** to Google's guideline: 96 px artwork inside 128 px.
+- `PRIVACY.md`: the privacy policy both stores link to. The Chrome Web Store counts
+  reading website content as handling user data even when it never leaves the
+  device, so the listing declares it.
+- `docs/chrome-web-store.md`: listing text, single purpose, a justification for each
+  permission, the privacy-form answers and reviewer test steps.
+
 ## [3.0.0-beta.4]
 
 ### Fixed
