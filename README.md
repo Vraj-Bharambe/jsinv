@@ -80,7 +80,7 @@ Works in Burp Suite Professional and Community. Two builds do the same job:
 
 | Build | Get it | Add it in Burp |
 |---|---|---|
-| **Java (Montoya API), 3.0 beta**: no Jython, faster | `jsinv-montoya.jar` from the [3.0 beta pre-release](https://github.com/Vraj-Bharambe/jsinv/releases), or `cd burp && gradle jar` in a clone | **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar |
+| **Java (Montoya API), 3.0 beta**: no Jython, faster | `jsinv-montoya.jar` from the [3.0 beta pre-release](https://github.com/Vraj-Bharambe/jsinv/releases), or `cd burp && ./gradlew jar` in a clone | **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar |
 | **Python (Jython), 2.3 stable** | `jsinv_burp.py` and `jsinv_core.py` from `jsinv-cli.zip`, kept in one folder | First select the [Jython standalone 2.7 JAR](https://www.jython.org/download) under **Settings › Extensions › Python environment**, then **Add**, type **Python**, choose `jsinv_burp.py` |
 
 Load one of them, not both. A **JS Components** tab appears. Then:
@@ -91,7 +91,9 @@ Load one of them, not both. A **JS Components** tab appears. Then:
    **Databases › Update databases** downloads fresh copies whenever you want.
    Offline, or must not contact anything but the target? Untick **Databases ›
    Download missing databases automatically** and use **Databases › Load…** with
-   files you copied over yourself.
+   files you copied over yourself. The jar carries a copy of the retire.js database
+   from its release, used until a newer one is downloaded or loaded, so even an
+   offline machine gets CVEs.
 2. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
    **Import › Proxy history** to analyse what Burp already captured.
 3. **Optional: send findings to the browser.** **Tools › Browser sync**, then

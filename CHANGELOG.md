@@ -9,6 +9,16 @@ Notable changes per release, newest first.
   what it does, ahead of the BApp Store submission. Before, the Java build showed
   "jsinv" and the Jython build "JS Component Inventory". The tab is still
   "JS Components".
+- **Works offline out of the box.** The jar carries the retire.js database as it was
+  at build time (Apache-2.0, licence included), and uses it until a newer copy is
+  downloaded or loaded. Before, a machine with no internet had no CVEs until files
+  were copied over by hand. The build fetches it and never commits it; an offline
+  build still succeeds, with a warning, and no bundled copy.
+- **Unloading stops database downloads.** The OSV download (about 220 MB) used to run
+  on after the extension was unloaded.
+- **Unexpected errors go to Burp's error log with their stack trace**
+  (Extensions › Installed › Errors), as well as the Log tab.
+- **Gradle wrapper**: `cd burp && ./gradlew jar` builds without installing Gradle.
 
 ## [3.0.0-beta.5]
 
