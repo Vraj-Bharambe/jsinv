@@ -948,7 +948,7 @@ if BURP:
     class BurpExtender(IBurpExtender, IHttpListener, ITab, IContextMenuFactory,
                        IExtensionStateListener):
 
-        EXT_NAME = "JS Component Inventory"
+        EXT_NAME = "Vulnerable JS Library Scanner"
         INTERESTING = (".js", ".mjs", ".cjs", ".map", ".css", ".json", ".html", ".htm")
         SKIP = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2",
                 ".ttf", ".eot", ".mp4", ".webm", ".pdf", ".zip")
@@ -1205,7 +1205,7 @@ if BURP:
             titles = JPanel()
             titles.setLayout(BoxLayout(titles, BoxLayout.Y_AXIS))
             titles.setOpaque(False)
-            title = JLabel("JS Component Inventory")
+            title = JLabel("Vulnerable JS Library Scanner")
             title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 3))
             self.status = JLabel("idle - 0 components / 0 responses")
             self.status.setForeground(muted_color())
