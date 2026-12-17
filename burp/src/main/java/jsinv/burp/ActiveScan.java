@@ -85,7 +85,7 @@ final class ActiveScan {
             try {
                 run(b);
             } catch (RuntimeException e) {
-                x.log("[!] active scan: " + e);
+                x.log("[!] active scan", e);
             } finally {
                 running = false;
                 SwingUtilities.invokeLater(() -> x.ui.setActiveButtons(false));
@@ -184,7 +184,7 @@ final class ActiveScan {
                         q.add(new Object[]{nxt, d + 1});
                     }
                 } catch (RuntimeException e) {
-                    x.log("[!] active worker: " + e);
+                    x.log("[!] active worker", e);
                 } finally {
                     synchronized (seenLock) {
                         inFlight[0]--;
@@ -279,7 +279,7 @@ final class ActiveScan {
                 }
             }
         } catch (MalformedURLException | RuntimeException e) {
-            x.log("[!] discover: " + e);
+            x.log("[!] discover", e);
         }
         return out;
     }
