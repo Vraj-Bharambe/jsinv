@@ -529,7 +529,7 @@ final class MainTab {
             x.log("[*] " + label + " written: " + path + " (" + count + " components)");
             setStatus(label + " saved: " + path);
         } catch (IOException e) {
-            x.log("[!] " + label + " export failed: " + e);
+            x.log("[!] " + label + " export failed", e);
             JOptionPane.showMessageDialog(parent(), "Could not write the " + label + " file:\n" + path + "\n\n" + e,
                     "Export failed", JOptionPane.ERROR_MESSAGE);
         }

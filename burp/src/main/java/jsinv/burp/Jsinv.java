@@ -144,6 +144,16 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         if (ui != null) ui.appendLog(line);
     }
 
+    /** An unexpected failure: shown like any line, with its stack trace in Burp's error log. */
+    void log(String msg, Throwable e) {
+        log(msg + ": " + e);
+        try {
+            api.logging().logToError(msg, e);
+        } catch (RuntimeException ignored) {
+            // the line above is still shown
+        }
+    }
+
     void debug(String msg) {
         if (ui != null && ui.debug()) log(msg);
     }
@@ -172,7 +182,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 }
             }
         } catch (RuntimeException e) {
-            log("[!] passive: " + e);
+            log("[!] passive", e);
         }
         return ResponseReceivedAction.continueWith(response);
     }
@@ -216,7 +226,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             Thread.currentThread().interrupt();
             return "no-body";
         } catch (RuntimeException e) {
-            log("[!] enqueue " + url + ": " + e);
+            log("[!] enqueue " + url, e);
             return "no-body";
         }
     }
@@ -231,7 +241,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException | OutOfMemoryError e) {
-                log("[!] worker: " + e);
+                log("[!] worker", e);
             }
         }
     }
@@ -281,7 +291,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 ui.refreshHosts();
                 ui.setStatus(null);
             } catch (RuntimeException e) {
-                log("[!] import failed: " + e);
+                log("[!] import failed", e);
             }
         });
     }
@@ -439,7 +449,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             log("[!] issue raised: " + r.component + " " + r.version);
         } catch (RuntimeException e) {
             inv.releaseIssue(r);
-            log("[!] addScanIssue: " + e);
+            log("[!] addScanIssue", e);
         }
     }
 
@@ -480,7 +490,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             }
             log("[*] inventory issue raised (" + rows.size() + " components, " + n + " vulnerable)");
         } catch (RuntimeException e) {
-            log("[!] push issues: " + e);
+            log("[!] push issues", e);
         }
     }
 
@@ -560,7 +570,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 sync = new SyncServer(token, this::syncPayload, SyncServer.PORT).start();
                 log("[*] browser sync on: 127.0.0.1:" + SyncServer.PORT + " (Tools > Copy browser pairing code, paste it in the extension settings)");
             } catch (IOException e) {
-                log("[!] browser sync could not listen on 127.0.0.1:" + SyncServer.PORT + ": " + e);
+                log("[!] browser sync could not listen on 127.0.0.1:" + SyncServer.PORT, e);
                 on = false;
             }
         } else {
@@ -676,7 +686,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 else log("=> history looks usable - use Import > Proxy history.");
                 log("--- end ---");
             } catch (RuntimeException e) {
-                log("[!] diagnostics: " + e);
+                log("[!] diagnostics", e);
             }
         });
     }
@@ -702,6 +712,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     private void unload() {
         unloaded = true;
         active.stop.set(true);
+        dbs.stop();
         for (Thread t : workers) t.interrupt();
         if (sync != null) sync.stop();
         sync = null;
@@ -717,7 +728,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                         + (svc.port() == 80 || svc.port() == 443 ? "" : ":" + svc.port()));
             }
         } catch (RuntimeException e) {
-            log("[!] host refresh: " + e);
+            log("[!] host refresh", e);
         }
         return hosts;
     }
