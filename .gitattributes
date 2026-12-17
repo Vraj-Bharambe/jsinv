@@ -11,3 +11,4 @@
 *.png binary
 *.xpi binary
 *.zip binary
+*.jar binary

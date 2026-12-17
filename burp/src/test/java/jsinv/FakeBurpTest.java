@@ -52,6 +52,11 @@ public final class FakeBurpTest {
         check("registers a handler, a tab, a context menu and an unload handler",
                 burp.handler != null && burp.tab != null && burp.menus != null && burp.unloading != null);
 
+        // offline, with downloads off, the retire.js copy inside the jar still loads
+        check("the bundled retire.js DB loads with no download",
+                waitFor(() -> probe.hasDb("retire") && new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains("bundled with this release"))));
+        probe.dropDb("retire");             // the checks below start from an empty store
+
         // passive: a vulnerable jQuery arrives through the proxy
         burp.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/js/jquery.min.js",
                 FakeBurp.response(200, "script", "/*! jQuery v1.12.4 | (c) jQuery Foundation */ var x=1;", Map.of()),

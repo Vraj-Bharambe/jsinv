@@ -1,4 +1,4 @@
-// jsinv for Burp Suite (Montoya API). Build: gradle jar  ->  build/libs/jsinv-montoya.jar
+// jsinv for Burp Suite (Montoya API). Build: ./gradlew jar  ->  build/libs/jsinv-montoya.jar
 // The jar holds everything it needs; the Montoya API itself is supplied by Burp.
 plugins {
     id 'java'
@@ -29,6 +29,31 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
     options.compilerArgs += ['-Xlint:all', '-Xlint:-serial']
 }
+
+// retire.js's database (Apache-2.0, licence in src/main/resources/jsinv) goes in the jar as an
+// offline fallback. Fetched at build time, never committed (see .gitignore). Offline, the build
+// still succeeds, with a warning, and the extension then relies on downloaded or loaded copies.
+def retireUrl = 'https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json'
+def bundledDir = layout.buildDirectory.dir('bundled')
+def fetchRetireDb = tasks.register('fetchRetireDb') {
+    def out = bundledDir.get().file('jsinv/jsrepository-v2.json').asFile
+    outputs.file(out)
+    doLast {
+        out.parentFile.mkdirs()
+        try {
+            def text = new URL(retireUrl).getText('UTF-8')
+            def parsed = new groovy.json.JsonSlurper().parseText(text)
+            if (!(parsed instanceof Map) || parsed.size() < 10) throw new GradleException('not a retire.js repository')
+            out.setText(text, 'UTF-8')
+            logger.lifecycle("Bundled retire.js DB: ${parsed.size()} libraries")
+        } catch (Exception e) {
+            out.delete()
+            logger.warn("WARNING: retire.js DB not bundled (${e.message}); the jar has no offline fallback")
+        }
+    }
+}
+sourceSets.main.resources.srcDir(bundledDir)
+tasks.named('processResources') { dependsOn fetchRetireDb }
 
 jar {
     archiveFileName = 'jsinv-montoya.jar'

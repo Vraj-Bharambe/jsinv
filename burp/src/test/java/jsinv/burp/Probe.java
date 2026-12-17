@@ -40,6 +40,15 @@ public final class Probe {
         x.dbs.loadInBackground(kind, path, kind);
     }
 
+    public boolean hasDb(String kind) {
+        return x.store.labels().contains(kind);
+    }
+
+    /** Drop a loaded database, so a test can start from an empty store. */
+    public void dropDb(String kind) {
+        x.store.replace(kind, null);
+    }
+
     public void rescore() {
         x.rescoreAll("test");
     }

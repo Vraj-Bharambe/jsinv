@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import jsinv.engine.Json;
 import jsinv.engine.OsvDB;
 import jsinv.engine.RetireDB;
 import jsinv.engine.Rules;
@@ -39,11 +41,20 @@ final class Databases {
     private static final String[] SNYK_NAMES = {"snyk.json", "snyk-export.json", "snyk-db.json"};
     private static final Map<String, String> LABEL = Map.of("retire", "retire.js DB", "osv", "OSV data", "snyk", "Snyk data");
 
+    /** A retire.js copy inside the jar, refreshed at each release, so a machine with no internet still gets CVEs. */
+    static final String BUNDLED_RETIRE = "/jsinv/jsrepository-v2.json";
+
     private final Jsinv x;
     volatile String job;    // "Downloading OSV 40%" while an update runs
+    private volatile boolean stopped, retireIsBundled;
 
     Databases(Jsinv x) {
         this.x = x;
+    }
+
+    /** Extension unloaded: stop any download or update between chunks and records. */
+    void stop() {
+        stopped = true;
     }
 
     static File dir() {
@@ -69,23 +80,41 @@ final class Databases {
             String path = first(dirs, (String[]) k[1], (Boolean) k[2]);
             if (path != null) load((String) k[0], path, "auto-loaded");
         }
+        if (!x.store.labels().contains("retire")) loadBundledRetire();
         if (!x.inv.rows.isEmpty()) x.rescoreAll("databases");
         List<String> missing = new ArrayList<>(), names = new ArrayList<>();
         for (String[] s : SOURCES) {
-            if (!x.store.labels().contains(s[0])) {
+            if (!x.store.labels().contains(s[0]) || (s[0].equals("retire") && retireIsBundled)) {
                 missing.add(s[0]);
                 names.add(s[1]);
             }
         }
+        if (stopped) return;
         if (!missing.isEmpty() && x.ui.autoDownload()) {
-            x.log("[*] no " + String.join(" or ", names) + " database yet: downloading it now "
+            x.log("[*] downloading the latest " + String.join(" and ", names) + " data now "
                     + "(Databases > Update databases does this any time)");
             update(missing, true);
         } else if (!missing.isEmpty()) {
-            x.log("[*] no " + String.join(" or ", names) + " database: automatic download is off. "
+            x.log("[*] automatic download is off, so " + String.join(" and ", names) + " was not downloaded. "
                     + "Databases > Update databases fetches it, or Load... takes a file.");
         }
         x.ui.setStatus(null);
+    }
+
+    /** The retire.js copy shipped in the jar, used until a newer one is downloaded or loaded. */
+    void loadBundledRetire() {
+        try (InputStream in = Databases.class.getResourceAsStream(BUNDLED_RETIRE)) {
+            if (in == null) return;
+            RetireDB db = new RetireDB(Json.obj(Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8))),
+                    "bundled:" + BUNDLED_RETIRE);
+            if (db.count() == 0) return;
+            x.store.replace("retire", db);
+            retireIsBundled = true;
+            x.log(String.format("[*] %s: using the copy bundled with this release (%d records). "
+                    + "Databases > Update databases fetches the latest.", LABEL.get("retire"), db.count()));
+        } catch (IOException | RuntimeException e) {
+            x.log("[!] bundled retire.js DB", e);
+        }
     }
 
     private static String first(Set<File> dirs, String[] names, boolean foldersToo) {
@@ -114,11 +143,12 @@ final class Databases {
                 return 0;
             }
             x.store.replace(kind, db);
+            if (kind.equals("retire")) retireIsBundled = false;
             x.log(String.format("[*] %s %s: %s (%d records, %.1fs)", LABEL.get(kind), how, path, db.count(),
                     (System.currentTimeMillis() - start) / 1000.0));
             return db.count();
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            x.log("[!] " + kind + " load failed (" + path + "): " + e);
+            x.log("[!] " + kind + " load failed (" + path + ")", e);
             return 0;
         }
     }
@@ -147,13 +177,18 @@ final class Databases {
             for (String[] s : SOURCES) {
                 String kind = s[0], label = s[1], url = s[2];
                 if (!kinds.contains(kind)) continue;
+                if (stopped) break;
                 File dest = new File(folder, s[3]);
                 File part = partial(dest);
                 try {
                     x.log("[*] " + label + ": downloading " + url);
                     if (kind.equals("osv")) stream(url, part, label);
                     else viaBurp(url, part);
-                    if (onlyMissing && x.store.labels().contains(kind)) {
+                    if (stopped) {
+                        Files.deleteIfExists(part.toPath());
+                        break;
+                    }
+                    if (onlyMissing && x.store.labels().contains(kind) && !(kind.equals("retire") && retireIsBundled)) {
                         Files.deleteIfExists(part.toPath());
                         x.log("[*] " + label + ": loaded by hand meanwhile, keeping that");
                         continue;
@@ -181,7 +216,7 @@ final class Databases {
                 }
             }
         } catch (IOException e) {
-            x.log("[!] database update: " + e);
+            x.log("[!] database update", e);
         } finally {
             job = null;
             if (!done.isEmpty()) x.rescoreAll(String.join(" + ", done));
@@ -223,6 +258,7 @@ final class Databases {
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) {
+                if (stopped) throw new IOException("extension unloaded, download stopped");
                 out.write(buf, 0, n);
                 got += n;
                 int now = total > 0 ? (int) (got * 20 / total) : (int) (got / 10_000_000);
@@ -233,6 +269,8 @@ final class Databases {
                     x.ui.setStatus(null);
                 }
             }
+        } finally {
+            conn.disconnect();
         }
         if (total > 0 && got != total) throw new IOException("download cut short (" + got + " of " + total + " bytes)");
     }
