@@ -40,7 +40,7 @@ import re
 import sys
 from functools import cmp_to_key
 
-__version__ = "3.0.0-beta.5"
+__version__ = "3.0.1"
 
 # --------------------------------------------------------------------------- py2/3
 try:

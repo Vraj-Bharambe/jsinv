@@ -2,7 +2,10 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [3.0.1]
+
+The first stable 3.0 release. It is numbered 3.0.1 rather than 3.0.0 because the
+browser stores already carry 3.0.0.5 (beta 5), and a store refuses a lower version.
 
 ### Burp Suite
 - **Burp lists the extension as "Vulnerable JS Library Scanner"**, a name that says
