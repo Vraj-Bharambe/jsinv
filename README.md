@@ -84,14 +84,11 @@ then open the file. Chrome's **Load unpacked** already survives restarts.
 **Supported: Burp Suite Professional only.** The Java build reports through Burp's
 scanner and crawls hosts for scripts, both Professional features, so in Community
 Edition it loads nothing and says so in its output. Burp Suite DAST is not supported
-(the extension has a Swing tab). Two builds do the same job:
+(the extension has a Swing tab).
 
-| Build | Get it | Add it in Burp |
-|---|---|---|
-| **Java (Montoya API), 3.0**: no Jython, faster | `jsinv-montoya.jar` from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest), or `cd burp && ./gradlew jar` in a clone | **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar |
-| **Python (Jython), legacy** | `jsinv_burp.py` and `jsinv_core.py` from `jsinv-cli.zip`, kept in one folder | First select the [Jython standalone 2.7 JAR](https://www.jython.org/download) under **Settings › Extensions › Python environment**, then **Add**, type **Python**, choose `jsinv_burp.py` |
-
-Load one of them, not both. A **JS Components** tab appears. Then:
+Get `jsinv-montoya.jar` from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest),
+or run `cd burp && ./gradlew jar` in a clone. In Burp: **Extensions › Installed › Add**,
+*Extension type* **Java**, choose the jar. A **JS Components** tab appears. Then:
 
 1. **CVE mapping is automatic.** On first load the extension downloads the retire.js
    and OSV databases into `~/.jsinv` and loads them; the Log tab shows the progress

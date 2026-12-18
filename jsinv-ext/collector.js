@@ -231,9 +231,12 @@
     // ---- 5. every resource the browser actually fetched ------------------
     // The real asset list, lazy chunks included. No crawling needed.
     try {
+      // fetch/XHR entries are left out: timing does not say their method, and the
+      // background fetches each URL again, so a POST would be replayed as a GET.
+      // The background already sees the GET ones through webRequest.
       const res = performance.getEntriesByType("resource")
-        .filter((r) => /script|link|fetch|xmlhttprequest|other/.test(r.initiatorType) ||
-                       /\.(m?js|css|json|map)(\?|$)/i.test(r.name))
+        .filter((r) => !/^(fetch|xmlhttprequest)$/.test(r.initiatorType) &&
+                       (/script|link|other/.test(r.initiatorType) || /\.(m?js|css|json|map)(\?|$)/i.test(r.name)))
         .map((r) => r.name);
       const inline = [...document.querySelectorAll("script[src]")].map((s) => s.src);
       out.scripts = [...new Set([...res, ...inline])]

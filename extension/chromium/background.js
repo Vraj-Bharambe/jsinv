@@ -111,7 +111,14 @@ async function analyzeDiscovered(tabId, url, depth = 0) {
     state.outOfScope = (state.outOfScope || 0) + 1;
     return;
   }
-  await analyzeUrl(tabId, url, depth);
+  // The check above sees only the first URL: a 3xx from it must not take the
+  // session elsewhere, so the extension's own requests do not follow redirects.
+  await analyzeUrl(tabId, url, depth, settings.sameOriginOnly ? "manual" : "follow");
+}
+
+const MAX_ERRORS = 200;
+function noteError(state, msg) {
+  if (state.errors.length < MAX_ERRORS) state.errors.push(msg);
 }
 
 /** Run jobs with a small concurrency limit instead of strictly one at a time. */
@@ -542,11 +549,12 @@ function burpInfo(here) {
 }
 
 // ------------------------------------------------------------------ fetching
-async function fetchText(url) {
+async function fetchText(url, redirect = "follow") {
   try {
     // credentials:"include" so authenticated chunks are reachable - the browser's
     // own session is the whole advantage of scanning from inside it.
-    const resp = await fetch(url, { credentials: "include", redirect: "follow" });
+    const resp = await fetch(url, { credentials: "include", redirect });
+    if (resp.type === "opaqueredirect") return { status: 0, body: "", type: "", redirectBlocked: true };
     if (!resp.ok) return { status: resp.status, body: "", type: "" };
     const type = resp.headers.get("content-type") || "";
     const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
@@ -613,7 +621,7 @@ function addFindings(state, findings, origin) {
 }
 
 /** Fingerprint one asset, then follow what it points at. */
-async function analyzeUrl(tabId, url, depth = 0) {
+async function analyzeUrl(tabId, url, depth = 0, redirect = "follow") {
   const state = tabState(tabId);
   const key = url.split("#")[0];
   // Before "seen": unticking In-scope only and pressing Scan must still work.
@@ -623,8 +631,9 @@ async function analyzeUrl(tabId, url, depth = 0) {
   state.seen.add(key);
   state.scanning++;
   try {
-    const { status, body, type, error, finalUrl, redirected } = await fetchText(url);
-    if (error) state.errors.push(`${url}: ${error}`);
+    const { status, body, type, error, finalUrl, redirected, redirectBlocked } = await fetchText(url, redirect);
+    if (error) noteError(state, `${url}: ${error}`);
+    if (redirectBlocked) state.outOfScope = (state.outOfScope || 0) + 1;
     if (!body) return;
     // fetch() will not expose intermediate hops (redirect:"manual" yields an opaque
     // response with no Location), so record the endpoints we can see.
@@ -637,7 +646,7 @@ async function analyzeUrl(tabId, url, depth = 0) {
     // R4: nothing fails silently. detect() cuts the text at scanLimit, so
     // anything past that point is invisible unless the popup says so.
     if (body.length > settings.scanLimit) {
-      state.errors.push(
+      noteError(state,
         `${url}: ${body.length} B, only the first ${settings.scanLimit} B scanned `
         + "(raise the scan limit in Settings)");
     }
@@ -860,6 +869,8 @@ api.webRequest.onCompleted.addListener(
       })();
       return;
     }
+    // The asset is fetched again: never turn the page's POST (checkout, delete) into a GET.
+    if (details.method !== "GET") return;
     if (!ASSET_EXT.test(url) && !/javascript|json|css/i.test(details.type)) {
       if (!["script", "stylesheet", "xmlhttprequest", "other"].includes(details.type)) return;
     }

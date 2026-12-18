@@ -4,13 +4,9 @@ jsinv_core.py - shared detection engine for the JS component inventory tooling.
 
 THIS FILE IS THE SINGLE SOURCE OF TRUTH.
 
-It is imported unchanged by:
-  - jsinv.py        (CLI, CPython 3.x)
-  - jsinv_burp.py   (Burp Suite extension, Jython 2.7)
-
-So it must stay Python 2.7 AND 3.x compatible:
-  no f-strings, no dataclasses, no type hints, no keyword-only args,
-  no nonlocal, io.open() instead of open(encoding=).
+It is imported by jsinv.py (the CLI). The browser extension (jsinv-ext/) and
+the Burp extension (burp/, Java) are ports of it, held to it by the generated
+rules and tests/engine-parity.mjs.
 
 Why this file exists: in the previous design the detector tables were copied
 into the extension by hand and silently drifted (49 signatures vs 65), so the
@@ -371,7 +367,7 @@ def ver_key(v):
         if p.isdigit():
             out.append((0, int(p), ""))
         elif p:
-            out.append((1, 0, p.lower()))
+            out.append((-1, 0, p.lower()))   # text below a missing part: 3.0.0-rc1 < 3.0.0
     return out
 
 
@@ -380,7 +376,8 @@ _VER_PAD = (0, 0, "")
 
 def ver_cmp(a, b):
     """-1, 0 or 1. A missing part counts as zero, so 2.0 == 2.0.0: a fix in
-    "2.0.0" covers a site on "2.0". The JavaScript and Java engines do the same."""
+    "2.0.0" covers a site on "2.0". A text part sorts below zero, so a pre-release
+    comes before its release. The JavaScript and Java engines do the same."""
     ka, kb = ver_key(a), ver_key(b)
     for i in range(max(len(ka), len(kb))):
         x = ka[i] if i < len(ka) else _VER_PAD
@@ -1065,8 +1062,6 @@ class OsvDB(object):
                     self._load_file(_os.path.join(root, fn))
 
     def _load_zip(self, path):
-        if sys.platform.startswith("java"):
-            return self._load_zip_java(path)
         import zipfile
         zf = zipfile.ZipFile(path)
         try:
@@ -1075,36 +1070,6 @@ class OsvDB(object):
                     continue
                 try:
                     self.add_record(json.loads(_u(zf.read(name))))
-                except Exception:
-                    continue
-        finally:
-            zf.close()
-
-    def _load_zip_java(self, path):
-        """Jython (Burp): Java's unzip. Jython's zipfile module took over two
-        minutes on the 220 MB npm archive; this reads it in seconds."""
-        import jarray
-        from java.io import ByteArrayOutputStream
-        from java.util.zip import ZipFile
-        zf = ZipFile(path)
-        buf = jarray.zeros(65536, "b")
-        try:
-            entries = zf.entries()
-            while entries.hasMoreElements():
-                entry = entries.nextElement()
-                if not entry.getName().lower().endswith(".json"):
-                    continue
-                stream, out = zf.getInputStream(entry), ByteArrayOutputStream()
-                try:
-                    while True:
-                        n = stream.read(buf)
-                        if n < 0:
-                            break
-                        out.write(buf, 0, n)
-                finally:
-                    stream.close()
-                try:
-                    self.add_record(json.loads(out.toString("UTF-8")))
                 except Exception:
                     continue
         finally:
@@ -1132,7 +1097,7 @@ class OsvDB(object):
     def compact(rec):
         """Only the fields matching and reporting use - the same cut as
         OsvDB.compact in the extension's vulndb.js. The npm archive holds over
-        230,000 records; kept whole they exhaust Burp's (Jython's) memory."""
+        230,000 records; kept whole they cost hundreds of MB."""
         if not isinstance(rec, dict) or not rec.get("id"):
             return None
         affected = []

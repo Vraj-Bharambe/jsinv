@@ -82,8 +82,8 @@ public final class Core {
     private static final Object[] VER_PAD = {0, BigInteger.ZERO, ""};
 
     /**
-     * core.ver_cmp(): part by part, numbers before text, and a missing part counts
-     * as zero, so 2.0 == 2.0.0.
+     * core.ver_cmp(): part by part, a missing part counts as zero, so 2.0 == 2.0.0,
+     * and text sorts below zero, so a pre-release comes before its release.
      */
     public static int compareVersions(String a, String b) {
         List<Object[]> ka = verKey(a), kb = verKey(b);
@@ -101,7 +101,7 @@ public final class Core {
         List<Object[]> out = new ArrayList<>();
         for (String p : VER_SPLIT.split(v == null ? "" : v, -1)) {
             if (allDigits(p)) out.add(new Object[]{0, new BigInteger(p), ""});
-            else if (!p.isEmpty()) out.add(new Object[]{1, BigInteger.ZERO, p.toLowerCase()});
+            else if (!p.isEmpty()) out.add(new Object[]{-1, BigInteger.ZERO, p.toLowerCase()});   // 3.0.0-rc1 < 3.0.0
         }
         return out;
     }

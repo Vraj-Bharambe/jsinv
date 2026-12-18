@@ -87,7 +87,7 @@ jobs:
         # The CLI is useful without the extension; ship it as its own archive.
         run: |
           mkdir -p dist/jsinv-cli
-          cp jsinv.py jsinv_core.py jsinv_burp.py jsinv-collect.js \
+          cp jsinv.py jsinv_core.py jsinv-collect.js \
              gen_js_rules.py build_windows.bat README.md LICENSE dist/jsinv-cli/
           (cd dist && zip -rq jsinv-cli.zip jsinv-cli)
 

@@ -22,6 +22,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JSeparator;
 import javax.swing.JTable;
 import javax.swing.SwingConstants;
+import javax.swing.plaf.basic.BasicHTML;
 import javax.swing.UIManager;
 import javax.swing.table.DefaultTableCellRenderer;
 
@@ -262,6 +263,8 @@ final class Look {
             this.monoFont = mono;
             this.mutedText = muted;
             if (right) setHorizontalAlignment(SwingConstants.RIGHT);
+            // Cells hold page-chosen text: rendered as HTML, an <img> in it is fetched outside Burp.
+            putClientProperty("html.disable", Boolean.TRUE);
         }
 
         @Override
@@ -273,7 +276,7 @@ final class Look {
             setFont(font);
             String text = value == null ? "" : value.toString();
             if (!sel && (mutedText || text.equals("-") || text.isEmpty())) setForeground(muted());
-            setToolTipText(text.length() > 30 ? text : null);
+            setToolTipText(text.length() > 30 && !BasicHTML.isHTMLString(text) ? text : null);   // tooltips render HTML too
             return this;
         }
     }
