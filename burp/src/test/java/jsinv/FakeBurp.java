@@ -205,11 +205,20 @@ public final class FakeBurp {
                 case "registerSuiteTab": tab = (java.awt.Component) a[1]; return null;
                 case "registerContextMenuItemsProvider": menus = (ContextMenuItemsProvider) a[0]; return null;
                 case "createRawEditor": {
-                    java.awt.Component c = new javax.swing.JPanel();
+                    // A read-only text area stands in for Burp's editor, so a render shows the text.
+                    javax.swing.JTextArea area = new javax.swing.JTextArea();
+                    area.setEditable(false);
+                    area.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 13));
+                    area.setBorder(javax.swing.BorderFactory.createEmptyBorder(8, 12, 8, 12));
+                    java.awt.Component c = new javax.swing.JScrollPane(area);
                     return proxy(burp.api.montoya.ui.editor.RawEditor.class, (p2, m2, a2) -> {
                         switch (m2.getName()) {
                             case "uiComponent": return c;
-                            case "setContents": editorText = new String(((ByteArray) a2[0]).getBytes(), StandardCharsets.UTF_8); return null;
+                            case "setContents":
+                                editorText = new String(((ByteArray) a2[0]).getBytes(), StandardCharsets.UTF_8);
+                                area.setText(editorText);
+                                return null;
+                            case "setCaretPosition": area.setCaretPosition((Integer) a2[0]); return null;
                             default: return dflt(m2);
                         }
                     });
