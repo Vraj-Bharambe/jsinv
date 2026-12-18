@@ -1,8 +1,9 @@
 # OSV npm snapshot
 
-`osv-npm-snapshot.json` (bundled in the jar at build time, never committed) is a
-subset of the OSV.dev npm data, cut to the packages this extension can identify and
-to the fields it matches on.
+`osv-npm-snapshot.json` (bundled in the jar at build time, never committed) holds
+every npm security advisory in the OSV.dev data at build time, cut to the fields this
+extension matches on. Malicious-package reports (MAL-*) are left out: they name no
+library a site serves.
 
 Source: https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
 

@@ -117,7 +117,7 @@ jobs:
 
             | File | For | How |
             |---|---|---|
-            | `jsinv-montoya.jar` | Burp Suite Professional (Community: inventory only) | Extensions → Add → Java → this jar. No Jython needed. |
+            | `jsinv-montoya.jar` | Burp Suite Professional | Extensions → Add → Java → this jar. No Jython needed. |
             | `jsinv-chromium.zip` | Chrome, Edge, Brave | unzip, then `chrome://extensions` → Developer mode → Load unpacked |
             | `jsinv-firefox-signed.xpi` | Firefox, Zen, LibreWolf | open it in Firefox (or drag it onto the window) → Add. Permanent. Present when the release was signed. |
             | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on (gone after a restart) |

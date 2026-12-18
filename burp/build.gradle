@@ -55,17 +55,17 @@ def fetchRetireDb = tasks.register('fetchRetireDb') {
 sourceSets.main.resources.srcDir(bundledDir)
 tasks.named('processResources') { dependsOn fetchRetireDb }
 
-// An OSV/GHSA snapshot cut to the packages the engine can name (OsvSnapshot.java), so a
-// machine with no internet still gets CVEs from both sources. Fetched at build time like
-// retire.js; offline the build still succeeds, with a warning.
+// Every npm security advisory from OSV/GHSA (malicious-package reports left out, see
+// OsvSnapshot.java), so a machine with no internet still gets CVEs from both sources.
+// Fetched at build time like retire.js; offline the build still succeeds, with a warning.
 def osvDir = layout.buildDirectory.dir('osv-snapshot')
 def osvSnapshot = tasks.register('osvSnapshot', JavaExec) {
-    dependsOn classes, fetchRetireDb
+    dependsOn classes
     def out = osvDir.get().file('jsinv/osv-npm-snapshot.json').asFile
     outputs.file(out)
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'jsinv.engine.OsvSnapshot'
-    args out.path, bundledDir.get().file('jsinv/jsrepository-v2.json').asFile.path
+    args out.path
     ignoreExitValue = true
     doLast {
         if (executionResult.get().exitValue != 0) {

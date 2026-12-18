@@ -11,7 +11,6 @@ import burp.api.montoya.http.handler.RequestToBeSentAction;
 import burp.api.montoya.http.handler.ResponseReceivedAction;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.responses.HttpResponse;
-import burp.api.montoya.proxy.ProxyHttpRequestResponse;
 import burp.api.montoya.scanner.AuditResult;
 import burp.api.montoya.scanner.ConsolidationAction;
 import burp.api.montoya.scanner.scancheck.PassiveScanCheck;
@@ -97,6 +96,13 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         this.api = api;
         api.extension().setName(NAME);
         community = edition(api) == BurpSuiteEdition.COMMUNITY_EDITION;
+        if (community) {
+            // Professional only: issues go through the scanner and the active scan crawls, neither in Community.
+            String msg = NAME + " requires Burp Suite Professional. Nothing was registered in Community Edition.";
+            api.logging().logToOutput(msg);
+            api.logging().raiseInfoEvent(msg);
+            return;
+        }
         fetcher = new Fetcher(this);
         active = new ActiveScan(this);
         dbs = new Databases(this);
@@ -293,64 +299,43 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             try {
                 String label = history ? "proxy history" : "site map";
                 boolean scopeOnly = ui.scopeOnly();
-                int[] skipped = new int[2];   // out of scope, not a script/page/style/JSON
-                ui.setStatus("reading " + label + "...");
-                // Burp's filters drop what cannot be analysed before a list is built, so only
-                // candidates are held, and they are read one at a time below.
-                List<?> items;
+                // seen, queued, already analysed, out of scope, not script/page/style/JSON, no usable response
+                int[] n = new int[6];
+                log("[*] importing from " + label + " ...");
+                ui.setStatus("importing " + label + "...");
+                // Each item is handled inside Burp's filter, which then drops it: no list of
+                // messages is ever built, and an item is released once it is queued (a temp-file copy).
                 if (history) {
-                    items = api.proxy().history(p -> {
-                        try {
-                            String url = p.finalRequest().url();
-                            if (scopeOnly && !api.scope().isInScope(url)) { skipped[0]++; return false; }
-                            if (p.response() == null) return false;
-                            if (!interesting(url, Fetcher.mime(p.response()))) { skipped[1]++; return false; }
-                            return true;
-                        } catch (RuntimeException e) {
-                            return false;
+                    api.proxy().history(p -> {
+                        if (!unloaded) {
+                            try {
+                                importOne(p.finalRequest().url(), () -> HttpRequestResponse.httpRequestResponse(p.finalRequest(), p.response()), scopeOnly, n);
+                            } catch (RuntimeException ignoredItem) {
+                                // one unreadable item does not stop the import
+                            }
                         }
+                        return false;
                     });
                 } else {
-                    items = api.siteMap().requestResponses(node -> {
-                        try {
-                            String url = node.url();
-                            if (scopeOnly && !api.scope().isInScope(url)) { skipped[0]++; return false; }
-                            return true;
-                        } catch (RuntimeException e) {
-                            return false;
+                    api.siteMap().requestResponses(node -> {
+                        if (!unloaded) {
+                            try {
+                                importOne(node.url(), node::requestResponse, scopeOnly, n);
+                            } catch (RuntimeException ignoredItem) {
+                                // one unreadable item does not stop the import
+                            }
                         }
+                        return false;
                     });
                 }
-                log("[*] importing " + items.size() + " candidate items from " + label + " ...");
-                ui.setStatus("importing " + items.size() + " items...");
-                int queued = 0, noResp = 0, dupes = 0, ignored = skipped[1];
-                for (int i = 0; i < items.size() && !unloaded; i++) {
-                    try {
-                        Object it = items.get(i);
-                        HttpRequestResponse msg = it instanceof ProxyHttpRequestResponse
-                                ? HttpRequestResponse.httpRequestResponse(((ProxyHttpRequestResponse) it).finalRequest(),
-                                        ((ProxyHttpRequestResponse) it).response())
-                                : (HttpRequestResponse) it;
-                        fetcher.rememberSession(msg.request());
-                        switch (enqueue(msg.request().url(), msg, "import", true)) {
-                            case "queued": queued++; break;
-                            case "seen": dupes++; break;
-                            case "ignored": ignored++; break;
-                            default: noResp++;
-                        }
-                    } catch (RuntimeException ignoredItem) {
-                        // one unreadable item does not stop the import
-                    }
-                }
                 if (unloaded) return;
-                int scope = skipped[0];
-                log(String.format("[*] import: %d queued, %d already analysed, %d out of scope, %d not "
+                log(String.format("[*] import: %d items, %d queued, %d already analysed, %d out of scope, %d not "
                         + "scripts/pages/styles/JSON, %d without a usable response (none, 304, redirect or error)",
-                        queued, dupes, scope, ignored, noResp));
-                if (queued == 0) {
-                    if (scope > 0) log("[!] everything was discarded by the scope filter. Untick 'In-scope only', or set Target > Scope.");
-                    else if (items.isEmpty() && ignored == 0) log("[!] " + label + " has nothing usable in this Burp session - browse the target through this Burp first.");
-                    else if (dupes > 0) log("[*] nothing new; these were already analysed. Press Clear first to re-analyse.");
+                        n[0], n[1], n[2], n[3], n[4], n[5]));
+                if (n[1] == 0) {
+                    if (n[3] > 0) log("[!] everything was discarded by the scope filter. Untick 'In-scope only', or set Target > Scope.");
+                    else if (n[0] == 0) log("[!] " + label + " is EMPTY in this Burp session - browse the target through this Burp first.");
+                    else if (n[2] > 0) log("[*] nothing new; these were already analysed. Press Clear first to re-analyse.");
                     else log("[!] nothing usable: no stored script, page, stylesheet or JSON responses.");
                 }
                 ui.refreshHosts();
@@ -359,6 +344,26 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 log("[!] import failed", e);
             }
         });
+    }
+
+    private void importOne(String url, java.util.function.Supplier<HttpRequestResponse> message, boolean scopeOnly, int[] n) {
+        n[0]++;
+        if (scopeOnly && !api.scope().isInScope(url)) {
+            n[3]++;
+            return;
+        }
+        HttpRequestResponse msg = message.get();
+        if (msg == null || msg.response() == null) {
+            n[5]++;
+            return;
+        }
+        fetcher.rememberSession(msg.request());
+        switch (enqueue(url, msg, "import", true)) {
+            case "queued": n[1]++; break;
+            case "seen": n[2]++; break;
+            case "ignored": n[4]++; break;
+            default: n[5]++;
+        }
     }
 
     // ------------------------------------------------------------------ analysis

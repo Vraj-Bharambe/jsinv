@@ -241,7 +241,8 @@ public final class FakeBurp {
                 List<HttpRequestResponse> out = new ArrayList<>();
                 for (HttpRequestResponse h : history) {
                     Object node = proxy(burp.api.montoya.sitemap.SiteMapNode.class,
-                            (p2, m2, a2) -> m2.getName().equals("url") ? h.request().url() : dflt(m2));
+                            (p2, m2, a2) -> m2.getName().equals("url") ? h.request().url()
+                                    : m2.getName().equals("requestResponse") ? h : dflt(m2));
                     if (a == null || ((burp.api.montoya.sitemap.SiteMapFilter) a[0]).matches((burp.api.montoya.sitemap.SiteMapNode) node)) out.add(h);
                 }
                 return out;
