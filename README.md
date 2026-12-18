@@ -11,6 +11,9 @@ In your browser, in Burp Suite, or from the command line, all driven by one dete
 [![CI](https://img.shields.io/github/actions/workflow/status/Vraj-Bharambe/jsinv/ci.yml?branch=main&label=CI)](https://github.com/Vraj-Bharambe/jsinv/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/Vraj-Bharambe/jsinv?color=5ea2ff)](LICENSE)
 
+**[⬇ Download the Burp Suite extension (jsinv-montoya.jar)](https://github.com/Vraj-Bharambe/jsinv/releases/latest/download/jsinv-montoya.jar)**<br>
+In Burp: **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar. [Setup and other builds](#burp-suite-extension)
+
 <img src="docs/screenshots/browser-panel.png" width="760" alt="The jsinv browser panel: four workflow steps, a severity summary, and vulnerable components with their CVEs">
 
 </div>

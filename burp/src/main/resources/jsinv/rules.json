@@ -44,7 +44,7 @@
   "video": "Video.js",
   "vue": "Vue.js"
  },
- "CORE_VERSION": "3.0.2",
+ "CORE_VERSION": "3.0.3",
  "GENERIC_NAME_BLOCKLIST": [
   "adapted",
   "all",

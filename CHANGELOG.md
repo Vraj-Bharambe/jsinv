@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [3.0.3]
 
 ### Burp Suite (changes from PortSwigger's BApp review)
 - **Issues go through Burp's scanner.** Vulnerable libraries are now reported by a
