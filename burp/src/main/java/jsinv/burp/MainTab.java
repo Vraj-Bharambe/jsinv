@@ -70,7 +70,6 @@ final class MainTab {
     private JComboBox<String> hostBox;
     private JTextField fThreads, fDepth, fMax, filter;
     private JButton btnStart, btnStop;
-    private static final String PRO_ONLY = "Needs Burp Suite Professional";
     private File exportDir;
     private final AtomicBoolean refreshPending = new AtomicBoolean();
 
@@ -172,13 +171,8 @@ final class MainTab {
         cbScope = new JCheckBox("In-scope only", false);
         cbScope.addActionListener(e -> applyScope());
         cbMaps = new JCheckBox("Fetch .map", true);
-        cbIssues = new JCheckBox("Report issues to scanner", !x.community);
+        cbIssues = new JCheckBox("Report issues to scanner", true);
         cbIssues.setToolTipText("Vulnerable libraries are reported by Burp's passive scanner (Dashboard and Target > Issues)");
-        if (x.community) {
-            // Community has no scanner issues: a live toggle would do nothing.
-            cbIssues.setEnabled(false);
-            cbIssues.setToolTipText(PRO_ONLY + ": Community Edition has no scanner issues");
-        }
         cbDebug = new JCheckBoxMenuItem("Debug log", false);
         cbSync = new JCheckBoxMenuItem("Browser sync", false);
         cbSync.addActionListener(e -> Jsinv.thread("jsinv-sync-toggle", () -> x.setSync(cbSync.isSelected())));
@@ -207,10 +201,6 @@ final class MainTab {
         r1.add(Box.createHorizontalStrut(6));
         List<JMenuItem> ex = new ArrayList<>();
         JMenuItem sendIssues = Look.item("Send to Burp Issues", e -> Jsinv.thread("jsinv-issues", x::pushIssues));
-        if (x.community) {
-            sendIssues.setEnabled(false);
-            sendIssues.setToolTipText(PRO_ONLY);
-        }
         ex.add(sendIssues);
         ex.add(null);
         ex.add(Look.item("CSV...", e -> exportCsv()));
@@ -297,13 +287,6 @@ final class MainTab {
         r2.add(btnStart);
         r2.add(Box.createHorizontalStrut(6));
         r2.add(btnStop);
-        if (x.community) {
-            // Crawling a host for scripts is a Professional capability.
-            for (java.awt.Component c : r2.getComponents()) {
-                c.setEnabled(false);
-                if (c instanceof javax.swing.JComponent) ((javax.swing.JComponent) c).setToolTipText(PRO_ONLY);
-            }
-        }
         controls.add(r2);
 
         // results
@@ -458,7 +441,7 @@ final class MainTab {
 
     void setActiveButtons(boolean running) {
         SwingUtilities.invokeLater(() -> {
-            btnStart.setEnabled(!running && !x.community);
+            btnStart.setEnabled(!running);
             btnStop.setEnabled(running);
         });
     }

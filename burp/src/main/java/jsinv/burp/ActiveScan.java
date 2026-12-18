@@ -1,8 +1,6 @@
 package jsinv.burp;
 
 import burp.api.montoya.http.message.HttpRequestResponse;
-import burp.api.montoya.proxy.ProxyHttpRequestResponse;
-import burp.api.montoya.sitemap.SiteMapFilter;
 
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -65,10 +63,6 @@ final class ActiveScan {
     }
 
     void start(String target) {
-        if (x.community) {
-            x.log("[!] active scan needs Burp Suite Professional");
-            return;
-        }
         if (running) {
             x.log("[*] an active scan is already running");
             return;
@@ -116,17 +110,27 @@ final class ActiveScan {
 
         Set<String> seeds = new LinkedHashSet<>();
         seeds.add(base + "/");
+        // Seeds are read inside Burp's filters, which keep nothing: no copy of the history
+        // or site map is built, only the URL strings of this host.
         try {
-            for (ProxyHttpRequestResponse item : x.api.proxy().history()) addSeed(seeds, item.finalRequest().url(), host, followUnsafe);
-        } catch (RuntimeException ignored) {
-            // an unreadable history item does not stop the scan
-        }
-        try {
-            for (HttpRequestResponse item : x.api.siteMap().requestResponses(SiteMapFilter.prefixFilter(base))) {
-                addSeed(seeds, item.request().url(), host, followUnsafe);
-            }
-        } catch (RuntimeException ignored) {
-            // as above
+            x.api.proxy().history(item -> {
+                try {
+                    addSeed(seeds, item.finalRequest().url(), host, followUnsafe);
+                } catch (RuntimeException ignored) {
+                    // an unreadable history item does not stop the scan
+                }
+                return false;
+            });
+            x.api.siteMap().requestResponses(node -> {
+                try {
+                    addSeed(seeds, node.url(), host, followUnsafe);
+                } catch (RuntimeException ignored) {
+                    // as above
+                }
+                return false;
+            });
+        } catch (RuntimeException e) {
+            x.log("[!] active scan seeds", e);
         }
         if (x.ui.manifests()) for (String p : Discover.MANIFEST_PATHS) seeds.add(base + p);
         x.log("[*] " + seeds.size() + " seed URLs");

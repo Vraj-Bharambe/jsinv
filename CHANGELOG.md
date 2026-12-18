@@ -2,11 +2,13 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [3.0.4]
 
 ### Burp Suite
 - **Professional only.** In Community Edition the extension now loads nothing and says
-  so in its output; Burp Suite DAST is not supported.
+  so in its output and in Burp's event log; Burp Suite DAST is not supported.
+- **The active scan seeds from history the same way**, inside Burp's filters, instead
+  of copying the whole proxy history first.
 - **The bundled OSV snapshot holds every npm security advisory** (about 8,000), not only
   those for libraries the engine names. Malicious-package reports, which name no library
   a site serves, are left out; that is what makes the full set fit in the jar.
