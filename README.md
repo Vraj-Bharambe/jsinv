@@ -113,7 +113,7 @@ or run `cd burp && ./gradlew jar` in a clone. In Burp: **Extensions › Installe
 Python 3, no dependencies. It is in `jsinv-cli.zip` too.
 
 ```bash
-python3 jsinv.py --selftest                       # 66 checks, all should pass
+python3 jsinv.py --selftest                       # every check should pass
 python3 jsinv.py -u https://app.target.tld/ --md report.md
 ```
 

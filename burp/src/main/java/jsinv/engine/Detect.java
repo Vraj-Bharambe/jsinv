@@ -88,7 +88,7 @@ public final class Detect {
     static String resolveRef(String t, String ref, int before) {
         if (ref == null || ref.isEmpty()) return "";
         Matcher m = Pattern.compile("(?:^|[^\\w$.])" + Pattern.quote(ref) + "\\s*=\\s*[\"']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"']")
-                .matcher(t).region(Math.max(0, before - 400000), before);
+                .matcher(t).region(0, before);
         String last = "";
         while (m.find()) last = m.group(1);
         return last;
