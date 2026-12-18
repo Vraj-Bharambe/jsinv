@@ -9,8 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import javax.swing.SwingUtilities;
 
+import burp.api.montoya.core.BurpSuiteEdition;
 import burp.api.montoya.core.ToolType;
+import burp.api.montoya.scanner.ConsolidationAction;
 import burp.api.montoya.http.message.HttpRequestResponse;
 
 /**
@@ -49,13 +52,16 @@ public final class FakeBurpTest {
         ext.initialize(burp.api());
         jsinv.burp.Probe probe = new jsinv.burp.Probe(ext);
 
-        check("registers a handler, a tab, a context menu and an unload handler",
-                burp.handler != null && burp.tab != null && burp.menus != null && burp.unloading != null);
+        check("registers a handler, a passive scan check, a tab, a context menu and an unload handler",
+                burp.handler != null && burp.passiveCheck != null && burp.tab != null && burp.menus != null && burp.unloading != null);
 
         // offline, with downloads off, the retire.js copy inside the jar still loads
         check("the bundled retire.js DB loads with no download",
                 waitFor(() -> probe.hasDb("retire") && new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains("bundled with this release"))));
+        check("the bundled OSV snapshot loads with no download",
+                waitFor(() -> probe.hasDb("osv") && new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains("snapshot bundled"))));
         probe.dropDb("retire");             // the checks below start from an empty store
+        probe.dropDb("osv");
 
         // passive: a vulnerable jQuery arrives through the proxy
         burp.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/js/jquery.min.js",
@@ -94,13 +100,40 @@ public final class FakeBurpTest {
                 + "\"events\":[{\"introduced\":\"1.2\"},{\"fixed\":\"3.5.0\"}]}]}]}", StandardCharsets.UTF_8);
         probe.loadDb("osv", osv.getPath());
         check("loading OSV re-scores jQuery as Medium", waitFor(() -> "medium".equals(probe.severity("jQuery", "1.12.4"))));
-        check("a Burp issue is raised once", waitFor(() -> burp.issues.size() == 1)
-                && String.valueOf(burp.issues.get(0).get("name")).contains("jQuery 1.12.4 [Medium]"));
         probe.rescore();
         Thread.sleep(200);
-        check("re-scoring does not raise the same issue again", burp.issues.size() == 1);
-        String detailHtml = String.valueOf(burp.issues.get(0).get("detail"));
+        check("nothing is written to the site map behind the scanner's back", burp.issues.isEmpty());
+        HttpRequestResponse jq = FakeBurp.rr(FakeBurp.request("https://app.test/js/jquery.min.js", List.of()),
+                FakeBurp.response(200, "script", "/*! jQuery v1.12.4 | (c) jQuery Foundation */ var x=1;", Map.of()));
+        var found = burp.passiveCheck.doCheck(jq).auditIssues();
+        check("the passive scan check reports jQuery 1.12.4 as Medium", found.size() == 1
+                && found.get(0).name().contains("jQuery 1.12.4 [Medium]"));
+        check("Burp keeps one copy of a repeated issue",
+                burp.passiveCheck.consolidateIssues(found.get(0), burp.passiveCheck.doCheck(jq).auditIssues().get(0))
+                        == ConsolidationAction.KEEP_EXISTING);
+        String detailHtml = found.get(0).detail();
         check("issue detail escapes markup from the target", detailHtml.contains("&lt;script&gt;") && !detailHtml.contains("<script"));
+        HttpRequestResponse fresh = FakeBurp.rr(FakeBurp.request("https://app.test/old/jquery.js", List.of()),
+                FakeBurp.response(200, "script", "/*! jQuery v1.12.4 */", Map.of()));
+        check("the scan check analyses a response the proxy never saw", burp.passiveCheck.doCheck(fresh).auditIssues().size() == 1
+                && probe.seen("https://app.test/old/jquery.js"));
+        HttpRequestResponse png = FakeBurp.rr(FakeBurp.request("https://app.test/a.png", List.of()),
+                FakeBurp.response(200, "png", "x", Map.of()));
+        check("the scan check ignores images", burp.passiveCheck.doCheck(png).auditIssues().isEmpty());
+
+        // the Evidence pane is Burp's own editor
+        SwingUtilities.invokeAndWait(() -> probe.showDetail("jQuery", "1.12.4"));
+        check("the Evidence editor shows the advisory", burp.editorText.contains("CVE-2020-11022"));
+
+        // import reads only candidates from proxy history
+        burp.history.add(FakeBurp.rr(FakeBurp.request("https://app.test/vendor/moment.js", List.of()),
+                FakeBurp.response(200, "script", "//! moment.js\n//! version : 2.18.1\n", Map.of())));
+        burp.history.add(FakeBurp.rr(FakeBurp.request("https://app.test/pic.png", List.of()),
+                FakeBurp.response(200, "png", "x", Map.of())));
+        probe.importHistory();
+        check("Import > Proxy history analyses a stored script", waitFor(() -> probe.seen("https://app.test/vendor/moment.js")));
+        check("import skips images before reading them", !probe.seen("https://app.test/pic.png")
+                && waitFor(() -> new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains("import: 1 queued"))));
 
         // In-scope only hides rows outside Burp's scope, and they come back
         burp.scope = u -> !u.contains("app.test");
@@ -166,6 +199,24 @@ public final class FakeBurpTest {
         for (String line : burp.log) if (line.contains("[!] worker") || line.contains("Exception")) errors.add(line);
         check("no worker errors in the log", errors.isEmpty());
         for (String e : errors) System.out.println("      " + e);
+
+        // Community: no scanner issues, no active scan, the inventory still works
+        FakeBurp ce = new FakeBurp();
+        ce.prefs.put("auto_db", "0");
+        ce.edition = BurpSuiteEdition.COMMUNITY_EDITION;
+        jsinv.burp.Jsinv ceExt = new jsinv.burp.Jsinv();
+        ceExt.initialize(ce.api());
+        jsinv.burp.Probe ceProbe = new jsinv.burp.Probe(ceExt);
+        check("Community: no passive scan check is registered", ce.passiveCheck == null);
+        check("Community: the context menu offers no active scan",
+                ce.menus.provideMenuItems(FakeBurp.menuEvent(List.of(sel))).size() == 1);
+        ceProbe.activeScan("https://shop.test");
+        Thread.sleep(200);
+        check("Community: active scan is refused", !ceProbe.activeRunning() && ce.requested.isEmpty());
+        ce.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/js/jquery.min.js",
+                FakeBurp.response(200, "script", "/*! jQuery v1.12.4 */", Map.of()), ToolType.PROXY));
+        check("Community: passive inventory still works", waitFor(() -> has(ceProbe, "jQuery", "1.12.4")));
+        ce.unloading.run();
 
         System.out.println(passed + " passed, " + failed + " failed");
         System.exit(failed == 0 ? 0 : 1);

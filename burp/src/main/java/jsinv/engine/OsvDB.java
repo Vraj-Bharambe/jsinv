@@ -90,6 +90,18 @@ public final class OsvDB implements VulnSource {
         } catch (IOException | RuntimeException e) {
             return;
         }
+        addAll(data);
+    }
+
+    /** Records from JSON text: the snapshot bundled in the jar. */
+    public int loadText(String text, String label) {
+        path = label;
+        addAll(Json.parse(text));
+        pool.clear();
+        return count;
+    }
+
+    private void addAll(Object data) {
         if (data instanceof Map && Json.obj(data).containsKey("vulns")) data = Json.obj(data).get("vulns");
         if (data instanceof List) {
             for (Object rec : Json.arr(data)) addRecord(rec);
