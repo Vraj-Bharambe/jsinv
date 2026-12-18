@@ -35,13 +35,15 @@ In Burp: **Extensions › Installed › Add**, *Extension type* **Java**, choose
 
 ## Browser extension
 
-<img src="docs/screenshots/browser-panel.png" width="760" alt="The jsinv browser panel: four workflow steps, a severity summary, and vulnerable components with their CVEs">
-
-<img src="docs/screenshots/browser-detail.png" width="760" alt="A component opened in the panel, showing each advisory with its severity, CVE and fixed-in version">
-
 Chrome, Edge, Brave, Firefox and Zen. The panel runs left to right in the order you
 work: **1 Databases → 2 Scan → 3 Burp → 4 Export**. Click a severity tile to show only
 that severity.
+
+<img src="docs/screenshots/browser-panel.png" width="760" alt="The jsinv browser panel: four workflow steps, a severity summary, and vulnerable components with their CVEs">
+
+Click a component to open it and see each advisory with its severity, CVE and fixed-in version.
+
+<img src="docs/screenshots/browser-detail.png" width="760" alt="A component opened in the panel, showing each advisory with its severity, CVE and fixed-in version">
 
 ## Burp Suite extension
 
