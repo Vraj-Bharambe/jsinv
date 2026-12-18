@@ -1,6 +1,5 @@
-"""Burp -> browser sync endpoint, run outside Burp: the Jython server
-(jsinv_burp.SyncServer) and, when the jar is built, the Montoya one
-(burp/.../SyncServer.java). Both must refuse exactly the same things.
+"""Burp -> browser sync endpoint (burp/.../SyncServer.java), run outside Burp
+from the built jar.
 
 The endpoint is a trust boundary: any web page can send requests to 127.0.0.1,
 so every refusal below is a security property, not a nicety.
@@ -8,26 +7,14 @@ so every refusal below is a security property, not a nicety.
     python3 tests/sync_server_test.py     (JSINV_JAR: the jar, default burp/build/libs)
 """
 import json
+import secrets
 import os
 import subprocess
 import sys
 
-try:
-    import http.client as httplib
-except ImportError:  # Jython / Python 2
-    import httplib
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import jsinv_burp as jb  # noqa: E402
-import jsinv_core as core  # noqa: E402
+import http.client as httplib
 
 PORT = 27859
-ROW = {"component": "Lodash", "version": "4.17.15", "confidence": "high",
-       "methods": {"signature"}, "origins": {"passive"},
-       "locations": [{"file": "https://app.tld/static/main.js", "line": 1,
-                      "col": 1, "evidence": "x", "method": "signature"}],
-       "vulns": [core.make_vuln("high", "CVE-2020-8203", "Prototype pollution",
-                                below="4.17.19")]}
 
 
 def get(token, path="/v1/findings", host="127.0.0.1:%d" % PORT, method="GET"):
@@ -61,7 +48,7 @@ class JavaServer(object):
 
 
 def run(label, start, failed):
-    token = jb.new_sync_token()
+    token = secrets.token_hex(18)
     wrong = token[:-1] + ("1" if token[-1] == "0" else "0")
     srv = start(token)
     print(label)
@@ -91,15 +78,12 @@ def run(label, start, failed):
 
 def main():
     failed = []
-    run("Jython extension (jsinv_burp.py)", lambda token: jb.SyncServer(
-        token, lambda: {"rows": core.rows_to_json([ROW])}, port=PORT).start(), failed)
-    servers = 1
-    if os.path.isfile(JAR):
-        run("Montoya extension (jsinv-montoya.jar)", JavaServer, failed)
-        servers = 2
-    else:
-        print("skip  Montoya extension: %s not built" % os.path.relpath(JAR))
-    print("%d passed, %d failed" % (9 * servers - len(failed), len(failed)))
+    if not os.path.isfile(JAR):
+        # Locally without Java this is a skip; on CI a missing jar must not pass silently.
+        print("%s  %s not built: cd burp && ./gradlew jar" % ("FAIL" if os.environ.get("CI") else "skip", os.path.relpath(JAR)))
+        return 1 if os.environ.get("CI") else 0
+    run("Montoya extension (jsinv-montoya.jar)", JavaServer, failed)
+    print("%d passed, %d failed" % (9 - len(failed), len(failed)))
     return 1 if failed else 0
 
 

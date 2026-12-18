@@ -160,8 +160,8 @@ if ((Get-Command gradle -ErrorAction SilentlyContinue) -and (Get-Command java -E
     Write-Host "   skip Java 17+ and Gradle not installed: the parity tests below skip Java" -ForegroundColor Yellow
 }
 
-Step "7. Python syntax (all targets, including the Jython extension)"
-$pycOut = & $py -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py 2>&1
+Step "7. Python syntax"
+$pycOut = & $py -m py_compile jsinv_core.py jsinv.py gen_js_rules.py build_ext.py 2>&1
 $pycCode = $LASTEXITCODE
 if ($pycCode -eq 0) {
     Ok "all python files compile"

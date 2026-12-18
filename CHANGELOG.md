@@ -2,6 +2,30 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### All engines
+- **A pre-release now sorts before its release.** `3.0.0-rc1` counted as newer than
+  `3.0.0`, so an advisory fixed in 3.0.0 missed a site on the release candidate.
+
+### Burp Suite
+- **The table draws page text as plain text.** A component name starting with `<html>`
+  (from a page's generator tag) was rendered as HTML, and Swing fetched any image in it
+  from the tester's machine, outside Burp.
+- **A response dropped from the full queue can be analysed again**; it used to stay
+  marked as seen, so a later import skipped it as "already analysed".
+- **Only Proxy and Repeater traffic is queued.** Scanner and Intruder responses crowded
+  real files out of the queue; the scanner's still reach the passive scan check.
+- **A failed OSV download falls back to the bundled snapshot** instead of leaving no
+  OSV data when there is no earlier copy on disk.
+- **The Jython build (`jsinv_burp.py`) is gone.** Use `jsinv-montoya.jar`.
+
+### Browser extension
+- **The extension's own requests no longer follow redirects** while "same origin only"
+  is on: a 3xx from an in-scope URL could take the session to another host.
+- **Requests the page sent with POST (or any non-GET) are not fetched again as a GET**,
+  and fetch/XHR entries from the page's resource list are no longer re-requested.
+
 ## [3.0.4]
 
 ### Burp Suite

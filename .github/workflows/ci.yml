@@ -81,8 +81,8 @@ jobs:
         # A syntax error there means the whole script fails to load on Windows.
         run: python3 tests/ps_lint.py
 
-      - name: Python compiles (including the Jython extension)
-        run: python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py
+      - name: Python compiles
+        run: python3 -m py_compile jsinv_core.py jsinv.py gen_js_rules.py build_ext.py
 
       - name: Burp sync endpoint refuses what it must
         # Any web page can reach 127.0.0.1; token, Host and read-only checks are the boundary.
