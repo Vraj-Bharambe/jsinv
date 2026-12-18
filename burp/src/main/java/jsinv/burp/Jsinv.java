@@ -88,15 +88,12 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     private volatile boolean unloaded, mapScopeHint;
     /** Every long-lived thread, interrupted on unload. */
     private final List<Thread> workers = Collections.synchronizedList(new ArrayList<>());
-    /** Community has no scanner issues and active scanning belongs to Professional. */
-    boolean community;
 
     @Override
     public void initialize(MontoyaApi api) {
         this.api = api;
         api.extension().setName(NAME);
-        community = edition(api) == BurpSuiteEdition.COMMUNITY_EDITION;
-        if (community) {
+        if (edition(api) == BurpSuiteEdition.COMMUNITY_EDITION) {
             // Professional only: issues go through the scanner and the active scan crawls, neither in Community.
             String msg = NAME + " requires Burp Suite Professional. Nothing was registered in Community Edition.";
             api.logging().logToOutput(msg);
@@ -112,7 +109,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             workers.add(t);
         }
         api.http().registerHttpHandler(this);
-        if (!community) api.scanner().registerPassiveScanCheck(this, ScanCheckType.PER_REQUEST);
+        api.scanner().registerPassiveScanCheck(this, ScanCheckType.PER_REQUEST);
         api.userInterface().registerContextMenuItemsProvider(this);
         api.userInterface().registerSuiteTab("JS Components", ui.panel);
         api.extension().registerUnloadingHandler(this::unload);
@@ -124,13 +121,9 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 Rules.CORE_VERSION, Rules.CORE_VERSION, Rules.SIGNATURES.size(), Rules.MARKERS.size()));
         log("    Passive fingerprinting is ON for all proxied traffic.");
         log("    Import > Proxy history analyses what Burp already captured.");
-        if (community) {
-            log("    Burp Suite Community: issues and active scan need Professional; the inventory works as usual.");
-        } else {
-            log("    Vulnerable libraries are reported by Burp's passive scanner (Dashboard / Issues).");
-            log("    'Active scan' re-walks a host with your live session and hunts");
-            log("    manifests, service workers, source maps and lazy chunks (GET only).");
-        }
+        log("    Vulnerable libraries are reported by Burp's passive scanner (Dashboard / Issues).");
+        log("    'Active scan' re-walks a host with your live session and hunts");
+        log("    manifests, service workers, source maps and lazy chunks (GET only).");
         log("    Tools > Self-test proves this extension detects exactly what the CLI does.");
     }
 
@@ -530,7 +523,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     }
 
     boolean autoIssues() {
-        return !community && ui.autoIssues();
+        return ui.autoIssues();
     }
 
     /** Export > Send to Burp Issues: an explicit, one-off copy of what the table holds. */
@@ -655,7 +648,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             ui.selectHost(base);
             active.start(base);
         });
-        return community ? List.of(scan) : List.of(scan, act);
+        return List.of(scan, act);
     }
 
     private void scanSelected(List<HttpRequestResponse> selected) {
