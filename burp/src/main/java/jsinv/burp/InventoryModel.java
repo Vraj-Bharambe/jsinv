@@ -96,19 +96,11 @@ final class InventoryModel extends AbstractTableModel {
             Map<String, Boolean> cache = new HashMap<>();
             for (Row r : inv.rows) {
                 if (!inv.inScope(r, cache)) continue;
-                if (filter.isEmpty() || haystack(r).contains(filter)) next.add(r);
+                if (filter.isEmpty() || r.searchText().contains(filter)) next.add(r);
             }
         }
         view = next;
         fireTableDataChanged();
-    }
-
-    private static String haystack(Row r) {
-        StringBuilder b = new StringBuilder(r.component).append(' ').append(r.version);
-        for (String m : r.methods) b.append(' ').append(m);
-        for (Map<String, Object> v : r.vulns) b.append(' ').append(Json.str(v.get("cve"))).append(' ').append(Json.str(v.get("id")));
-        for (Map<String, Object> loc : r.locations) b.append(' ').append(Json.str(loc.get("file")));
-        return b.toString().toLowerCase();
     }
 
     String detail(Row r) {

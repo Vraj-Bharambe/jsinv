@@ -43,10 +43,14 @@ final class Databases {
 
     /** A retire.js copy inside the jar, refreshed at each release, so a machine with no internet still gets CVEs. */
     static final String BUNDLED_RETIRE = "/jsinv/jsrepository-v2.json";
+    /** OSV/GHSA records for the packages the engine can name, cut at build time (OsvSnapshot). */
+    static final String BUNDLED_OSV = "/jsinv/osv-npm-snapshot.json";
 
     private final Jsinv x;
     volatile String job;    // "Downloading OSV 40%" while an update runs
-    private volatile boolean stopped, retireIsBundled;
+    private volatile boolean stopped;
+    /** Kinds now served from the copy in the jar: still downloaded when online. */
+    private final Set<String> bundled = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     Databases(Jsinv x) {
         this.x = x;
@@ -63,6 +67,15 @@ final class Databases {
 
     /** Load what is on disk, then download whichever free database is still missing. */
     void autoload() {
+        try {
+            autoloadUnchecked();
+        } catch (RuntimeException e) {
+            x.log("[!] database auto-load failed; use Databases > Update or Load", e);
+            x.ui.setStatus(null);
+        }
+    }
+
+    private void autoloadUnchecked() {
         Set<File> dirs = new LinkedHashSet<>();
         dirs.add(dir());
         try {
@@ -81,10 +94,11 @@ final class Databases {
             if (path != null) load((String) k[0], path, "auto-loaded");
         }
         if (!x.store.labels().contains("retire")) loadBundledRetire();
+        if (!x.store.labels().contains("osv")) loadBundledOsv();
         if (!x.inv.rows.isEmpty()) x.rescoreAll("databases");
         List<String> missing = new ArrayList<>(), names = new ArrayList<>();
         for (String[] s : SOURCES) {
-            if (!x.store.labels().contains(s[0]) || (s[0].equals("retire") && retireIsBundled)) {
+            if (!x.store.labels().contains(s[0]) || bundled.contains(s[0])) {
                 missing.add(s[0]);
                 names.add(s[1]);
             }
@@ -109,11 +123,26 @@ final class Databases {
                     "bundled:" + BUNDLED_RETIRE);
             if (db.count() == 0) return;
             x.store.replace("retire", db);
-            retireIsBundled = true;
+            bundled.add("retire");
             x.log(String.format("[*] %s: using the copy bundled with this release (%d records). "
                     + "Databases > Update databases fetches the latest.", LABEL.get("retire"), db.count()));
         } catch (IOException | RuntimeException e) {
             x.log("[!] bundled retire.js DB", e);
+        }
+    }
+
+    /** The OSV snapshot shipped in the jar, used until the full archive is downloaded or loaded. */
+    void loadBundledOsv() {
+        try (InputStream in = Databases.class.getResourceAsStream(BUNDLED_OSV)) {
+            if (in == null) return;
+            OsvDB db = new OsvDB();
+            if (db.loadText(new String(in.readAllBytes(), StandardCharsets.UTF_8), "bundled:" + BUNDLED_OSV) == 0) return;
+            x.store.replace("osv", db);
+            bundled.add("osv");
+            x.log(String.format("[*] %s: using the snapshot bundled with this release (%d records). "
+                    + "Databases > Update databases fetches the full set.", LABEL.get("osv"), db.count()));
+        } catch (IOException | RuntimeException e) {
+            x.log("[!] bundled OSV snapshot", e);
         }
     }
 
@@ -143,7 +172,7 @@ final class Databases {
                 return 0;
             }
             x.store.replace(kind, db);
-            if (kind.equals("retire")) retireIsBundled = false;
+            bundled.remove(kind);
             x.log(String.format("[*] %s %s: %s (%d records, %.1fs)", LABEL.get(kind), how, path, db.count(),
                     (System.currentTimeMillis() - start) / 1000.0));
             return db.count();
@@ -188,7 +217,7 @@ final class Databases {
                         Files.deleteIfExists(part.toPath());
                         break;
                     }
-                    if (onlyMissing && x.store.labels().contains(kind) && !(kind.equals("retire") && retireIsBundled)) {
+                    if (onlyMissing && x.store.labels().contains(kind) && !bundled.contains(kind)) {
                         Files.deleteIfExists(part.toPath());
                         x.log("[*] " + label + ": loaded by hand meanwhile, keeping that");
                         continue;
@@ -231,19 +260,21 @@ final class Databases {
         return new File(dest.getParentFile(), dot < 0 ? n + ".download" : n.substring(0, dot) + ".download" + n.substring(dot));
     }
 
-    /** Small files go through Burp, so its upstream proxy and TLS settings apply. */
+    /** Small files go through Burp, so its upstream proxy settings apply; the server's certificate is verified. */
     private void viaBurp(String url, File part) throws IOException {
         HttpRequestResponse rr = x.api.http().sendRequest(HttpRequest.httpRequestFromUrl(url)
-                .withHeader("User-Agent", "jsinv/" + Rules.CORE_VERSION), RequestOptions.requestOptions().withResponseTimeout(60000));
+                .withHeader("User-Agent", "jsinv/" + Rules.CORE_VERSION), RequestOptions.requestOptions()
+                        .withUpstreamTLSVerification().withResponseTimeout(60000));
         if (rr.response() == null) throw new IOException("no response from " + url);
         if (rr.response().statusCode() != 200) throw new IOException("HTTP " + rr.response().statusCode() + " from " + url);
         Files.write(part.toPath(), rr.response().body().getBytes());
     }
 
     /**
-     * shortcut: the 220 MB OSV archive streams through java.net, outside Burp's
-     * upstream proxy, because sendRequest() holds the whole body in memory twice.
-     * Upgrade when Montoya can stream a response to disk.
+     * The 220 MB OSV archive streams to disk through java.net (default JVM certificate
+     * checks), not sendRequest(): sendRequest() returns only once the whole body is in
+     * memory, so it could neither show progress, nor stop mid-download on unload, nor
+     * avoid holding 220 MB (twice, as ByteArray and byte[]) in Burp's heap.
      */
     private void stream(String url, File part, String label) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();

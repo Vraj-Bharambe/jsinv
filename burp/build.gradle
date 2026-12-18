@@ -55,8 +55,30 @@ def fetchRetireDb = tasks.register('fetchRetireDb') {
 sourceSets.main.resources.srcDir(bundledDir)
 tasks.named('processResources') { dependsOn fetchRetireDb }
 
+// An OSV/GHSA snapshot cut to the packages the engine can name (OsvSnapshot.java), so a
+// machine with no internet still gets CVEs from both sources. Fetched at build time like
+// retire.js; offline the build still succeeds, with a warning.
+def osvDir = layout.buildDirectory.dir('osv-snapshot')
+def osvSnapshot = tasks.register('osvSnapshot', JavaExec) {
+    dependsOn classes, fetchRetireDb
+    def out = osvDir.get().file('jsinv/osv-npm-snapshot.json').asFile
+    outputs.file(out)
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'jsinv.engine.OsvSnapshot'
+    args out.path, bundledDir.get().file('jsinv/jsrepository-v2.json').asFile.path
+    ignoreExitValue = true
+    doLast {
+        if (executionResult.get().exitValue != 0) {
+            out.delete()
+            logger.warn('WARNING: OSV snapshot not bundled; the jar has no offline OSV fallback')
+        }
+    }
+}
+
 jar {
     archiveFileName = 'jsinv-montoya.jar'
+    dependsOn osvSnapshot
+    from(osvDir)
     manifest {
         attributes('Implementation-Title': 'jsinv', 'Implementation-Version': coreVersion)
     }
@@ -74,12 +96,12 @@ sourceSets {
     test {
         java.srcDirs = ['src/test/java']
         compileClasspath += sourceSets.main.output + configurations.compileClasspath
-        runtimeClasspath += sourceSets.main.output + configurations.compileClasspath
+        runtimeClasspath += sourceSets.main.output + configurations.compileClasspath + files(osvDir)
     }
 }
 
 tasks.register('fakeBurpTest', JavaExec) {
-    dependsOn testClasses
+    dependsOn testClasses, osvSnapshot
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'jsinv.FakeBurpTest'
     jvmArgs '-Djava.awt.headless=true'

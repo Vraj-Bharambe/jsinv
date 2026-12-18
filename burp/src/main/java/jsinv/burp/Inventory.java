@@ -19,6 +19,8 @@ final class Inventory {
     final List<Row> rows = new ArrayList<>();
     private final Map<String, Row> index = new HashMap<>();
     final Set<String> seenUrls = new HashSet<>();
+    /** URLs whose analysis has finished (seenUrls is claimed when they are queued). */
+    private final Set<String> analysed = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<String> issued = new HashSet<>();
     /** Bumped by Clear: work queued before it is dropped. */
     volatile int gen;
@@ -78,10 +80,38 @@ final class Inventory {
                 row.methods.add(f.method);
                 // The same file analysed twice is one location: hits count evidence.
                 row.addLocation(f);
+                row.touch();
                 if (!row.vulns.isEmpty() && !toRaise.contains(row)) toRaise.add(row);
             }
         }
         return toRaise;
+    }
+
+    void markAnalysed(String url) {
+        analysed.add(url);
+    }
+
+    boolean isAnalysed(String url) {
+        return analysed.contains(url);
+    }
+
+    /** Vulnerable rows with evidence in this response, or in a source it maps. */
+    List<Row> vulnerableAt(String url) {
+        List<Row> out = new ArrayList<>();
+        String viaMap = url + " -> ";
+        synchronized (lock) {
+            for (Row r : rows) {
+                if (r.vulns.isEmpty()) continue;
+                for (Map<String, Object> loc : r.locations) {
+                    String file = String.valueOf(loc.get("file"));
+                    if (file.equals(url) || file.startsWith(viaMap)) {
+                        out.add(r);
+                        break;
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     /** Claims the issue key for a row; false when one was already raised. */
@@ -103,6 +133,7 @@ final class Inventory {
             rows.clear();
             index.clear();
             seenUrls.clear();
+            analysed.clear();
         }
         synchronized (issued) {
             issued.clear();

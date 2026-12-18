@@ -2,6 +2,7 @@ package jsinv.burp;
 
 import burp.api.montoya.BurpExtension;
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.core.BurpSuiteEdition;
 import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.handler.HttpHandler;
 import burp.api.montoya.http.handler.HttpRequestToBeSent;
@@ -11,6 +12,10 @@ import burp.api.montoya.http.handler.ResponseReceivedAction;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import burp.api.montoya.proxy.ProxyHttpRequestResponse;
+import burp.api.montoya.scanner.AuditResult;
+import burp.api.montoya.scanner.ConsolidationAction;
+import burp.api.montoya.scanner.scancheck.PassiveScanCheck;
+import burp.api.montoya.scanner.scancheck.ScanCheckType;
 import burp.api.montoya.scanner.audit.issues.AuditIssue;
 import burp.api.montoya.scanner.audit.issues.AuditIssueConfidence;
 import burp.api.montoya.scanner.audit.issues.AuditIssueSeverity;
@@ -34,6 +39,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JMenuItem;
 
@@ -52,14 +58,16 @@ import jsinv.engine.VulnStore;
  * jsinv for Burp Suite, on the Montoya API.
  *
  * Passive: every script, page, stylesheet and JSON response Burp sees is
- * fingerprinted. Import: the same for Proxy history or the Site map. Active:
+ * fingerprinted for the inventory tab. Issues: a passive scan check (Professional),
+ * so they go through Burp's scanner, its scheduling and its de-duplication.
+ * Import: the same for Proxy history or the Site map. Active (Professional only):
  * re-walks a host with the live session and hunts manifests, service workers,
  * source maps and lazy chunks (GET only, logout and delete links skipped).
  *
  * The proxy handler never analyses anything itself: it checks the response, copies
  * it to a temp file and queues it. Analysis runs on worker threads.
  */
-public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItemsProvider {
+public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItemsProvider, PassiveScanCheck {
     static final String NAME = "Vulnerable JS Library Scanner";
     static final String[] INTERESTING = {".js", ".mjs", ".cjs", ".map", ".css", ".json", ".html", ".htm"};
     static final String[] SKIP = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2",
@@ -79,12 +87,16 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     private final List<String[]> redirects = Collections.synchronizedList(new ArrayList<>());
     private final List<String> oversized = Collections.synchronizedList(new ArrayList<>());
     private volatile boolean unloaded, mapScopeHint;
-    private final List<Thread> workers = new ArrayList<>();
+    /** Every long-lived thread, interrupted on unload. */
+    private final List<Thread> workers = Collections.synchronizedList(new ArrayList<>());
+    /** Community has no scanner issues and active scanning belongs to Professional. */
+    boolean community;
 
     @Override
     public void initialize(MontoyaApi api) {
         this.api = api;
         api.extension().setName(NAME);
+        community = edition(api) == BurpSuiteEdition.COMMUNITY_EDITION;
         fetcher = new Fetcher(this);
         active = new ActiveScan(this);
         dbs = new Databases(this);
@@ -94,6 +106,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             workers.add(t);
         }
         api.http().registerHttpHandler(this);
+        if (!community) api.scanner().registerPassiveScanCheck(this, ScanCheckType.PER_REQUEST);
         api.userInterface().registerContextMenuItemsProvider(this);
         api.userInterface().registerSuiteTab("JS Components", ui.panel);
         api.extension().registerUnloadingHandler(this::unload);
@@ -105,9 +118,22 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 Rules.CORE_VERSION, Rules.CORE_VERSION, Rules.SIGNATURES.size(), Rules.MARKERS.size()));
         log("    Passive fingerprinting is ON for all proxied traffic.");
         log("    Import > Proxy history analyses what Burp already captured.");
-        log("    'Active scan' re-walks a host with your live session and hunts");
-        log("    manifests, service workers, source maps and lazy chunks (GET only).");
+        if (community) {
+            log("    Burp Suite Community: issues and active scan need Professional; the inventory works as usual.");
+        } else {
+            log("    Vulnerable libraries are reported by Burp's passive scanner (Dashboard / Issues).");
+            log("    'Active scan' re-walks a host with your live session and hunts");
+            log("    manifests, service workers, source maps and lazy chunks (GET only).");
+        }
         log("    Tools > Self-test proves this extension detects exactly what the CLI does.");
+    }
+
+    static BurpSuiteEdition edition(MontoyaApi api) {
+        try {
+            return api.burpSuite().version().edition();
+        } catch (RuntimeException e) {
+            return BurpSuiteEdition.PROFESSIONAL;   // unknown: offer everything, Burp refuses what it lacks
+        }
     }
 
     static Thread thread(String name, Runnable r) {
@@ -199,6 +225,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
      * Queue a response for analysis: "queued", "seen", "ignored" (not a script,
      * page, stylesheet or JSON) or "no-body". The proxy (wait=false) never blocks:
      * when the queue is full the oldest waiting response is dropped and counted.
+     * Imports (wait=true) wait for room in short steps and give up on unload.
      */
     String enqueue(String url, HttpRequestResponse message, String origin, boolean wait) {
         String key = url.split("#", 2)[0];
@@ -215,7 +242,9 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             }
             Object[] job = {key, mime, message.copyToTempFile(), origin, inv.gen};
             if (wait) {
-                queue.put(job);
+                while (!queue.offer(job, 250, TimeUnit.MILLISECONDS)) {
+                    if (unloaded || Thread.currentThread().isInterrupted()) return "no-body";
+                }
             } else {
                 while (!queue.offer(job)) {
                     if (queue.poll() != null) dropped.incrementAndGet();
@@ -246,30 +275,64 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         }
     }
 
-    void importHistory(boolean history) {
-        thread("jsinv-import", () -> {
-            try {
-                List<HttpRequestResponse> items = new ArrayList<>();
-                if (history) {
-                    for (ProxyHttpRequestResponse p : api.proxy().history()) {
-                        items.add(HttpRequestResponse.httpRequestResponse(p.finalRequest(), p.response()));
-                    }
-                } else {
-                    items.addAll(api.siteMap().requestResponses());
+    /** A thread that unload interrupts; it leaves the list when it ends. */
+    private void tracked(String name, Runnable r) {
+        synchronized (workers) {   // held until added, so the thread cannot remove itself first
+            workers.add(thread(name, () -> {
+                try {
+                    r.run();
+                } finally {
+                    workers.remove(Thread.currentThread());
                 }
+            }));
+        }
+    }
+
+    void importHistory(boolean history) {
+        tracked("jsinv-import", () -> {
+            try {
                 String label = history ? "proxy history" : "site map";
-                log("[*] importing " + items.size() + " items from " + label + " ...");
-                ui.setStatus("importing " + items.size() + " items...");
-                int queued = 0, scope = 0, noResp = 0, dupes = 0, ignored = 0;
-                for (HttpRequestResponse msg : items) {
-                    try {
-                        String url = msg.request().url();
-                        if (ui.scopeOnly() && !api.scope().isInScope(url)) {
-                            scope++;
-                            continue;
+                boolean scopeOnly = ui.scopeOnly();
+                int[] skipped = new int[2];   // out of scope, not a script/page/style/JSON
+                ui.setStatus("reading " + label + "...");
+                // Burp's filters drop what cannot be analysed before a list is built, so only
+                // candidates are held, and they are read one at a time below.
+                List<?> items;
+                if (history) {
+                    items = api.proxy().history(p -> {
+                        try {
+                            String url = p.finalRequest().url();
+                            if (scopeOnly && !api.scope().isInScope(url)) { skipped[0]++; return false; }
+                            if (p.response() == null) return false;
+                            if (!interesting(url, Fetcher.mime(p.response()))) { skipped[1]++; return false; }
+                            return true;
+                        } catch (RuntimeException e) {
+                            return false;
                         }
+                    });
+                } else {
+                    items = api.siteMap().requestResponses(node -> {
+                        try {
+                            String url = node.url();
+                            if (scopeOnly && !api.scope().isInScope(url)) { skipped[0]++; return false; }
+                            return true;
+                        } catch (RuntimeException e) {
+                            return false;
+                        }
+                    });
+                }
+                log("[*] importing " + items.size() + " candidate items from " + label + " ...");
+                ui.setStatus("importing " + items.size() + " items...");
+                int queued = 0, noResp = 0, dupes = 0, ignored = skipped[1];
+                for (int i = 0; i < items.size() && !unloaded; i++) {
+                    try {
+                        Object it = items.get(i);
+                        HttpRequestResponse msg = it instanceof ProxyHttpRequestResponse
+                                ? HttpRequestResponse.httpRequestResponse(((ProxyHttpRequestResponse) it).finalRequest(),
+                                        ((ProxyHttpRequestResponse) it).response())
+                                : (HttpRequestResponse) it;
                         fetcher.rememberSession(msg.request());
-                        switch (enqueue(url, msg, "import", true)) {
+                        switch (enqueue(msg.request().url(), msg, "import", true)) {
                             case "queued": queued++; break;
                             case "seen": dupes++; break;
                             case "ignored": ignored++; break;
@@ -279,14 +342,16 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                         // one unreadable item does not stop the import
                     }
                 }
+                if (unloaded) return;
+                int scope = skipped[0];
                 log(String.format("[*] import: %d queued, %d already analysed, %d out of scope, %d not "
                         + "scripts/pages/styles/JSON, %d without a usable response (none, 304, redirect or error)",
                         queued, dupes, scope, ignored, noResp));
                 if (queued == 0) {
                     if (scope > 0) log("[!] everything was discarded by the scope filter. Untick 'In-scope only', or set Target > Scope.");
-                    else if (items.isEmpty()) log("[!] " + label + " is EMPTY in this Burp session - browse the target through this Burp first.");
+                    else if (items.isEmpty() && ignored == 0) log("[!] " + label + " has nothing usable in this Burp session - browse the target through this Burp first.");
                     else if (dupes > 0) log("[*] nothing new; these were already analysed. Press Clear first to re-analyse.");
-                    else log("[!] nothing usable: " + noResp + " items had no stored response.");
+                    else log("[!] nothing usable: no stored script, page, stylesheet or JSON responses.");
                 }
                 ui.refreshHosts();
                 ui.setStatus(null);
@@ -304,12 +369,32 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             log(String.format("[!] %s is %d B: only the first %d B were scanned",
                     url.length() > 90 ? url.substring(0, 90) : url, body.length(), Core.DEFAULT_SCAN_LIMIT));
         }
+        String path = url.split("\\?", 2)[0];
+        boolean isMap = isMap(path, body);
+        List<Finding> findings = detectAll(url, body, mime);
+        if (ui.debug()) {
+            Set<String> names = new TreeSet<>();
+            for (Finding f : findings) names.add(f.component + " " + f.version);
+            List<String> first = new ArrayList<>(names).subList(0, Math.min(8, names.size()));
+            log(String.format("[d] %s | %s | %d B | %d findings: %s", url.length() > 100 ? url.substring(0, 100) : url,
+                    mime.strip(), body.length(), findings.size(), first.isEmpty() ? "-" : String.join(", ", first)));
+        }
+        record(findings, rr, origin, gen);
+        inv.markAnalysed(url);
+        fetchMap(url, path, body, isMap, origin, gen);
+    }
+
+    private static boolean isMap(String path, String body) {
+        String head = body.stripLeading();
+        return path.endsWith(".map") || head.substring(0, Math.min(14, head.length())).startsWith("{\"version\":3");
+    }
+
+    /** Every finding in one response: the shared core of the workers and the passive scan check. */
+    List<Finding> detectAll(String url, String body, String mime) {
         List<Finding> findings = new ArrayList<>(Detect.detectPath(url));
         String path = url.split("\\?", 2)[0];
-        String head = body.stripLeading();
-        boolean isMap = path.endsWith(".map") || head.substring(0, Math.min(14, head.length())).startsWith("{\"version\":3");
         RetireDB retire = store.retire();
-        if (isMap) {
+        if (isMap(path, body)) {
             Detect.MapResult mr = Detect.detectSourcemap(body, url);
             findings.addAll(mr.findings);
             for (String[] src : mr.sources) {
@@ -324,16 +409,11 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 findings.addAll(Detect.detectHtmlExtras(body, url));
             }
         }
-        if (ui.debug()) {
-            Set<String> names = new TreeSet<>();
-            for (Finding f : findings) names.add(f.component + " " + f.version);
-            List<String> first = new ArrayList<>(names).subList(0, Math.min(8, names.size()));
-            log(String.format("[d] %s | %s | %d B | %d findings: %s", url.length() > 100 ? url.substring(0, 100) : url,
-                    mime.strip(), body.length(), findings.size(), first.isEmpty() ? "-" : String.join(", ", first)));
-        }
-        record(findings, rr, origin, gen);
+        return findings;
+    }
 
-        // Passive capture also fetches the bundle's source map, from in-scope hosts only.
+    /** Passive capture also fetches the bundle's source map, from in-scope hosts only. */
+    private void fetchMap(String url, String path, String body, boolean isMap, String origin, int gen) {
         if ((origin.equals("passive") || origin.equals("import")) && ui.fetchMaps() && !isMap
                 && (path.endsWith(".js") || path.endsWith(".mjs"))) {
             String target;
@@ -367,25 +447,20 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
 
     void record(List<Finding> findings, Object rr, String origin, int gen) {
         if (findings.isEmpty()) return;
-        List<Row> toRaise = inv.record(findings, rr, origin, gen, store);
-        // Outside the inventory lock: Burp files issues slowly.
-        if (ui.autoIssues()) for (Row r : toRaise) raiseIssue(r, rr);
+        inv.record(findings, rr, origin, gen, store);
         ui.refreshLater();
     }
 
     void rescoreAll(String label) {
         int n = 0;
-        List<Row> toRaise = new ArrayList<>();
         synchronized (inv.lock) {
             for (Row r : inv.rows) {
                 if (r.version.isEmpty()) continue;
                 r.vulns = store.vulnsFor(r.component, r.version);
+                r.touch();
                 if (!r.vulns.isEmpty()) n++;
             }
-            // Only what "In-scope only" shows; raised after the lock is released.
-            for (Row r : inv.scopedRows()) if (!r.vulns.isEmpty()) toRaise.add(r);
         }
-        if (ui.autoIssues()) for (Row r : toRaise) raiseIssue(r, r.reqResp);
         log(String.format("[*] %s: re-scored %d components, %d have advisories", label, inv.rows.size(), n));
         ui.refreshLater();
     }
@@ -406,16 +481,83 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         }
     }
 
+    // ------------------------------------------------------------------ passive scan check
+    @Override
+    public String checkName() {
+        return "Vulnerable JavaScript library";
+    }
+
+    /**
+     * Burp's scanner hands over each response it audits; the issues for vulnerable
+     * components in it come back as the result. A response the workers already
+     * analysed is answered from the inventory; any other is analysed here.
+     */
+    @Override
+    public AuditResult doCheck(HttpRequestResponse rr) {
+        List<AuditIssue> issues = new ArrayList<>();
+        try {
+            if (!autoIssues() || rr == null || rr.response() == null) return AuditResult.auditResult(issues);
+            String url = rr.request().url().split("#", 2)[0];
+            HttpResponse resp = rr.response();
+            String mime = Fetcher.mime(resp);
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300 || !interesting(url, mime)) return AuditResult.auditResult(issues);
+            if (!inv.isAnalysed(url)) {
+                int gen = inv.gen;
+                String body = fetcher.bodyText(resp);
+                if (body == null || body.isEmpty()) return AuditResult.auditResult(issues);
+                synchronized (inv.lock) {
+                    inv.seenUrls.add(url);
+                }
+                record(detectAll(url, body, mime), rr, "passive", gen);
+                inv.markAnalysed(url);
+            }
+            for (Row r : inv.vulnerableAt(url)) issues.add(buildIssue(r, rr));
+        } catch (RuntimeException e) {
+            log("[!] passive scan check", e);
+        }
+        return AuditResult.auditResult(issues);
+    }
+
+    @Override
+    public ConsolidationAction consolidateIssues(AuditIssue existing, AuditIssue fresh) {
+        return existing.name().equals(fresh.name()) && existing.baseUrl().equals(fresh.baseUrl())
+                ? ConsolidationAction.KEEP_EXISTING : ConsolidationAction.KEEP_BOTH;
+    }
+
+    boolean autoIssues() {
+        return !community && ui.autoIssues();
+    }
+
+    /** Export > Send to Burp Issues: an explicit, one-off copy of what the table holds. */
     void raiseIssue(Row r, Object rrObj) {
         HttpRequestResponse rr = (HttpRequestResponse) (rrObj != null ? rrObj : r.reqResp);
         if (rr == null || !inv.claimIssue(r)) return;
         try {
-            String top = r.maxSeverity();
+            api.siteMap().add(buildIssue(r, rr));
+            log("[!] issue raised: " + r.component + " " + r.version);
+        } catch (RuntimeException e) {
+            inv.releaseIssue(r);
+            log("[!] addScanIssue", e);
+        }
+    }
+
+    AuditIssue buildIssue(Row r, HttpRequestResponse rr) {
+        List<Map<String, Object>> vulns;
+        List<Map<String, Object>> locations;
+        String confidence, methods;
+        synchronized (inv.lock) {
+            vulns = new ArrayList<>(r.vulns);
+            locations = new ArrayList<>(r.locations.subList(0, Math.min(5, r.locations.size())));
+            confidence = r.confidence;
+            methods = String.join(", ", r.methods);
+        }
+        {
+            String top = Core.maxSeverity(vulns);
             StringBuilder d = new StringBuilder();
             d.append("<p>Detected <b>").append(h(r.component)).append(' ').append(h(r.version)).append("</b> (confidence: ")
-                    .append(h(r.confidence)).append(", detected via: ").append(h(String.join(", ", r.methods))).append(").</p><ul>");
+                    .append(h(confidence)).append(", detected via: ").append(h(methods)).append(").</p><ul>");
             TreeSet<String> fixes = new TreeSet<>(Core::compareVersions);
-            for (Map<String, Object> v : r.vulns) {
+            for (Map<String, Object> v : vulns) {
                 String id = Json.truthy(v.get("cve")) ? Json.str(v.get("cve")) : Json.truthy(v.get("id")) ? Json.str(v.get("id")) : "no CVE";
                 d.append("<li><b>").append(h(Core.severityLabel(v.get("severity")))).append("</b> ").append(h(id))
                         .append(" &ndash; ").append(h(v.get("summary")));
@@ -427,29 +569,23 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 d.append("</li>");
             }
             d.append("</ul><p>Evidence:</p><ul>");
-            for (int k = 0; k < Math.min(5, r.locations.size()); k++) {
-                Map<String, Object> loc = r.locations.get(k);
+            for (Map<String, Object> loc : locations) {
                 d.append("<li><code>").append(h(Core.shortLocation(loc, true))).append("</code> &ndash; ")
                         .append(h(loc.get("method"))).append("</li>");
             }
             d.append("</ul>");
             String remediation = fixes.isEmpty() ? "No fixed version is published; consider replacing this component."
                     : "Upgrade " + h(r.component) + " to " + h(fixes.last()) + " or later.";
-            AuditIssue issue = AuditIssue.auditIssue(
+            return AuditIssue.auditIssue(
                     "Vulnerable JavaScript library: " + r.component + " " + r.version + " [" + Core.severityLabel(top) + "]",
                     d.toString(), remediation, rr.request().url(), burpSeverity(top),
-                    "high".equals(r.confidence) ? AuditIssueConfidence.FIRM : AuditIssueConfidence.TENTATIVE,
+                    "high".equals(confidence) ? AuditIssueConfidence.FIRM : AuditIssueConfidence.TENTATIVE,
                     "A client-side library with publicly known vulnerabilities is loaded by the application. Version "
                             + "identification is based on content signatures, license banners, embedded package metadata, "
                             + "runtime version registries or source map contents.",
                     "Upgrade the component to a fixed release. Where the project is unmaintained and no fixed release "
                             + "exists, plan replacement.",
                     burpSeverity(top), rr);
-            api.siteMap().add(issue);
-            log("[!] issue raised: " + r.component + " " + r.version);
-        } catch (RuntimeException e) {
-            inv.releaseIssue(r);
-            log("[!] addScanIssue", e);
         }
     }
 
@@ -514,7 +650,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
             ui.selectHost(base);
             active.start(base);
         });
-        return List.of(scan, act);
+        return community ? List.of(scan) : List.of(scan, act);
     }
 
     private void scanSelected(List<HttpRequestResponse> selected) {
@@ -633,27 +769,34 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         thread("jsinv-diagnostics", () -> {
             try {
                 log("--- diagnostics ---");
-                List<ProxyHttpRequestResponse> hist = api.proxy().history();
-                log("proxy history items : " + hist.size());
-                log("site map items      : " + api.siteMap().requestResponses().size());
-                int inScope = 0, withResp = 0, jsLike = 0;
+                // Counted inside Burp's filters, which keep nothing: no copy of either list is built.
+                int[] c = new int[5];   // history, in scope, with a response, JS-like, site map
                 List<String> sample = new ArrayList<>();
-                for (ProxyHttpRequestResponse p : hist.subList(0, Math.min(4000, hist.size()))) {
+                api.proxy().history(p -> {
+                    c[0]++;
                     try {
                         String url = p.finalRequest().url();
-                        if (api.scope().isInScope(url)) inScope++;
+                        if (api.scope().isInScope(url)) c[1]++;
                         if (p.response() != null) {
-                            withResp++;
+                            c[2]++;
                             String mime = Fetcher.mime(p.response());
                             if (interesting(url, mime)) {
-                                jsLike++;
+                                c[3]++;
                                 if (sample.size() < 5) sample.add(url.substring(0, Math.min(100, url.length())) + " [" + mime.strip() + "]");
                             }
                         }
                     } catch (RuntimeException ignored) {
                         // count what can be read
                     }
-                }
+                    return false;
+                });
+                api.siteMap().requestResponses(node -> {
+                    c[4]++;
+                    return false;
+                });
+                int inScope = c[1], withResp = c[2], jsLike = c[3];
+                log("proxy history items : " + c[0]);
+                log("site map items      : " + c[4]);
                 log("in Burp scope       : " + inScope);
                 log("with a response     : " + withResp);
                 log("JS/HTML/CSS/JSON    : " + jsLike);
@@ -680,7 +823,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 log("scope filter        : " + (ui.scopeOnly() ? "ON" : "off"));
                 if (!oversized.isEmpty()) log("cut at scan limit   : " + oversized.size() + " file(s)");
                 for (String s : sample) log("  sample: " + s);
-                if (hist.isEmpty()) log("=> PROBLEM: proxy history is empty. Browse the target through this Burp instance first.");
+                if (c[0] == 0) log("=> PROBLEM: proxy history is empty. Browse the target through this Burp instance first.");
                 else if (inScope == 0 && ui.scopeOnly()) log("=> PROBLEM: nothing is in Burp's scope and the scope filter is ON. Untick 'In-scope only'.");
                 else if (jsLike == 0) log("=> PROBLEM: no JS/HTML responses in history.");
                 else log("=> history looks usable - use Import > Proxy history.");
@@ -713,7 +856,9 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         unloaded = true;
         active.stop.set(true);
         dbs.stop();
-        for (Thread t : workers) t.interrupt();
+        synchronized (workers) {
+            for (Thread t : workers) t.interrupt();
+        }
         if (sync != null) sync.stop();
         sync = null;
     }
@@ -721,12 +866,20 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     Set<String> hostsFromHistory() {
         Set<String> hosts = new LinkedHashSet<>();
         try {
-            List<ProxyHttpRequestResponse> hist = api.proxy().history();
-            for (ProxyHttpRequestResponse p : hist.subList(Math.max(0, hist.size() - 4000), hist.size())) {
-                var svc = p.httpService();
-                hosts.add((svc.secure() ? "https://" : "http://") + svc.host()
-                        + (svc.port() == 80 || svc.port() == 443 ? "" : ":" + svc.port()));
-            }
+            // The filter sees each item once and keeps none, so no copy of the history is built.
+            // Re-adding moves a host to the end: the set ends in most-recently-seen order.
+            api.proxy().history(p -> {
+                try {
+                    var svc = p.httpService();
+                    String h = (svc.secure() ? "https://" : "http://") + svc.host()
+                            + (svc.port() == 80 || svc.port() == 443 ? "" : ":" + svc.port());
+                    hosts.remove(h);
+                    hosts.add(h);
+                } catch (RuntimeException ignored) {
+                    // skip an unreadable item
+                }
+                return false;
+            });
         } catch (RuntimeException e) {
             log("[!] host refresh", e);
         }

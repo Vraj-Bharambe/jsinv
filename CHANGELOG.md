@@ -2,6 +2,27 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Burp Suite (changes from PortSwigger's BApp review)
+- **Issues go through Burp's scanner.** Vulnerable libraries are now reported by a
+  passive scan check, so Burp schedules, de-duplicates and lists them (Dashboard and
+  Target › Issues) like its own findings. The extension no longer writes issues to
+  the site map by itself; **Export › Send to Burp Issues** still does, on request.
+- **Edition aware.** In Community Edition the issue toggle and the active scan are
+  greyed out (Community has no scanner issues; crawling is a Professional feature).
+  The inventory, imports, exports and browser sync work as before.
+- **Offline OSV.** The jar carries an OSV snapshot cut to the libraries the engine
+  can name, next to the bundled retire.js database.
+- **The retire.js download verifies the server's certificate** even when Burp is set
+  not to.
+- **Large projects:** imports, the host list and Diagnostics no longer copy the whole
+  proxy history or site map; Burp's filters keep only what can be analysed. An import
+  no longer hangs after unload, and unload interrupts it.
+- **The Evidence pane is Burp's own text editor**, with its theme, font size and search.
+- **Typing in the filter box stays fast** with large inventories.
+- A failure while auto-loading databases is now logged instead of silently lost.
+
 ## [3.0.2]
 
 ### All front-ends

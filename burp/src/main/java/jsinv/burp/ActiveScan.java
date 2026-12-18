@@ -65,6 +65,10 @@ final class ActiveScan {
     }
 
     void start(String target) {
+        if (x.community) {
+            x.log("[!] active scan needs Burp Suite Professional");
+            return;
+        }
         if (running) {
             x.log("[*] an active scan is already running");
             return;

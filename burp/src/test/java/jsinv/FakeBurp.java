@@ -50,6 +50,10 @@ public final class FakeBurp {
     public ContextMenuItemsProvider menus;
     public Runnable unloading;
     public java.awt.Component tab;
+    public burp.api.montoya.scanner.scancheck.PassiveScanCheck passiveCheck;
+    public burp.api.montoya.core.BurpSuiteEdition edition = burp.api.montoya.core.BurpSuiteEdition.PROFESSIONAL;
+    /** What the Evidence editor shows. */
+    public volatile String editorText = "";
 
     @SuppressWarnings("unchecked")
     public static <T> T proxy(Class<T> type, InvocationHandler h) {
@@ -200,6 +204,16 @@ public final class FakeBurp {
             switch (m.getName()) {
                 case "registerSuiteTab": tab = (java.awt.Component) a[1]; return null;
                 case "registerContextMenuItemsProvider": menus = (ContextMenuItemsProvider) a[0]; return null;
+                case "createRawEditor": {
+                    java.awt.Component c = new javax.swing.JPanel();
+                    return proxy(burp.api.montoya.ui.editor.RawEditor.class, (p2, m2, a2) -> {
+                        switch (m2.getName()) {
+                            case "uiComponent": return c;
+                            case "setContents": editorText = new String(((ByteArray) a2[0]).getBytes(), StandardCharsets.UTF_8); return null;
+                            default: return dflt(m2);
+                        }
+                    });
+                }
                 default: return dflt(m);
             }
         });
@@ -223,14 +237,22 @@ public final class FakeBurp {
                         "url", i.baseUrl()));
                 return null;
             }
-            if (m.getName().equals("requestResponses")) return new ArrayList<>(history);
+            if (m.getName().equals("requestResponses")) {
+                List<HttpRequestResponse> out = new ArrayList<>();
+                for (HttpRequestResponse h : history) {
+                    Object node = proxy(burp.api.montoya.sitemap.SiteMapNode.class,
+                            (p2, m2, a2) -> m2.getName().equals("url") ? h.request().url() : dflt(m2));
+                    if (a == null || ((burp.api.montoya.sitemap.SiteMapFilter) a[0]).matches((burp.api.montoya.sitemap.SiteMapNode) node)) out.add(h);
+                }
+                return out;
+            }
             return dflt(m);
         });
         Object proxyTool = proxy(burp.api.montoya.proxy.Proxy.class, (p, m, a) -> {
             if (m.getName().equals("history")) {
                 List<Object> out = new ArrayList<>();
                 for (HttpRequestResponse h : history) {
-                    out.add(proxy(burp.api.montoya.proxy.ProxyHttpRequestResponse.class, (p2, m2, a2) -> {
+                    var item = proxy(burp.api.montoya.proxy.ProxyHttpRequestResponse.class, (p2, m2, a2) -> {
                         switch (m2.getName()) {
                             case "finalRequest": case "request": return h.request();
                             case "response": case "originalResponse": return h.response();
@@ -238,14 +260,22 @@ public final class FakeBurp {
                             case "url": return h.request().url();
                             default: return dflt(m2);
                         }
-                    }));
+                    });
+                    if (a == null || ((burp.api.montoya.proxy.ProxyHistoryFilter) a[0]).matches(item)) out.add(item);
                 }
                 return out;
             }
             return dflt(m);
         });
+        Object version = proxy(burp.api.montoya.core.Version.class,
+                (p, m, a) -> m.getName().equals("edition") ? edition : dflt(m));
         Object suite = proxy(burp.api.montoya.burpsuite.BurpSuite.class, (p, m, a) ->
-                m.getName().equals("exportProjectOptionsAsJson") ? scopeJson : dflt(m));
+                m.getName().equals("exportProjectOptionsAsJson") ? scopeJson
+                        : m.getName().equals("version") ? version : dflt(m));
+        Object scanner = proxy(burp.api.montoya.scanner.Scanner.class, (p, m, a) -> {
+            if (m.getName().equals("registerPassiveScanCheck")) passiveCheck = (burp.api.montoya.scanner.scancheck.PassiveScanCheck) a[0];
+            return dflt(m);
+        });
         return proxy(MontoyaApi.class, (p, m, a) -> {
             switch (m.getName()) {
                 case "burpSuite": return suite;
@@ -257,6 +287,7 @@ public final class FakeBurp {
                 case "scope": return scopeObj;
                 case "siteMap": return siteMap;
                 case "proxy": return proxyTool;
+                case "scanner": return scanner;
                 default: return dflt(m);
             }
         });
@@ -284,6 +315,7 @@ public final class FakeBurp {
     }
 
     /** The static factories (HttpRequest.httpRequest(...), AuditIssue.auditIssue(...)) Burp wires up. */
+    @SuppressWarnings("unchecked")
     private static void installFactory() {
         ObjectFactoryLocator.FACTORY = proxy(MontoyaObjectFactory.class, (p, m, a) -> {
             switch (m.getName()) {
@@ -303,6 +335,13 @@ public final class FakeBurp {
                 }
                 case "httpRequestFromUrl": return request((String) a[0], List.of());
                 case "httpRequestResponse": return rr((HttpRequest) a[0], (HttpResponse) a[1]);
+                case "byteArray": return a[0] instanceof byte[] ? bytes((byte[]) a[0])
+                        : bytes(String.valueOf(a[0]).getBytes(StandardCharsets.ISO_8859_1));
+                case "auditResult": {
+                    List<AuditIssue> list = a[0] instanceof List ? (List<AuditIssue>) a[0] : List.of((AuditIssue[]) a[0]);
+                    return proxy(burp.api.montoya.scanner.AuditResult.class, (p2, m2, a2) ->
+                            m2.getName().equals("auditIssues") ? list : dflt(m2));
+                }
                 case "requestOptions": return proxy(burp.api.montoya.http.RequestOptions.class, (p2, m2, a2) -> p2);
                 case "auditIssue": {
                     Object[] args = a;
