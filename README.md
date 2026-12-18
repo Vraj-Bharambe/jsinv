@@ -14,7 +14,7 @@ In your browser, in Burp Suite, or from the command line, all driven by one dete
 **[⬇ Download the Burp Suite Professional extension (jsinv-montoya.jar)](https://github.com/Vraj-Bharambe/jsinv/releases/latest/download/jsinv-montoya.jar)**<br>
 In Burp: **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar. [Setup and other builds](#burp-suite-extension)
 
-<img src="docs/screenshots/browser-panel.png" width="760" alt="The jsinv browser panel: four workflow steps, a severity summary, and vulnerable components with their CVEs">
+<img src="docs/screenshots/burp-tab.png" width="760" alt="The jsinv tab in Burp Suite: severity count cards, the active scan row, findings sorted by severity with their CVEs, and the evidence for the selected component">
 
 </div>
 
@@ -35,6 +35,8 @@ In Burp: **Extensions › Installed › Add**, *Extension type* **Java**, choose
 
 ## Browser extension
 
+<img src="docs/screenshots/browser-panel.png" width="760" alt="The jsinv browser panel: four workflow steps, a severity summary, and vulnerable components with their CVEs">
+
 <img src="docs/screenshots/browser-detail.png" width="760" alt="A component opened in the panel, showing each advisory with its severity, CVE and fixed-in version">
 
 Chrome, Edge, Brave, Firefox and Zen. The panel runs left to right in the order you
@@ -42,8 +44,6 @@ work: **1 Databases → 2 Scan → 3 Burp → 4 Export**. Click a severity tile 
 that severity.
 
 ## Burp Suite extension
-
-<img src="docs/screenshots/burp-tab.png" width="100%" alt="The jsinv tab in Burp Suite: severity count cards, the active scan row, findings sorted by severity with their CVEs, and the evidence for the selected component">
 
 Passive over all proxy traffic, plus an active pass that re-walks a host with your live
 session, hunting manifests, service workers, sourcemaps and lazy chunks. Findings land in
