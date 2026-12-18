@@ -76,7 +76,10 @@ then open the file. Chrome's **Load unpacked** already survives restarts.
 
 ### Burp Suite extension
 
-Works in Burp Suite Professional and Community. Two builds do the same job:
+Built for Burp Suite Professional. In Community Edition the Java build still loads
+and keeps the inventory, but scanner issues and the active scan are switched off,
+because Community has neither. Burp Suite DAST is not supported (the extension has a
+Swing tab). Two builds do the same job:
 
 | Build | Get it | Add it in Burp |
 |---|---|---|
@@ -92,10 +95,13 @@ Load one of them, not both. A **JS Components** tab appears. Then:
    Offline, or must not contact anything but the target? Untick **Databases ›
    Download missing databases automatically** and use **Databases › Load…** with
    files you copied over yourself. The jar carries a copy of the retire.js database
-   from its release, used until a newer one is downloaded or loaded, so even an
-   offline machine gets CVEs.
+   and an OSV snapshot (the advisories for every library the engine can name) from
+   its release, used until newer copies are downloaded or loaded, so even an offline
+   machine gets CVEs from both.
 2. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use
-   **Import › Proxy history** to analyse what Burp already captured.
+   **Import › Proxy history** to analyse what Burp already captured. In Professional,
+   vulnerable libraries are reported by Burp's passive scanner, so they appear in the
+   Dashboard and Target › Issues like any other scanner finding.
 3. **Optional: send findings to the browser.** **Tools › Browser sync**, then
    **Tools › Copy browser pairing code**, and paste the code into the browser
    extension's Settings under **Burp connection**.

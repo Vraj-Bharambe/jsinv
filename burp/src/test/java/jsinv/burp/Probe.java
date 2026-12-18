@@ -90,4 +90,12 @@ public final class Probe {
     public void clear() {
         x.clear();
     }
+
+    public void importHistory() {
+        x.importHistory(true);
+    }
+
+    public void showDetail(String comp, String ver) {
+        x.ui.showDetailFor(comp, ver);
+    }
 }

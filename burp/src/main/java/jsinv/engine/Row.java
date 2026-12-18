@@ -19,6 +19,8 @@ public final class Row {
     /** The Burp message that showed it (a temp-file copy), kept as Object so the engine has no Burp types. */
     public Object reqResp;
     final Set<String> seenLocs = new HashSet<>();
+    /** What the filter box matches, lower case; null until needed or after a change. */
+    private volatile String search;
 
     public Row(String component, String version, String confidence) {
         this.component = component;
@@ -38,6 +40,24 @@ public final class Row {
         loc.put("method", f.method);
         locations.add(loc);
         return true;
+    }
+
+    /** Call after changing methods, vulns or locations, so the filter text is rebuilt once. */
+    public void touch() {
+        search = null;
+    }
+
+    /** Name, version, methods, CVE and advisory ids and every location, for the filter box. */
+    public String searchText() {
+        String s = search;
+        if (s == null) {
+            StringBuilder b = new StringBuilder(component).append(' ').append(version);
+            for (String m : methods) b.append(' ').append(m);
+            for (Map<String, Object> v : vulns) b.append(' ').append(Json.str(v.get("cve"))).append(' ').append(Json.str(v.get("id")));
+            for (Map<String, Object> loc : locations) b.append(' ').append(Json.str(loc.get("file")));
+            search = s = b.toString().toLowerCase();
+        }
+        return s;
     }
 
     public String maxSeverity() {

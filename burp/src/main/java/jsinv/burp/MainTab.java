@@ -44,6 +44,10 @@ import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.TableColumnModel;
 import javax.swing.table.TableRowSorter;
 
+import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.ui.editor.EditorOptions;
+import burp.api.montoya.ui.editor.RawEditor;
+
 import jsinv.engine.Core;
 import jsinv.engine.Report;
 import jsinv.engine.Row;
@@ -55,7 +59,9 @@ final class MainTab {
     private final InventoryModel model;
     private JTable table;
     private JLabel status;
-    private JTextArea detail, logPane;
+    private RawEditor detail;
+    private String detailText = "";
+    private JTextArea logPane;
     private JTabbedPane tabs;
     private final Map<String, Look.SevCard> cards = new LinkedHashMap<>();
     private Look.TriageBar triage;
@@ -64,6 +70,7 @@ final class MainTab {
     private JComboBox<String> hostBox;
     private JTextField fThreads, fDepth, fMax, filter;
     private JButton btnStart, btnStop;
+    private static final String PRO_ONLY = "Needs Burp Suite Professional";
     private File exportDir;
     private final AtomicBoolean refreshPending = new AtomicBoolean();
 
@@ -165,7 +172,13 @@ final class MainTab {
         cbScope = new JCheckBox("In-scope only", false);
         cbScope.addActionListener(e -> applyScope());
         cbMaps = new JCheckBox("Fetch .map", true);
-        cbIssues = new JCheckBox("Auto-raise issues", true);
+        cbIssues = new JCheckBox("Report issues to scanner", !x.community);
+        cbIssues.setToolTipText("Vulnerable libraries are reported by Burp's passive scanner (Dashboard and Target > Issues)");
+        if (x.community) {
+            // Community has no scanner issues: a live toggle would do nothing.
+            cbIssues.setEnabled(false);
+            cbIssues.setToolTipText(PRO_ONLY + ": Community Edition has no scanner issues");
+        }
         cbDebug = new JCheckBoxMenuItem("Debug log", false);
         cbSync = new JCheckBoxMenuItem("Browser sync", false);
         cbSync.addActionListener(e -> Jsinv.thread("jsinv-sync-toggle", () -> x.setSync(cbSync.isSelected())));
@@ -193,7 +206,12 @@ final class MainTab {
         r1.add(Look.menuButton("Databases", db));
         r1.add(Box.createHorizontalStrut(6));
         List<JMenuItem> ex = new ArrayList<>();
-        ex.add(Look.item("Send to Burp Issues", e -> Jsinv.thread("jsinv-issues", x::pushIssues)));
+        JMenuItem sendIssues = Look.item("Send to Burp Issues", e -> Jsinv.thread("jsinv-issues", x::pushIssues));
+        if (x.community) {
+            sendIssues.setEnabled(false);
+            sendIssues.setToolTipText(PRO_ONLY);
+        }
+        ex.add(sendIssues);
         ex.add(null);
         ex.add(Look.item("CSV...", e -> exportCsv()));
         ex.add(Look.item("Markdown...", e -> exportMd()));
@@ -222,7 +240,7 @@ final class MainTab {
         tools.add(null);
         tools.add(Look.item("Clear results", e -> {
             x.clear();
-            detail.setText("");
+            setDetail("");
         }));
         r1.add(Look.menuButton("Tools", tools));
         r1.add(Box.createHorizontalGlue());
@@ -279,6 +297,13 @@ final class MainTab {
         r2.add(btnStart);
         r2.add(Box.createHorizontalStrut(6));
         r2.add(btnStop);
+        if (x.community) {
+            // Crawling a host for scripts is a Professional capability.
+            for (java.awt.Component c : r2.getComponents()) {
+                c.setEnabled(false);
+                if (c instanceof javax.swing.JComponent) ((javax.swing.JComponent) c).setToolTipText(PRO_ONLY);
+            }
+        }
         controls.add(r2);
 
         // results
@@ -311,17 +336,15 @@ final class MainTab {
         table.moveColumn(2, 0);
         table.getSelectionModel().addListSelectionListener(e -> onSelect());
 
-        detail = new JTextArea();
-        detail.setEditable(false);
-        detail.setFont(Look.mono(12));
-        detail.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-        detail.setText("Select a component to see its evidence and advisories.");
+        // Burp's own editor: its theme, font size and search bar.
+        detail = x.api.userInterface().createRawEditor(EditorOptions.READ_ONLY);
+        setDetail("Select a component to see its evidence and advisories.");
         logPane = new JTextArea();
         logPane.setEditable(false);
         logPane.setFont(Look.mono(12));
         logPane.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         tabs = new JTabbedPane();
-        tabs.addTab("Evidence", new JScrollPane(detail));
+        tabs.addTab("Evidence", detail.uiComponent());
         tabs.addTab("Log", new JScrollPane(logPane));
         JScrollPane scroll = new JScrollPane(table);
         scroll.setBorder(BorderFactory.createEmptyBorder());
@@ -347,11 +370,26 @@ final class MainTab {
         if (vr < 0) return;
         Row r = model.rowAt(table.convertRowIndexToModel(vr));
         if (r == null) return;
-        String text = model.detail(r);
-        if (!text.equals(detail.getText())) {   // unchanged: keep the scroll position
-            detail.setText(text);
-            detail.setCaretPosition(0);
+        String text;
+        synchronized (x.inv.lock) {
+            text = model.detail(r);
         }
+        if (!text.equals(detailText)) setDetail(text);   // unchanged: keep the scroll position
+    }
+
+    /** Shows one component's evidence, as selecting its row does. Swing thread. */
+    void showDetailFor(String component, String version) {
+        String text = null;
+        synchronized (x.inv.lock) {
+            for (Row r : x.inv.rows) if (r.component.equals(component) && r.version.equals(version)) text = model.detail(r);
+        }
+        if (text != null) setDetail(text);
+    }
+
+    private void setDetail(String text) {
+        detailText = text;
+        detail.setContents(ByteArray.byteArray(text.getBytes(StandardCharsets.UTF_8)));
+        detail.setCaretPosition(0);
     }
 
     /** Coalesces the many refreshes passive traffic asks for into one per Swing turn. */
@@ -420,7 +458,7 @@ final class MainTab {
 
     void setActiveButtons(boolean running) {
         SwingUtilities.invokeLater(() -> {
-            btnStart.setEnabled(!running);
+            btnStart.setEnabled(!running && !x.community);
             btnStop.setEnabled(running);
         });
     }
