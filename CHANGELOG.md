@@ -21,8 +21,9 @@ Notable changes per release, newest first.
 - **The Jython build (`jsinv_burp.py`) is gone.** Use `jsinv-montoya.jar`.
 
 ### Browser extension
-- **The extension's own requests no longer follow redirects** while "same origin only"
-  is on: a 3xx from an in-scope URL could take the session to another host.
+- **The extension's own requests follow redirects one hop at a time** while "same origin
+  only" is on, checking each hop: a 3xx from an in-scope URL could take the session to
+  another host. Same-origin hops are still followed and scanned.
 - **Requests the page sent with POST (or any non-GET) are not fetched again as a GET**,
   and fetch/XHR entries from the page's resource list are no longer re-requested.
 
