@@ -11,7 +11,7 @@ In your browser, in Burp Suite, or from the command line, all driven by one dete
 [![CI](https://img.shields.io/github/actions/workflow/status/Vraj-Bharambe/jsinv/ci.yml?branch=main&label=CI)](https://github.com/Vraj-Bharambe/jsinv/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/Vraj-Bharambe/jsinv?color=5ea2ff)](LICENSE)
 
-**[⬇ Download the Burp Suite extension (jsinv-montoya.jar)](https://github.com/Vraj-Bharambe/jsinv/releases/latest/download/jsinv-montoya.jar)**<br>
+**[⬇ Download the Burp Suite Professional extension (jsinv-montoya.jar)](https://github.com/Vraj-Bharambe/jsinv/releases/latest/download/jsinv-montoya.jar)**<br>
 In Burp: **Extensions › Installed › Add**, *Extension type* **Java**, choose the jar. [Setup and other builds](#burp-suite-extension)
 
 <img src="docs/screenshots/browser-panel.png" width="760" alt="The jsinv browser panel: four workflow steps, a severity summary, and vulnerable components with their CVEs">
@@ -79,10 +79,10 @@ then open the file. Chrome's **Load unpacked** already survives restarts.
 
 ### Burp Suite extension
 
-Built for Burp Suite Professional. In Community Edition the Java build still loads
-and keeps the inventory, but scanner issues and the active scan are switched off,
-because Community has neither. Burp Suite DAST is not supported (the extension has a
-Swing tab). Two builds do the same job:
+**Supported: Burp Suite Professional only.** The Java build reports through Burp's
+scanner and crawls hosts for scripts, both Professional features, so in Community
+Edition it loads nothing and says so in its output. Burp Suite DAST is not supported
+(the extension has a Swing tab). Two builds do the same job:
 
 | Build | Get it | Add it in Burp |
 |---|---|---|
@@ -98,7 +98,7 @@ Load one of them, not both. A **JS Components** tab appears. Then:
    Offline, or must not contact anything but the target? Untick **Databases ›
    Download missing databases automatically** and use **Databases › Load…** with
    files you copied over yourself. The jar carries a copy of the retire.js database
-   and an OSV snapshot (the advisories for every library the engine can name) from
+   and an OSV snapshot (every npm security advisory, about 8,000) from
    its release, used until newer copies are downloaded or loaded, so even an offline
    machine gets CVEs from both.
 2. **Check it.** **Tools › Self-test** must pass. Then browse through the proxy, or use

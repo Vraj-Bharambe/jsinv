@@ -555,7 +555,7 @@ publish if the tag and `VERSION` disagree, and attaches the packages.
   with your own account.
 
 The repository holds no vulnerability data. The Burp jar bundles, at build time, the
-retire.js database (Apache-2.0) and a cut-down OSV snapshot (CC-BY 4.0) as offline
+retire.js database (Apache-2.0) and an OSV snapshot of every npm security advisory (CC-BY 4.0) as offline
 fallbacks; everything else is data you download yourself.
 
 ## Scope

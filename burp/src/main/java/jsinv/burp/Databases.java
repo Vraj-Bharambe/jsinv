@@ -43,7 +43,7 @@ final class Databases {
 
     /** A retire.js copy inside the jar, refreshed at each release, so a machine with no internet still gets CVEs. */
     static final String BUNDLED_RETIRE = "/jsinv/jsrepository-v2.json";
-    /** OSV/GHSA records for the packages the engine can name, cut at build time (OsvSnapshot). */
+    /** Every npm security advisory from OSV/GHSA, cut at build time (OsvSnapshot). */
     static final String BUNDLED_OSV = "/jsinv/osv-npm-snapshot.json";
 
     private final Jsinv x;
@@ -131,7 +131,7 @@ final class Databases {
         }
     }
 
-    /** The OSV snapshot shipped in the jar, used until the full archive is downloaded or loaded. */
+    /** The OSV snapshot shipped in the jar, used until a newer archive is downloaded or loaded. */
     void loadBundledOsv() {
         try (InputStream in = Databases.class.getResourceAsStream(BUNDLED_OSV)) {
             if (in == null) return;
@@ -140,7 +140,7 @@ final class Databases {
             x.store.replace("osv", db);
             bundled.add("osv");
             x.log(String.format("[*] %s: using the snapshot bundled with this release (%d records). "
-                    + "Databases > Update databases fetches the full set.", LABEL.get("osv"), db.count()));
+                    + "Databases > Update databases fetches the latest.", LABEL.get("osv"), db.count()));
         } catch (IOException | RuntimeException e) {
             x.log("[!] bundled OSV snapshot", e);
         }

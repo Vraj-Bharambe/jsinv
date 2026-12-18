@@ -133,7 +133,7 @@ public final class FakeBurpTest {
         probe.importHistory();
         check("Import > Proxy history analyses a stored script", waitFor(() -> probe.seen("https://app.test/vendor/moment.js")));
         check("import skips images before reading them", !probe.seen("https://app.test/pic.png")
-                && waitFor(() -> new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains("import: 1 queued"))));
+                && waitFor(() -> new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains(", 1 queued,"))));
 
         // In-scope only hides rows outside Burp's scope, and they come back
         burp.scope = u -> !u.contains("app.test");
@@ -200,23 +200,15 @@ public final class FakeBurpTest {
         check("no worker errors in the log", errors.isEmpty());
         for (String e : errors) System.out.println("      " + e);
 
-        // Community: no scanner issues, no active scan, the inventory still works
+        // Community: Professional only, so nothing is registered and the output says why
         FakeBurp ce = new FakeBurp();
         ce.prefs.put("auto_db", "0");
         ce.edition = BurpSuiteEdition.COMMUNITY_EDITION;
-        jsinv.burp.Jsinv ceExt = new jsinv.burp.Jsinv();
-        ceExt.initialize(ce.api());
-        jsinv.burp.Probe ceProbe = new jsinv.burp.Probe(ceExt);
-        check("Community: no passive scan check is registered", ce.passiveCheck == null);
-        check("Community: the context menu offers no active scan",
-                ce.menus.provideMenuItems(FakeBurp.menuEvent(List.of(sel))).size() == 1);
-        ceProbe.activeScan("https://shop.test");
-        Thread.sleep(200);
-        check("Community: active scan is refused", !ceProbe.activeRunning() && ce.requested.isEmpty());
-        ce.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/js/jquery.min.js",
-                FakeBurp.response(200, "script", "/*! jQuery v1.12.4 */", Map.of()), ToolType.PROXY));
-        check("Community: passive inventory still works", waitFor(() -> has(ceProbe, "jQuery", "1.12.4")));
-        ce.unloading.run();
+        new jsinv.burp.Jsinv().initialize(ce.api());
+        check("Community: nothing is registered", ce.passiveCheck == null && ce.handler == null
+                && ce.tab == null && ce.menus == null);
+        check("Community: the output says Professional is required",
+                new ArrayList<>(ce.log).stream().anyMatch(l -> l.contains("requires Burp Suite Professional")));
 
         System.out.println(passed + " passed, " + failed + " failed");
         System.exit(failed == 0 ? 0 : 1);
