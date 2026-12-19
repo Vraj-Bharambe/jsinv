@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [3.0.5]
 
 ### All engines
 - **A pre-release now sorts before its release.** `3.0.0-rc1` counted as newer than
