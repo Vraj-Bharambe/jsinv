@@ -13,11 +13,6 @@ Notable changes per release, newest first.
 - **Reports leave "Fixed in" empty when there is no fix.** retire.js and OSV write
   `999.999.999` or `2.999.999` for that, and reports showed it as a version.
 
-### Browser extension
-- **The CSV export has the same columns, in the same order, as the CLI and Burp.**
-- **Settings keeps the database status current** while a download runs; it used to
-  stay on "Starting…" until the page was reopened.
-
 ### Burp Suite
 - **The table draws page text as plain text.** A component name starting with `<html>`
   (from a page's generator tag) was rendered as HTML, and Swing fetched any image in it
@@ -31,6 +26,9 @@ Notable changes per release, newest first.
 - **The Jython build (`jsinv_burp.py`) is gone.** Use `jsinv-montoya.jar`.
 
 ### Browser extension
+- **The CSV export has the same columns, in the same order, as the CLI and Burp.**
+- **Settings keeps the database status current** while a download runs; it used to
+  stay on "Starting…" until the page was reopened.
 - **The extension's own requests follow redirects one hop at a time** while "same origin
   only" is on, checking each hop: a 3xx from an in-scope URL could take the session to
   another host. Same-origin hops are still followed and scanned.
