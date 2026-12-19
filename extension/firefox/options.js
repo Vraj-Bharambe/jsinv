@@ -354,5 +354,7 @@ $("burpClearAll").addEventListener("click", async () => {
 });
 
 refreshDbState();
+// Downloads (the automatic one at browser start too) run in the background: keep the status current.
+setInterval(refreshDbState, 2000);
 loadSettings();
 loadBurp();

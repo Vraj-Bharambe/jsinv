@@ -56,8 +56,9 @@ const parsed = parseCsv(csv.slice(1));
 check("csv rows", parsed.length, 2);
 check("csv component", parsed[1][0], 'Ünïcode, "CMS"');
 check("csv version neutralised", parsed[1][1], "'=1+1");
-check("csv severity", parsed[1][2], "Info");
-check("csv evidence one line", parsed[1][13], 'He said "hi" next');
+check("csv header matches the CLI", parsed[0].join(","), "component,version,confidence,detected_via,discovered_by,hits,file,line,col,evidence,cves,severity,max_severity,fixed_in,vuln_sources");
+check("csv severity", parsed[1][12], "Info");
+check("csv evidence one line", parsed[1][9], 'He said "hi" next');
 
 check("mdText", ex.mdText("a*b_[c](http://x)#<img>|`"), "a\\*b\\_\\[c\\](http://x)\\#&lt;img&gt;/'");
 check("mdCode backtick", ex.mdCode("a`b|c"), "a'b/c");

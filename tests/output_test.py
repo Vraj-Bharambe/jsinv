@@ -84,6 +84,8 @@ for url, want in [
 
 # ---------------------------------------------------------------- decoding (CLI)
 utf8 = u"Ünïcode CMS".encode("utf-8")
+check("999-style fixed-in is blank", core.make_vuln("low", "", "", below="999.999.999")["below"], "")
+check("real fixed-in is kept", core.make_vuln("low", "", "", below="3.4.1")["below"], "3.4.1")
 check("decode utf-8 without charset", jsinv.decode_body(utf8, "text/html"), u"Ünïcode CMS")
 check("decode stated charset", jsinv.decode_body(u"é".encode("latin-1"),
                                                  "text/html; charset=ISO-8859-1"), u"é")

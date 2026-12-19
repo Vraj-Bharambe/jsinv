@@ -67,9 +67,8 @@ function resolveRef(text, ref, before) {
   if (!ref) return "";
   const esc = ref.replace(/\$/g, "\\$");
   const re = new RegExp(`(?:^|[^\\w$.])${esc}\\s*=\\s*["']([0-9]+\\.[0-9]+[\\w.\\-]*)["']`, "g");
-  const from = Math.max(0, before - 400000);
   let last = "";
-  for (const m of allMatches(re, text.slice(from, before))) last = m[1];
+  for (const m of allMatches(re, text.slice(0, before))) last = m[1];
   return last;
 }
 
@@ -242,12 +241,15 @@ export function maxSeverity(vulns) {
   return best;
 }
 
+// retire.js and OSV write 999-style versions (2.999.999, 999.999.999) for "no fixed release".
+const NO_FIX = /(?:^|\.)9{3,}(?:\.|$)/;
+
 export function makeVuln(severity, cve, summary, opts = {}) {
   const sev = normalizeSeverity(severity, opts.cvssScore);
   return {
     severity: sev, severity_label: severityLabel(sev),
     cve: cve || "", summary: (summary || "").slice(0, 300),
-    below: opts.below || "", atOrAbove: opts.atOrAbove || "",
+    below: opts.below && !NO_FIX.test(opts.below) ? opts.below : "", atOrAbove: opts.atOrAbove || "",
     info: opts.info || "", source: opts.source || "", id: opts.id || "",
     cvss_score: opts.cvssScore == null ? null : opts.cvssScore,
     cvss_vector: opts.cvssVector || "",

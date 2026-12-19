@@ -129,6 +129,8 @@ SIGNATURES = [
     ("Underscore.js",       r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\'][^\n]{0,300}?underscore'),
     ("Moment.js",           r'hooks\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("Moment.js",           r'moment\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    # moment.min.js: the receiver is renamed, so anchor on the "_d = new Date(f(x))})" just before it.
+    ("Moment.js",           r'\._d\s*=\s*new\s+Date\([\w$]+\([\w$]+\)\)\s*\}\)\s*,\s*[\w$]{1,3}\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("Axios",               r'axios/([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Axios",               r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*[:=]\s*["\']([0-9][\w.\-]*)["\'][^\n]{0,200}?axios'),
     ("core-js",             r'core-js[@/]([0-9]+\.[0-9]+\.[0-9]+)'),
@@ -295,7 +297,7 @@ def resolve_ref(text, ref, before):
         return ""
     rx = re.compile(r'(?:^|[^\w$.])' + re.escape(ref) + r'\s*=\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\']')
     last = None
-    for m in rx.finditer(text, max(0, before - 400000), before):
+    for m in rx.finditer(text, 0, before):
         last = m
     return last.group(1) if last else ""
 
@@ -823,11 +825,16 @@ def max_severity(vulns):
     return best
 
 
+# retire.js and OSV write 999-style versions (2.999.999, 999.999.999) for "no fixed release".
+NO_FIX = re.compile(r'(?:^|\.)9{3,}(?:\.|$)')
+
+
 def make_vuln(severity, cve, summary, below="", at_or_above="", info="",
               source="", vuln_id="", cvss_score=None, cvss_vector=""):
     return {"severity": normalize_severity(severity, cvss_score, cvss_vector),
             "severity_label": severity_label(normalize_severity(severity, cvss_score, cvss_vector)),
-            "cve": cve or "", "summary": (summary or "")[:300], "below": below or "",
+            "cve": cve or "", "summary": (summary or "")[:300],
+            "below": "" if not below or NO_FIX.search(below) else below,
             "atOrAbove": at_or_above or "", "info": info or "", "source": source or "",
             "id": vuln_id or "", "cvss_score": cvss_score, "cvss_vector": cvss_vector or ""}
 
@@ -1748,6 +1755,10 @@ SELFTEST = [
      [("Lodash", "4.17.15")], []),
     ("lodash minified", 'lodash stuff; q.VERSION="4.17.15";', "text",
      [("Lodash", "4.17.15")], []),
+    # regression: moment.min.js renames the receiver, so no hooks./moment. prefix
+    ("moment minified",
+     'ce("x",function(e,t,n){n._d=new Date(D(e))}),c.version="2.24.0",e=bt,c.fn=mn,', "text",
+     [("Moment.js", "2.24.0")], []),
     # regression: CKEDITOR.version was misread as Lodash
     ("no cross-library bleed", 'require("lodash");CKEDITOR.version="4.5.11";', "text",
      [("CKEditor", "4.5.11")], [("Lodash", "4.5.11")]),

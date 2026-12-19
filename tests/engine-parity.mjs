@@ -46,6 +46,11 @@ for (const u of ["https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min
   cases.push({ mode: "url", input: u, path: "" });
 }
 
+// lodash.js 4.17.x: "var VERSION" sits 530 KB before "lodash.VERSION = VERSION".
+const FAR_REF = cases.length;
+cases.push({ mode: "text", path: "https://t.example/lodash.js", input: "var VERSION = '4.17.15';\n"
+  + "/* filler */\n".repeat(45000) + "lodash.VERSION = VERSION;\narrayEach(['bind', 'bindKey'], f);" });
+
 const versionPairs = [["1", "1.0"], ["2.0", "2.0.0"], ["2.29.10", "2.29.9"], ["1.0.0-beta", "1.0.0"],
   ["1.0.0-beta.2", "1.0.0-beta.10"], ["10.0", "9.9.9"], ["1.2.3", "1.2.3"], ["4.17.21", "4.17.4"],
   ["1.0.0-rc1", "1.0.0-RC1"], ["2", "10"], ["1.0a", "1.0"], ["", "0"], ["3.5.0", "3.5"],
@@ -194,6 +199,10 @@ check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-depara
 check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);
 // The corpus must actually exercise the engines, or agreement proves nothing.
 const total = pyOut.found.reduce((n, f) => n + f.length, 0);
+check("a version variable 600 KB before its use is resolved",
+  pyOut.found[FAR_REF].some((f) => f[0] === "Lodash" && f[1] === "4.17.15"), `  got ${JSON.stringify(pyOut.found[FAR_REF])}`);
+check("a 999-style fixed-in version is left blank",
+  det.makeVuln("low", "", "", { below: "2.999.999" }).below === "" && det.makeVuln("low", "", "", { below: "3.4.1" }).below === "3.4.1", "");
 check("corpus produces findings", total > 60, `  only ${total} findings`);
 check("2.0 equals 2.0.0 everywhere", pyOut.cmp[1] === 0, `  python says ${pyOut.cmp[1]}`);
 
