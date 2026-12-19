@@ -237,7 +237,8 @@ public final class Core {
         m.put("severity_label", severityLabel(sev));
         m.put("cve", cve == null ? "" : cve);
         m.put("summary", sum.length() > 300 ? sum.substring(0, 300) : sum);
-        m.put("below", below == null ? "" : below);
+        // retire.js and OSV write 999-style versions (2.999.999, 999.999.999) for "no fixed release".
+        m.put("below", below == null || below.matches("(?:.*\\.)?9{3,}(?:\\..*)?") ? "" : below);
         m.put("atOrAbove", atOrAbove == null ? "" : atOrAbove);
         m.put("info", info == null ? "" : info);
         m.put("source", source == null ? "" : source);

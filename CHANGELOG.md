@@ -7,6 +7,11 @@ Notable changes per release, newest first.
 ### All engines
 - **A pre-release now sorts before its release.** `3.0.0-rc1` counted as newer than
   `3.0.0`, so an advisory fixed in 3.0.0 missed a site on the release candidate.
+- **The full `lodash.js` is identified without a database.** Its version variable sits
+  530 KB before `lodash.VERSION = VERSION`, past the 400 KB the engine looked back.
+- **Minified Moment (`moment.min.js`) is identified without a database**, 2.10 to 2.30.
+- **Reports leave "Fixed in" empty when there is no fix.** retire.js and OSV write
+  `999.999.999` or `2.999.999` for that, and reports showed it as a version.
 
 ### Burp Suite
 - **The table draws page text as plain text.** A component name starting with `<html>`
@@ -21,6 +26,9 @@ Notable changes per release, newest first.
 - **The Jython build (`jsinv_burp.py`) is gone.** Use `jsinv-montoya.jar`.
 
 ### Browser extension
+- **The CSV export has the same columns, in the same order, as the CLI and Burp.**
+- **Settings keeps the database status current** while a download runs; it used to
+  stay on "Starting…" until the page was reopened.
 - **The extension's own requests follow redirects one hop at a time** while "same origin
   only" is on, checking each hop: a 3xx from an in-scope URL could take the session to
   another host. Same-origin hops are still followed and scanned.

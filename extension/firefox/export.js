@@ -28,20 +28,24 @@ const oneLine = (s, limit) => {
 
 /** The whole file: a BOM (so Excel reads UTF-8, not the local code page), CRLF. */
 export function toCsv(rows) {
-  const head = ["component", "version", "max_severity", "cves", "fixed_in", "vuln_sources",
-    "confidence", "detected_via", "found_by", "hits", "file", "line", "col", "evidence"];
+  // Same columns, in the same order, as the CLI and Burp (jsinv_core.csv_rows).
+  const head = ["component", "version", "confidence", "detected_via", "discovered_by",
+    "hits", "file", "line", "col", "evidence", "cves", "severity", "max_severity", "fixed_in", "vuln_sources"];
   const lines = [head.map(csvCell).join(",")];
   for (const r of rows) {
     const vulns = r.vulns || [];
     const cves = vulns.map((v) => v.cve).filter(Boolean).join("; ");
     const fixed = [...new Set(vulns.map((v) => v.below).filter(Boolean))].join("; ");
     const srcs = [...new Set(vulns.map((v) => v.source).filter(Boolean))].join("; ");
-    const sev = vulns.length ? severityLabel(maxSeverity(vulns)) : "";
+    const sevs = [...new Set(vulns.map((v) => v.severity).filter(Boolean))]
+      .sort((a, b) => severityRank(a) - severityRank(b)).map(severityLabel).join("; ");
+    const top = vulns.length ? severityLabel(maxSeverity(vulns)) : "";
     const locs = r.locations && r.locations.length ? r.locations : [{}];
     for (const loc of locs) {
-      lines.push([r.component, r.version, sev, cves, fixed, srcs, r.confidence,
-        (r.methods || []).join("|"), (r.origins || []).join("|"), (r.locations || []).length,
-        loc.file || "", loc.line ?? "", loc.col ?? "", oneLine(loc.evidence, 300)]
+      lines.push([r.component, r.version, r.confidence, loc.method || (r.methods || []).join("|"),
+        [...(r.origins && r.origins.length ? r.origins : ["static"])].sort().join(", "),
+        (r.locations || []).length, loc.file || "", loc.line ?? "", loc.col ?? "",
+        oneLine(loc.evidence, 300), cves, sevs, top, fixed, srcs]
         .map(csvCell).join(","));
     }
   }
