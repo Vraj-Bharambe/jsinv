@@ -19,11 +19,6 @@ Notable changes per release, newest first.
 - **Asset manifests: only the values are fetched.** Keys such as `"742.chunk.js"` were
   requested as paths, adding 404s to the target's logs.
 
-### Browser extension
-- **The CSV export has the same columns, in the same order, as the CLI and Burp.**
-- **Settings keeps the database status current** while a download runs; it used to
-  stay on "Starting…" until the page was reopened.
-
 ### Burp Suite
 - **The table draws page text as plain text.** A component name starting with `<html>`
   (from a page's generator tag) was rendered as HTML, and Swing fetched any image in it
@@ -37,8 +32,12 @@ Notable changes per release, newest first.
 - **The Jython build (`jsinv_burp.py`) is gone.** Use `jsinv-montoya.jar`.
 
 ### Browser extension
-- **The extension's own requests no longer follow redirects** while "same origin only"
-  is on: a 3xx from an in-scope URL could take the session to another host.
+- **The CSV export has the same columns, in the same order, as the CLI and Burp.**
+- **Settings keeps the database status current** while a download runs; it used to
+  stay on "Starting…" until the page was reopened.
+- **The extension's own requests follow redirects one hop at a time** while "same origin
+  only" is on, checking each hop: a 3xx from an in-scope URL could take the session to
+  another host. Same-origin hops are still followed and scanned.
 - **Requests the page sent with POST (or any non-GET) are not fetched again as a GET**,
   and fetch/XHR entries from the page's resource list are no longer re-requested.
 
