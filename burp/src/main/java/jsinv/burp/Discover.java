@@ -78,6 +78,14 @@ final class Discover {
         return links;
     }
 
+    static boolean parsesAsJson(String body) {
+        try {
+            return Json.parse(body) != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     static Set<String> extractManifestAssets(String body) {
         Set<String> out = new LinkedHashSet<>();
         if (body == null || body.isEmpty()) return out;
@@ -95,6 +103,7 @@ final class Discover {
                     out.add((String) cur);
                 }
             }
+            if (root != null) return out; // JSON keys are names ("742.chunk.js"), not paths
         } catch (RuntimeException ignored) {
             // not JSON: the quoted-string pass below still finds assets
         }

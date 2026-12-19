@@ -241,11 +241,12 @@ final class ActiveScan {
         Set<String> out = new LinkedHashSet<>();
         try {
             boolean html = mime.contains("html") || baseUrl.replaceAll("/+$", "").endsWith(".html");
-            Set<String> raw = new LinkedHashSet<>(Discover.extractLinks(body, html));
             String low = baseUrl.split("\\?", 2)[0].toLowerCase();
-            if (mime.contains("json") || low.endsWith(".json") || low.endsWith("sw.js") || low.endsWith("service-worker.js")) {
-                raw.addAll(Discover.extractManifestAssets(body));
-            }
+            boolean manifest = mime.contains("json") || low.endsWith(".json") || low.endsWith("sw.js") || low.endsWith("service-worker.js");
+            // a JSON manifest's keys are names ("742.chunk.js"), not paths: take only its values
+            Set<String> raw = new LinkedHashSet<>(manifest && Discover.parsesAsJson(body)
+                    ? Set.of() : Discover.extractLinks(body, html));
+            if (manifest) raw.addAll(Discover.extractManifestAssets(body));
             if (x.ui.guessChunks()) raw.addAll(Discover.guessWebpackChunks(body, 500));
             // meta-refresh and JS location hops: no HTTP client follows these
             URL base = new URL(baseUrl);

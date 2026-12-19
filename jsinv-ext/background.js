@@ -764,6 +764,7 @@ function manifestAssets(body) {
       else if (cur && typeof cur === "object") stack.push(...Object.values(cur));
       else if (typeof cur === "string" && ASSET_EXT.test(cur)) out.add(cur);
     }
+    return out; // JSON keys are names ("742.chunk.js"), not paths: skip the sweep
   } catch { /* not JSON: fall through to the string sweep */ }
   const re = /["']([^"']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"']{0,80})?)["']/g;
   let m;
