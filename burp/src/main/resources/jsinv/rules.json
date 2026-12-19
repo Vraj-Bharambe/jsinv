@@ -49,22 +49,29 @@
   "adapted",
   "all",
   "and",
+  "as",
   "author",
+  "available",
   "based",
   "build",
   "built",
+  "chrome",
   "compiled",
   "contributors",
   "copyright",
   "copyright(c)",
   "date",
   "derived",
+  "edge",
+  "firefox",
   "for",
   "foundation",
   "from",
   "generated",
   "http",
   "https",
+  "ie",
+  "in",
   "inc",
   "includes",
   "license",
@@ -72,18 +79,25 @@
   "llc",
   "ltd",
   "modified",
+  "msie",
+  "node",
   "note",
+  "only",
+  "opera",
   "original",
   "part",
   "permission",
   "portions",
   "powered",
+  "prior",
   "provided",
   "redistribution",
   "released",
   "reserved",
   "rights",
+  "safari",
   "see",
+  "since",
   "software",
   "source",
   "the",
@@ -442,6 +456,59 @@
   "reactiveElement": "@lit/reactive-element"
  },
  "SELFTEST": [
+  {
+   "expect": [
+    [
+     "Highcharts",
+     "7.0.0"
+    ]
+   ],
+   "forbid": [
+    [
+     "Highcharts",
+     "6.0.5"
+    ],
+    [
+     "Since",
+     "6.0.5"
+    ]
+   ],
+   "input": "/** @license Highcharts JS v7.0.0 (2018-12-11) */\n * hooks in the {@link Highcharts.dateFormats} hook.\n *\n * Since v6.0.5, all dates",
+   "label": "highcharts doc comment",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Highcharts",
+     "7.0.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "{product:\"Highcharts\",version:\"7.0.0\",deg2rad:2*Math.PI/360}",
+   "label": "highcharts minified",
+   "mode": "text"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "Safari",
+     "5.1.7"
+    ],
+    [
+     "As of",
+     "1.2"
+    ],
+    [
+     "Chrome",
+     "46.0.2464"
+    ]
+   ],
+   "input": "// Safari 5.1.7 (at least) returns percentage\n * As of version 1.2, Angular ships\n// Chrome 46.0.2464.0: x",
+   "label": "prose in comments",
+   "mode": "text"
+  },
   {
    "expect": [
     [
@@ -1538,7 +1605,11 @@
   ],
   [
    "Highcharts",
-   "Highcharts[\\s\\S]{0,60}?v([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "Highcharts(?:\\s+JS)?\\s+v([0-9]+\\.[0-9]+\\.[0-9]+)"
+  ],
+  [
+   "Highcharts",
+   "product\\s*:\\s*[\"\\']Highcharts[\"\\']\\s*,\\s*version\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)"
   ],
   [
    "ApexCharts",

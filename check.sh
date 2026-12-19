@@ -118,6 +118,11 @@ if python3 tests/npm_name_test.py > /tmp/jsinv-npm.log 2>&1; then
 else
   bad "OSV package names (python)"; cat /tmp/jsinv-npm.log
 fi
+if python3 tests/manifest_test.py > /tmp/jsinv-man.log 2>&1; then
+  ok "manifest keys are not requested as paths: $(tail -1 /tmp/jsinv-man.log)"
+else
+  bad "manifest assets"; cat /tmp/jsinv-man.log
+fi
 if python3 tests/cred_scope_test.py > /tmp/jsinv-cred.log 2>&1; then
   ok "CLI keeps -H/--cookie on the target host: $(tail -1 /tmp/jsinv-cred.log)"
 else

@@ -129,6 +129,12 @@ def extract_links(body, kind, crawl_pages=True):
     links = set()
     if not body:
         return links
+    if kind == "json":
+        try:
+            json.loads(body)
+            return links  # its values come from extract_manifest_assets; keys are names, not paths
+        except ValueError:
+            pass
     if kind == "html":
         for m in RE_SCRIPT_SRC.finditer(body):
             links.add(m.group(2))
@@ -173,6 +179,7 @@ def extract_manifest_assets(body):
                 stack.extend(cur)
             elif isinstance(cur, str) and re.search(r'\.(?:m?js|css|json|map)(?:\?|$)', cur, re.I):
                 out.add(cur)
+        return out  # JSON keys are names ("742.chunk.js"), not paths: skip the sweep
     except Exception:
         pass
     for m in re.finditer(r'["\']([^"\']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"\']{0,80})?)["\']', body):
