@@ -25,9 +25,9 @@ On Windows substitute `python` for `python3` throughout.
 ---
 
 ```
-jsinv_core.py      detection engine - SHARED VERBATIM by the CLI and the Burp extension
+jsinv_core.py      detection engine, imported by the CLI; the reference the other ports follow
 jsinv.py           command line scanner (Python 3)
-jsinv_burp.py      Burp Suite extension (Jython 2.7) - imports jsinv_core.py
+burp/              Burp Suite extension (Java, Montoya API), a port of jsinv_core.py
 jsinv-ext/         browser extension source (Manifest V3), one source for both engines
 extension/         ready-to-load builds (chromium/, firefox/), generated - load, don't edit
 build_ext.py       refreshes extension/, emits dist/ and the packages, lints portability
@@ -36,8 +36,8 @@ jsinv-collect.js   browser console collector - runtime versions + real resource 
 build_windows.bat  builds a standalone jsinv.exe
 ```
 
-Three front-ends, one detection engine. The CLI and the Burp extension import
-`jsinv_core.py` directly; the Chromium extension cannot (it is JavaScript), so its
+Three front-ends, one detection engine. The CLI imports `jsinv_core.py` directly;
+the browser extension (JavaScript) and the Burp extension (Java) cannot, so their
 rules are **generated** from the same tables rather than retyped. All three run the
 identical regression suite - 66 checks - and that is the parity contract.
 
@@ -358,9 +358,9 @@ leaves the copy in use untouched. If either is missing when the extension loads,
 downloads it by itself. Progress shows in the status line and the Log tab.
 
 On start it loads what is on disk, looking in `~/.jsinv` first, then beside
-`jsinv_burp.py`, the working folder and your home folder, for `jsrepository-v2.json`,
+the jar, the working folder and your home folder, for `jsrepository-v2.json`,
 `osv-npm/` (or `osv-npm.zip`) and `snyk.json`. Loading runs in the background: the
-full OSV archive takes 15-20 seconds under Jython. *Load retire.js DB…*, *Load OSV…*
+full OSV archive takes a few seconds. *Load retire.js DB…*, *Load OSV…*
 and *Load Snyk JSON…* take files by hand for offline hosts. Loading or updating a
 database mid-session re-scores everything already collected - no rescan needed.
 
@@ -376,7 +376,7 @@ issue name.
 curl -sO https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v2.json
 ```
 
-Put it beside `jsinv.py` (or the exe, or `jsinv_burp.py`) and it loads
+Put it beside `jsinv.py` (or the exe) and it loads
 automatically - no flag, no button.
 
 ## When something is missed
@@ -439,7 +439,6 @@ the CLI found by itself and cannot read is only a warning.
 
 ## Burp extension notes
 
-- `jsinv_core.py` **must** sit beside `jsinv_burp.py`.
 - "In-scope only" defaults **off**. With it on and Burp's Target > Scope empty,
   `isInScope()` is false for everything and imports silently discard the entire
   history - that previously looked like a broken button.
@@ -475,7 +474,7 @@ the CLI found by itself and cannot read is only a warning.
 
 - `--guess-chunks` is noisy. The manifest/service-worker route usually finds the
   same chunks quietly; prefer it on production targets.
-- Brotli responses cannot be decoded inside Jython, so the extension requests
+- The Burp extension cannot decode Brotli, so it requests
   `Accept-Encoding: identity`. Gzip and deflate are decompressed transparently.
 - PyInstaller one-file binaries unpack to `%TEMP%` and commonly trip Defender/EDR.
   Running `python jsinv.py` directly avoids it.

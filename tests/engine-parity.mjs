@@ -49,7 +49,10 @@ for (const u of ["https://cdnjs.cloudflare.com/ajax/libs/jquery/3.4.1/jquery.min
 const versionPairs = [["1", "1.0"], ["2.0", "2.0.0"], ["2.29.10", "2.29.9"], ["1.0.0-beta", "1.0.0"],
   ["1.0.0-beta.2", "1.0.0-beta.10"], ["10.0", "9.9.9"], ["1.2.3", "1.2.3"], ["4.17.21", "4.17.4"],
   ["1.0.0-rc1", "1.0.0-RC1"], ["2", "10"], ["1.0a", "1.0"], ["", "0"], ["3.5.0", "3.5"],
-  ["99999999999999999999.1", "99999999999999999998.9"]];
+  ["99999999999999999999.1", "99999999999999999998.9"], ["3.0.0-rc1", "3.0.0"]];
+// Agreement is not correctness: a pre-release sorts before its release, or an
+// advisory "fixed in 3.0.0" misses a site on 3.0.0-rc1.
+const expectedCmp = { "1.0.0-beta|1.0.0": -1, "3.0.0-rc1|3.0.0": -1, "1.0.0-beta.2|1.0.0-beta.10": -1, "2.0|2.0.0": 0 };
 const unsafeUrls = ["https://t.example/logout", "https://t.example/users/sign_out.json",
   "https://t.example/api/item/5/delete.json", "https://t.example/data/config.json",
   "https://t.example/js/delete.js", "https://logout.example/app.js", "https://t.example/x?action=logout",
@@ -168,6 +171,8 @@ cases.forEach((c, i) => {
 versionPairs.forEach(([a, b], i) => {
   check(`ver_cmp(${a}, ${b}): js = python`, js.cmp[i] === pyOut.cmp[i], `  py ${pyOut.cmp[i]} js ${js.cmp[i]}`);
   if (java) check(`ver_cmp(${a}, ${b}): java = python`, java.cmp[i] === pyOut.cmp[i], `  py ${pyOut.cmp[i]} java ${java.cmp[i]}`);
+  const want = expectedCmp[`${a}|${b}`];
+  if (want !== undefined) check(`ver_cmp(${a}, ${b}) is ${want}`, pyOut.cmp[i] === want, `  got ${pyOut.cmp[i]}`);
 });
 if (java) unsafeUrls.forEach((u, i) => check(`is_unsafe_url(${u}): java = python`,
   java.unsafe[i] === pyOut.unsafe[i], `  py ${pyOut.unsafe[i]} java ${java.unsafe[i]}`));

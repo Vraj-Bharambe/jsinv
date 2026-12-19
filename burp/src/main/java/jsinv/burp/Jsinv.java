@@ -84,7 +84,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     private final BlockingQueue<Object[]> queue = new ArrayBlockingQueue<>(QUEUE);
     private final AtomicInteger dropped = new AtomicInteger();
     private final List<String[]> redirects = Collections.synchronizedList(new ArrayList<>());
-    private final List<String> oversized = Collections.synchronizedList(new ArrayList<>());
+    private final AtomicInteger oversized = new AtomicInteger();
     private volatile boolean unloaded, mapScopeHint;
     /** Every long-lived thread, interrupted on unload. */
     private final List<Thread> workers = Collections.synchronizedList(new ArrayList<>());
@@ -195,10 +195,11 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
 
     @Override
     public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived response) {
-        // Requests this extension makes come back through every handler too; they
-        // are analysed where they are made.
+        // Only the tester's own browsing: Scanner and Intruder send thousands of fuzzed URLs
+        // that would crowd real files out of the queue, and the scanner's responses reach
+        // doCheck anyway. This extension's own requests are analysed where they are made.
         try {
-            if (ui.passive() && !response.toolSource().isFromTool(ToolType.EXTENSIONS)) {
+            if (ui.passive() && response.toolSource().isFromTool(ToolType.PROXY, ToolType.REPEATER)) {
                 String url = response.initiatingRequest().url();
                 if (!ui.scopeOnly() || api.scope().isInScope(url)) {
                     fetcher.rememberSession(response.initiatingRequest());
@@ -246,7 +247,13 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 }
             } else {
                 while (!queue.offer(job)) {
-                    if (queue.poll() != null) dropped.incrementAndGet();
+                    Object[] old = queue.poll();
+                    if (old == null) continue;
+                    dropped.incrementAndGet();
+                    // Never analysed, so it must not count as seen: a later import retries it.
+                    synchronized (inv.lock) {
+                        inv.seenUrls.remove(old[0]);
+                    }
                 }
             }
             return "queued";
@@ -363,7 +370,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
     void analyze(String url, String body, String mime, HttpRequestResponse rr, String origin, int gen) {
         if (body == null || body.isEmpty() || !interesting(url, mime) || gen != inv.gen) return;
         if (body.length() > Core.DEFAULT_SCAN_LIMIT) {
-            oversized.add(url);
+            oversized.incrementAndGet();
             log(String.format("[!] %s is %d B: only the first %d B were scanned",
                     url.length() > 90 ? url.substring(0, 90) : url, body.length(), Core.DEFAULT_SCAN_LIMIT));
         }
@@ -819,7 +826,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
                 for (String k : new String[]{"Critical", "High", "Medium", "Low"}) if (sev.containsKey(k)) parts.add(k + "=" + sev.get(k));
                 if (!parts.isEmpty()) log("by severity         : " + String.join(", ", parts));
                 log("scope filter        : " + (ui.scopeOnly() ? "ON" : "off"));
-                if (!oversized.isEmpty()) log("cut at scan limit   : " + oversized.size() + " file(s)");
+                if (oversized.get() > 0) log("cut at scan limit   : " + oversized.get() + " file(s)");
                 for (String s : sample) log("  sample: " + s);
                 if (c[0] == 0) log("=> PROBLEM: proxy history is empty. Browse the target through this Burp instance first.");
                 else if (inScope == 0 && ui.scopeOnly()) log("=> PROBLEM: nothing is in Burp's scope and the scope filter is ON. Untick 'In-scope only'.");
@@ -844,7 +851,7 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         queue.clear();
         inv.clear();
         redirects.clear();
-        oversized.clear();
+        oversized.set(0);
         active.resetCounts();
         ui.refreshLater();
         log("[*] cleared");

@@ -92,8 +92,8 @@ else
   printf '   \033[33mskip\033[0m Java 17+ and Gradle not installed: the parity tests below skip Java\n'
 fi
 
-step "7. Python syntax (all targets, including the Jython extension)"
-if python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py 2>/tmp/jsinv-pyc.log; then
+step "7. Python syntax"
+if python3 -m py_compile jsinv_core.py jsinv.py gen_js_rules.py build_ext.py 2>/tmp/jsinv-pyc.log; then
   ok "all python files compile"
 else
   bad "python compile"; cat /tmp/jsinv-pyc.log

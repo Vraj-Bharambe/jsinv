@@ -4,8 +4,8 @@
 Reports are built from text the target controls (a generator meta tag, a
 banner), so they are tested as hostile input: CSV must not run formulas and must
 survive quotes and line breaks, Markdown must not render links or HTML. The
-crawler must not follow links that log out or delete. Same checks on Python 3
-here; the Burp extension runs the same jsinv_core under Jython.
+crawler must not follow links that log out or delete. Python 3 here;
+tests/export-test.mjs runs the same checks on the browser extension.
 
     python tests/output_test.py
 """

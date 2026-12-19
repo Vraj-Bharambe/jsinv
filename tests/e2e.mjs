@@ -74,6 +74,8 @@ function buildFixture() {
     'window.jsinvTestLib={VERSION:"1.2.3"};' +
     'window.jQuery={fn:{jquery:"1.12.4"}};' +
     'window.moment={version:"2.24.0"};' +
+    // a state-changing POST: the extension must not replay it as a GET
+    'fetch("/api/cart.json",{method:"POST",body:"{}"});' +
     '</script></body></html>');
 
   w("static/js/legacy.js",
@@ -105,7 +107,9 @@ function buildFixture() {
     '__webpack_require__.p="/static/";var e={9:"admin"},t={9:"deadbeef"};');
   // an admin-only chunk nothing on the page links to
   w("static/js/admin.deadbeef.chunk.js", "/*! Select2 4.0.3 */\n");
-  w("sw.js", 'self.__precacheManifest=[{"url":"/static/js/admin.deadbeef.chunk.js"}];');
+  w("sw.js", 'self.__precacheManifest=[{"url":"/static/js/admin.deadbeef.chunk.js"},{"url":"/go/vendor.js"},{"url":"/moved/old.js"}];');
+  // a moved asset: an in-scope 302 to the same origin must still be scanned
+  w("static/js/new-home.js", "/*! Chart.js v2.9.3 */\n");
 
   return root;
 }
@@ -119,8 +123,23 @@ const MIME = {
 // A redirect chain in front of the app: 302 -> 302 -> an interstitial that
 // meta-refreshes. The interstitial carries its own library, which is the thing
 // a scanner must not lose.
+let cartGets = 0;
 const server = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
+  if (url === "/api/cart.json") {
+    if (req.method === "GET") cartGets++;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end("{}");
+  }
+  // An in-scope manifest entry that 302s off-origin: the scope check sees only this URL.
+  if (url === "/go/vendor.js") {
+    res.writeHead(302, { Location: `http://127.0.0.1:${OFFSITE_PORT}/vendor.js` });
+    return res.end();
+  }
+  if (url === "/moved/old.js") {
+    res.writeHead(302, { Location: "/static/js/new-home.js" });
+    return res.end();
+  }
   if (url === "/") {
     res.writeHead(302, { Location: "/sso/authorize" });
     return res.end();
@@ -255,6 +274,8 @@ check("library on the SSO interstitial", () => !!by("jQuery Migrate"));
 // request nor the component may appear.
 check("off-origin redirect target not requested", () => offsiteHits === 0);
 check("off-origin library not in the inventory", () => !by("Backbone.js"));
+check("a same-origin redirect from a discovered URL is still followed", () => by("Chart.js")?.version === "2.9.3");
+check("the page's POST is not replayed as a GET", () => cartGets === 0);
 check("redirect chain recorded", () => inv.redirects.length >= 1);
 check("runtime collector ran", () => inv.runtimeSeen === true);
 check("no browser built-in reported as a component",

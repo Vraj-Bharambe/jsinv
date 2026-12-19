@@ -36,6 +36,13 @@ public final class Probe {
         return null;
     }
 
+    /** True if the table's text renderer would draw this value as HTML. */
+    public boolean rendersHtml(String text) {
+        javax.swing.JComponent c = (javax.swing.JComponent) new Look.CellRenderer(false, false, false)
+                .getTableCellRendererComponent(new javax.swing.JTable(), text, false, false, 0, 0);
+        return c.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey) != null || c.getToolTipText() != null;
+    }
+
     public void loadDb(String kind, String path) {
         x.dbs.loadInBackground(kind, path, kind);
     }

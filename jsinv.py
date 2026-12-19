@@ -7,8 +7,8 @@ Finds JavaScript libraries, frameworks and SDKs with versions, file paths and
 line:column, across files that ordinary scanners miss: lazily loaded chunks,
 sourcemap contents, unbundled node_modules, service-worker precache manifests.
 
-All detection logic lives in jsinv_core.py, which is shared verbatim with the Burp
-extension (jsinv_burp.py) so the two can never disagree about what they detect.
+All detection logic lives in jsinv_core.py. The browser and Burp extensions are
+ports of it, held to it by generated rules and tests/engine-parity.mjs.
 
 INPUTS (combine freely)
   -u URL              crawl a live target

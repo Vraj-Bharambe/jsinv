@@ -117,10 +117,10 @@ export function cleanVersion(v) {
   return out;
 }
 
-/** Version comparison matching the core's ver_key(): numeric parts before text. */
+/** Version comparison matching the core's ver_key(): text parts before numbers and before a missing part. */
 export function verKey(v) {
   return String(v || "").split(/[.\-+_]/).filter(Boolean).map((p) =>
-    /^\d+$/.test(p) ? [0, BigInt(p), ""] : [1, 0n, p.toLowerCase()]);   // BigInt: as exact as Python's int
+    /^\d+$/.test(p) ? [0, BigInt(p), ""] : [-1, 0n, p.toLowerCase()]);   // BigInt: as exact as Python's int; text below 0: 3.0.0-rc1 < 3.0.0
 }
 
 /** -1, 0 or 1; a missing part counts as zero (2.0 == 2.0.0), as core.ver_cmp. */
