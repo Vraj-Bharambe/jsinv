@@ -229,6 +229,8 @@ final class Databases {
                     if (load(kind, part.getPath(), "downloaded") == 0) {
                         Files.deleteIfExists(part.toPath());
                         if (!x.store.labels().contains(kind) && dest.isFile()) load(kind, dest.getPath(), "kept (previous copy)");
+                        // OSV was cleared above to save memory: with no previous copy, fall back to the jar's.
+                        if (!x.store.labels().contains(kind) && kind.equals("osv")) loadBundledOsv();
                         continue;
                     }
                     Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);

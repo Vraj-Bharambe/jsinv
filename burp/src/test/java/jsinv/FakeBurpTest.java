@@ -81,6 +81,16 @@ public final class FakeBurpTest {
         Thread.sleep(300);
         check("responses from extensions are skipped", !has(probe, "Backbone.js", "1.1.0"));
 
+        // Scanner and Intruder traffic is left to the passive scan check
+        burp.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/js/fuzz.js?q=1",
+                FakeBurp.response(200, "script", "/*! Backbone.js 1.1.0 */", Map.of()), ToolType.INTRUDER));
+        Thread.sleep(300);
+        check("Intruder responses are not queued", !probe.seen("https://app.test/js/fuzz.js?q=1"));
+
+        // a page-chosen name must never be drawn as HTML: Swing would fetch its <img> outside Burp
+        String hostile = "<html><img src=http://evil.test/p.png>";
+        check("the table draws a hostile component name as plain text", !probe.rendersHtml(hostile));
+
         // a 304 does not mark the URL as done
         burp.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/js/later.js",
                 FakeBurp.response(304, "script", "", Map.of()), ToolType.PROXY));
