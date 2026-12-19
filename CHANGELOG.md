@@ -18,8 +18,6 @@ Notable changes per release, newest first.
   `product:"Highcharts",version:"…"` object.
 - **Asset manifests: only the values are fetched.** Keys such as `"742.chunk.js"` were
   requested as paths, adding 404s to the target's logs.
-- `bench/`: a reproducible benchmark against retire.js 6.1.3 (48 npm builds, plain,
-  minified and as webpack chunks, plus a small site).
 
 ### Browser extension
 - **The CSV export has the same columns, in the same order, as the CLI and Burp.**
