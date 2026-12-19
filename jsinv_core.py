@@ -61,6 +61,7 @@ the this copyright license licensed version released all use see http https note
 original modified source and for with from under author build compiled generated includes
 portions adapted derived contributors updated date built part powered using copyright(c)
 redistribution permission software provided warranty rights reserved inc llc ltd foundation
+since as prior only in available safari chrome firefox opera edge ie msie node
 """.split())
 
 # (component, regex with ONE version capture group). Matched case-insensitively.
@@ -164,7 +165,9 @@ SIGNATURES = [
     ("D3.js",               r'/\*!?\s*d3[\s\S]{0,40}?v([0-9][\w.\-]*)'),
     ("D3.js",               r'\bversion\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\'][\s\S]{0,120}?d3\.'),
     ("Chart.js",            r'Chart\.js\s+v?([0-9][\w.\-]*)'),
-    ("Highcharts",          r'Highcharts[\s\S]{0,60}?v([0-9]+\.[0-9]+\.[0-9]+)'),
+    # not "Highcharts.dateFormats ... Since v6.0.5": doc comments name older versions
+    ("Highcharts",          r'Highcharts(?:\s+JS)?\s+v([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("Highcharts",          r'product\s*:\s*["\']Highcharts["\']\s*,\s*version\s*:\s*["\']([0-9]+\.[0-9]+\.[0-9]+)'),
     ("ApexCharts",          r'ApexCharts[\s\S]{0,60}?v?([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Leaflet",             r'/\*\s*@preserve[\s\S]{0,60}?Leaflet\s+([0-9][\w.\-]*)'),
     ("Leaflet",             r'\bversion\s*[:=]\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\'][\s\S]{0,80}?Leaflet'),
@@ -1741,6 +1744,16 @@ def rows_to_json(rows):
 #   mode "text" -> detect(), mode "html" -> detect_html_extras(), mode "url" -> detect_path()
 #   version "" means "component found, version legitimately absent"
 SELFTEST = [
+    # regression (benchmark 2026-12-19): doc comments that name older versions or
+    # browsers were reported as components
+    ("highcharts doc comment", '/** @license Highcharts JS v7.0.0 (2018-12-11) */\n'
+     ' * hooks in the {@link Highcharts.dateFormats} hook.\n *\n * Since v6.0.5, all dates', "text",
+     [("Highcharts", "7.0.0")], [("Highcharts", "6.0.5"), ("Since", "6.0.5")]),
+    ("highcharts minified", '{product:"Highcharts",version:"7.0.0",deg2rad:2*Math.PI/360}', "text",
+     [("Highcharts", "7.0.0")], []),
+    ("prose in comments", '// Safari 5.1.7 (at least) returns percentage\n'
+     ' * As of version 1.2, Angular ships\n// Chrome 46.0.2464.0: x', "text",
+     [], [("Safari", "5.1.7"), ("As of", "1.2"), ("Chrome", "46.0.2464")]),
     ("jquery banner", '/*! jQuery v3.4.1 | (c) JS Foundation */', "text",
      [("jQuery", "3.4.1")], []),
     ("jquery property", 'jQuery.fn.jquery="1.12.4";', "text",

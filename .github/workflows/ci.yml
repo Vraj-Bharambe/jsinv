@@ -96,6 +96,9 @@ jobs:
       - name: CLI sends -H/--cookie only to the target host
         run: python3 tests/cred_scope_test.py
 
+      - name: Asset-manifest keys are not requested as paths
+        run: python3 tests/manifest_test.py
+
       - name: OSV matching is the same in Python, the browser extension and Burp
         run: node tests/osv-parity.mjs
 

@@ -12,6 +12,14 @@ Notable changes per release, newest first.
 - **Minified Moment (`moment.min.js`) is identified without a database**, 2.10 to 2.30.
 - **Reports leave "Fixed in" empty when there is no fix.** retire.js and OSV write
   `999.999.999` or `2.999.999` for that, and reports showed it as a version.
+- **No more versions read from doc comments.** "Since v6.0.5" inside the Highcharts 7.0.0
+  source was reported as Highcharts 6.0.5, and lines like "Safari 5.1.7" or "As of
+  version 1.2" became components. Minified Highcharts is now found from its
+  `product:"Highcharts",version:"…"` object.
+- **Asset manifests: only the values are fetched.** Keys such as `"742.chunk.js"` were
+  requested as paths, adding 404s to the target's logs.
+- `bench/`: a reproducible benchmark against retire.js 6.1.3 (48 npm builds, plain,
+  minified and as webpack chunks, plus a small site).
 
 ### Browser extension
 - **The CSV export has the same columns, in the same order, as the CLI and Burp.**
