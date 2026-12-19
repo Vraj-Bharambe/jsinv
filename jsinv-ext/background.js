@@ -105,16 +105,33 @@ function inScope(url, state) {
 }
 
 /** Scan a URL the extension discovered itself. Scope-checked; see inScope(). */
-async function analyzeDiscovered(tabId, url, depth = 0) {
+async function analyzeDiscovered(tabId, url, depth = 0, hops = 0) {
   const state = tabState(tabId);
   if (!inScope(url, state)) {
     state.outOfScope = (state.outOfScope || 0) + 1;
     return;
   }
-  // The check above sees only the first URL: a 3xx from it must not take the
-  // session elsewhere, so the extension's own requests do not follow redirects.
-  await analyzeUrl(tabId, url, depth, settings.sameOriginOnly ? "manual" : "follow");
+  // The check above sees only this URL, so fetch() must not follow a 3xx by
+  // itself: analyzeUrl follows each hop through this function, checked again.
+  await analyzeUrl(tabId, url, depth, settings.sameOriginOnly ? "manual" : "follow", hops);
 }
+
+// Where the extension's own 3xx responses point. A "manual" fetch hides the
+// Location header, but webRequest still reports the hop (tabId -1).
+const ownRedirects = new Map();
+function noteOwnRedirect(from, to) {
+  ownRedirects.set(from.split("#")[0], to);
+  if (ownRedirects.size > 200) ownRedirects.delete(ownRedirects.keys().next().value);
+}
+async function ownRedirectTarget(url) {
+  const key = url.split("#")[0];
+  // The event can land just after fetch() resolves: wait for it briefly.
+  for (let i = 0; i < 20 && !ownRedirects.has(key); i++) await new Promise((r) => setTimeout(r, 25));
+  const to = ownRedirects.get(key);
+  ownRedirects.delete(key);
+  return to;
+}
+const MAX_HOPS = 10;
 
 const MAX_ERRORS = 200;
 function noteError(state, msg) {
@@ -621,7 +638,7 @@ function addFindings(state, findings, origin) {
 }
 
 /** Fingerprint one asset, then follow what it points at. */
-async function analyzeUrl(tabId, url, depth = 0, redirect = "follow") {
+async function analyzeUrl(tabId, url, depth = 0, redirect = "follow", hops = 0) {
   const state = tabState(tabId);
   const key = url.split("#")[0];
   // Before "seen": unticking In-scope only and pressing Scan must still work.
@@ -633,7 +650,16 @@ async function analyzeUrl(tabId, url, depth = 0, redirect = "follow") {
   try {
     const { status, body, type, error, finalUrl, redirected, redirectBlocked } = await fetchText(url, redirect);
     if (error) noteError(state, `${url}: ${error}`);
-    if (redirectBlocked) state.outOfScope = (state.outOfScope || 0) + 1;
+    if (redirectBlocked) {
+      const target = await ownRedirectTarget(url);
+      if (target && hops < MAX_HOPS) {
+        noteRedirect(tabId, url, "3xx", target);
+        // Same depth: a hop is the same asset, moved. Scope is checked again here.
+        await analyzeDiscovered(tabId, new URL(target, url).href, depth, hops + 1);
+      } else {
+        state.outOfScope = (state.outOfScope || 0) + 1;
+      }
+    }
     if (!body) return;
     // fetch() will not expose intermediate hops (redirect:"manual" yields an opaque
     // response with no Location), so record the endpoints we can see.
@@ -890,7 +916,10 @@ api.webRequest.onBeforeRedirect.addListener(
   (details) => {
     wrLog.push(`redirect type=${details.type} tab=${details.tabId} ${details.statusCode} ${details.url} -> ${details.redirectUrl}`);
     if (wrLog.length > 200) wrLog.shift();
-    if (details.tabId < 0) return;
+    if (details.tabId < 0) {
+      noteOwnRedirect(details.url, details.redirectUrl);
+      return;
+    }
     // via noteRedirect, not a bare push: it drops the meaningless X -> X hops
     // and caps the list, and a redirect loop on a half-broken SSO would
     // otherwise append an entry per hop, for ever, into session storage.
