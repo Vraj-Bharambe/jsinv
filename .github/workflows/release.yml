@@ -91,6 +91,12 @@ jobs:
              gen_js_rules.py build_windows.bat README.md LICENSE dist/jsinv-cli/
           (cd dist && zip -rq jsinv-cli.zip jsinv-cli)
 
+      - name: Package the Firefox source for addons.mozilla.org review
+        run: |
+          git archive --format=zip -o "dist/jsinv-firefox-source-${GITHUB_REF_NAME#v}.zip" HEAD \
+            LICENSE README.md build_ext.py docs/amo-submission.md extension/firefox \
+            gen_js_rules.py jsinv-ext jsinv_core.py
+
       - name: Sign the Firefox add-on with Mozilla (unlisted, for this release page only)
         # "Unlisted" means signed for self-distribution: nothing appears on
         # addons.mozilla.org. Skipped when the API keys are not configured.
@@ -112,6 +118,7 @@ jobs:
             dist/jsinv-firefox.xpi
             dist/jsinv-firefox-classic.xpi
             dist/jsinv-cli.zip
+            dist/jsinv-firefox-source-*.zip
           body: |
             ## Install
 
@@ -122,6 +129,7 @@ jobs:
             | `jsinv-firefox-signed.xpi` | Firefox, Zen, LibreWolf | open it in Firefox (or drag it onto the window) → Add. Permanent. Present when the release was signed. |
             | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on (gone after a restart) |
             | `jsinv-firefox-classic.xpi` | Firefox | only if the normal build's background never starts |
+            | `jsinv-firefox-source-*.zip` | addons.mozilla.org review | the source the Firefox build is made from |
             | `jsinv-cli.zip` | — | `python3 jsinv.py --selftest` to verify, then see the README |
 
             Without the signed file, Firefox Developer Edition, Nightly or ESR can
