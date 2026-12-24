@@ -17,7 +17,8 @@ public final class Core {
     public static final int DEFAULT_SCAN_LIMIT = 4_000_000;
     public static final Map<String, Integer> CONFIDENCE_ORDER = Map.of("high", 0, "medium", 1, "low", 2);
 
-    private static final Pattern VER_SPLIT = Pattern.compile("[.\\-+_]");
+    private static final Pattern VER_SPLIT = Pattern.compile("[.\\-_]");
+    private static final Pattern NUMERIC_BASE = Pattern.compile("[\\d.]*\\d[\\d.]*");
     private static final Pattern SPACES = Pattern.compile("\\s{2,}");
     private static final Pattern NPM_ID = Pattern.compile("^[a-z0-9][\\w.\\-]*$");
     private static final Pattern SCHEME_HOST = Pattern.compile("^[a-z][a-z0-9+.-]*://[^/?#]*", Pattern.CASE_INSENSITIVE);
@@ -36,6 +37,23 @@ public final class Core {
             if (c != null) return c;
         }
         return n;
+    }
+
+    private static final Pattern NG1 = Pattern.compile("^[01]\\.");
+    private static final Pattern THREE_REVISION = Pattern.compile("^([0-9]{2,3})(?:dev)?$");
+    private static final Pattern REACT_NEXT = Pattern.compile("-next-[0-9a-f]+-[0-9]+$");
+
+    /** {name, version} for the libraries whose name or number needs both: core.settle(). */
+    static String[] settle(String component, String version) {
+        String name = canon(component);
+        if (name.equals("Angular") && (NG1.matcher(version).find()
+                || (version.isEmpty() && component != null && component.strip().equals("angular")))) {
+            name = "AngularJS";
+        }
+        Matcher three = THREE_REVISION.matcher(version);
+        if (name.equals("three.js") && three.find()) version = "0." + three.group(1) + ".0";
+        if (name.equals("React DOM")) version = REACT_NEXT.matcher(version).replaceFirst("");
+        return new String[]{name, version};
     }
 
     public static String registryName(String raw) {
@@ -99,8 +117,16 @@ public final class Core {
 
     static List<Object[]> verKey(String v) {
         List<Object[]> out = new ArrayList<>();
-        for (String p : VER_SPLIT.split(v == null ? "" : v, -1)) {
-            if (allDigits(p)) out.add(new Object[]{0, new BigInteger(p), ""});
+        v = (v == null ? "" : v).split("\\+", 2)[0];   // "+..." is build metadata, not order: 1.8.3+sha.5 == 1.8.3
+        String base = v.substring(0, Math.max(v.indexOf('-'), 0));
+        int preAt = -1;
+        if (NUMERIC_BASE.matcher(base).matches()) {
+            preAt = 0;
+            for (String p : base.split("\\.")) if (!p.isEmpty()) preAt++;
+        }
+        for (String p : VER_SPLIT.split(v, -1)) {
+            // a number right after the first dash is a pre-release too: 1.8.3-1 < 1.8.3
+            if (allDigits(p)) out.add(new Object[]{out.size() == preAt ? -2 : 0, new BigInteger(p), ""});
             else if (!p.isEmpty()) out.add(new Object[]{-1, BigInteger.ZERO, p.toLowerCase()});   // 3.0.0-rc1 < 3.0.0
         }
         return out;

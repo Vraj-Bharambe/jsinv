@@ -22,10 +22,17 @@ public final class Rules {
     public static final class Rule {
         public final String name;
         public final Pattern pattern;
+        /** Lower-case text every match contains; a file without it needs no regex run. "" when unknown. */
+        final String needs;
 
         Rule(String name, Pattern pattern) {
+            this(name, pattern, "");
+        }
+
+        Rule(String name, Pattern pattern, String needs) {
             this.name = name;
             this.pattern = pattern;
+            this.needs = needs;
         }
     }
 
@@ -90,7 +97,8 @@ public final class Rules {
     private static void rules(Object list, List<Rule> out, int flags) {
         for (Object o : Json.arr(list)) {
             List<Object> pair = Json.arr(o);
-            out.add(new Rule(Json.str(pair.get(0)), Pattern.compile(Json.str(pair.get(1)), flags)));
+            out.add(new Rule(Json.str(pair.get(0)), Pattern.compile(Json.str(pair.get(1)), flags),
+                    pair.size() > 2 ? Json.str(pair.get(2)) : ""));
         }
     }
 
