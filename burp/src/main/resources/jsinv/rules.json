@@ -1,72 +1,184 @@
 {
  "CANONICAL": {
+  "alpinejs": "Alpine.js",
+  "angular": "Angular",
+  "angular.js": "AngularJS",
   "angularjs": "AngularJS",
+  "axios": "Axios",
   "backbone": "Backbone.js",
+  "backbone.marionette": "Marionette",
+  "bluebird build": "bluebird",
   "bootstrap": "Bootstrap",
+  "bootstrap alert": "Bootstrap",
+  "bootstrap base": "Bootstrap",
+  "bootstrap button": "Bootstrap",
+  "bootstrap carousel": "Bootstrap",
+  "bootstrap collapse": "Bootstrap",
+  "bootstrap component": "Bootstrap",
+  "bootstrap datepicker": "Bootstrap Datepicker",
+  "bootstrap dropdown": "Bootstrap",
+  "bootstrap index": "Bootstrap",
+  "bootstrap modal": "Bootstrap",
+  "bootstrap offcanvas": "Bootstrap",
+  "bootstrap popover": "Bootstrap",
+  "bootstrap scrollspy": "Bootstrap",
+  "bootstrap tab": "Bootstrap",
+  "bootstrap toast": "Bootstrap",
+  "bootstrap tooltip": "Bootstrap",
+  "bootstrap util": "Bootstrap",
+  "bootstrapvue": "bootstrap-vue",
   "chart": "Chart.js",
+  "chart.js": "Chart.js",
   "ckeditor": "CKEditor",
+  "cropper.js": "cropperjs",
+  "cryptojs": "crypto-js",
   "d3": "D3.js",
+  "d3js.org": "D3.js",
+  "datatable": "DataTables",
   "datatables": "DataTables",
+  "datatables.net": "DataTables",
+  "datepicker for bootstrap": "Bootstrap Datepicker",
   "dompurify": "DOMPurify",
+  "echarts": "ECharts",
   "ember": "Ember.js",
+  "firebase": "Firebase",
+  "flickity packaged": "Flickity",
+  "font awesome free": "Font Awesome",
+  "font awesome pro": "Font Awesome",
+  "foundation": "foundation-sites",
+  "froala_editor": "froala",
+  "fullcalendar standard bundle": "FullCalendar",
   "hammer": "Hammer.js",
   "hammerjs": "Hammer.js",
   "handlebars": "Handlebars.js",
+  "highcharts gantt js": "Highcharts",
+  "highcharts js": "Highcharts",
+  "highlight": "highlight.js",
+  "highlightjs": "highlight.js",
+  "highmaps js": "Highcharts",
+  "highstock js": "Highcharts",
+  "hugerte": "HugeRTE",
+  "isotope packaged": "Isotope",
   "jquery": "jQuery",
+  "jquery cookie plugin": "jquery.cookie",
+  "jquery javascript library": "jQuery",
   "jquery migrate": "jQuery Migrate",
+  "jquery mobile": "jQuery Mobile",
   "jquery ui": "jQuery UI",
   "jquery ui autocomplete": "jQuery UI Autocomplete",
   "jquery ui dialog": "jQuery UI Dialog",
+  "jquery ui dist": "jQuery UI",
   "jquery ui tooltip": "jQuery UI Tooltip",
+  "jquery validate": "jQuery Validate",
+  "jquery validation": "jQuery Validate",
+  "jquery validation plugin": "jQuery Validate",
+  "jquery.datatables": "DataTables",
+  "jqueryui": "jQuery UI",
   "knockout": "Knockout",
+  "knockout javascript library": "Knockout",
   "leaflet": "Leaflet",
   "litelement": "lit-element",
   "lithtml": "lit-html",
+  "lo-dash": "Lodash",
   "lodash": "Lodash",
+  "mapboxgl": "mapbox-gl",
+  "marionettejs": "Marionette",
+  "masonry packaged": "Masonry",
   "modernizr": "Modernizr",
   "moment": "Moment.js",
   "mootools": "MooTools",
+  "next": "Next.js",
+  "nextjs": "Next.js",
+  "nv": "nvd3",
+  "pdf": "PDF.js",
+  "pdfjs dist": "PDF.js",
+  "plotly": "plotly.js",
   "polymer": "Polymer",
   "popper": "Popper.js",
   "preact": "Preact",
   "prototype": "Prototype.js",
+  "quasar framework": "quasar",
+  "quill": "Quill",
+  "quill editor": "Quill",
   "react": "React",
   "react-dom": "React DOM",
+  "react-dom-server": "React DOM",
+  "react-dom-server-legacy": "React DOM",
+  "react-dom-test-utils": "React DOM",
+  "react-jsx-dev-runtime": "React",
+  "react-jsx-runtime": "React",
+  "reactdom": "React DOM",
   "requirejs": "RequireJS",
   "select2": "Select2",
+  "selectpicker": "bootstrap-select",
+  "signalr": "@microsoft/signalr",
   "slick": "Slick Carousel",
+  "slick carousel": "Slick Carousel",
+  "socket.io": "Socket.IO client",
+  "socket.io-client": "Socket.IO client",
   "solid-js": "SolidJS",
   "stencil": "Stencil",
+  "sweetalert2": "sweetalert2",
   "swiper": "Swiper",
   "three": "three.js",
+  "threejs": "three.js",
+  "timelinelite": "gsap",
+  "timelinemax": "gsap",
   "tinymce": "TinyMCE",
+  "tweenlite": "gsap",
+  "tweenmax": "gsap",
+  "twitter bootstrap": "Bootstrap",
+  "uaparser": "ua-parser-js",
   "underscore": "Underscore.js",
   "video": "Video.js",
-  "vue": "Vue.js"
+  "videojs": "Video.js",
+  "vue": "Vue.js",
+  "vuei18n": "vue-i18n",
+  "vuerouter": "vue-router"
  },
  "CORE_VERSION": "3.0.5",
  "GENERIC_NAME_BLOCKLIST": [
   "adapted",
+  "added",
+  "adds",
+  "after",
   "all",
   "and",
+  "android",
   "as",
+  "assuming",
+  "at",
   "author",
   "available",
   "based",
+  "before",
   "build",
   "built",
+  "changed",
   "chrome",
+  "compatible",
   "compiled",
   "contributors",
   "copyright",
   "copyright(c)",
   "date",
+  "default",
+  "deprecated",
   "derived",
+  "ecmascript",
   "edge",
+  "es",
+  "es-5",
+  "es3",
+  "es5",
+  "es6",
+  "extracted",
   "firefox",
+  "fixed",
   "for",
   "foundation",
   "from",
+  "gecko",
   "generated",
   "http",
   "https",
@@ -74,18 +186,23 @@
   "in",
   "inc",
   "includes",
+  "introduced",
+  "ios",
   "license",
   "licensed",
+  "like",
   "llc",
   "ltd",
   "modified",
   "msie",
+  "needs",
   "node",
   "note",
   "only",
   "opera",
   "original",
   "part",
+  "per",
   "permission",
   "portions",
   "powered",
@@ -93,6 +210,11 @@
   "provided",
   "redistribution",
   "released",
+  "removed",
+  "removes",
+  "require",
+  "required",
+  "requires",
   "reserved",
   "rights",
   "safari",
@@ -100,15 +222,24 @@
   "since",
   "software",
   "source",
+  "starting",
+  "supports",
+  "tested",
   "the",
   "this",
   "under",
+  "until",
+  "up",
   "updated",
   "use",
+  "uses",
   "using",
   "version",
   "warranty",
-  "with"
+  "webkit",
+  "when",
+  "with",
+  "works"
  ],
  "MARKERS": [
   [
@@ -178,6 +309,7 @@
  ],
  "NPM_NAMES": {
   "@lit/reactive-element": "@lit/reactive-element",
+  "adminlte": "admin-lte",
   "alpine.js": "alpinejs",
   "angular": "@angular/core",
   "angularjs": "angular",
@@ -187,26 +319,43 @@
   "bootstrap": "bootstrap",
   "bootstrap datepicker": "bootstrap-datepicker",
   "chart.js": "chart.js",
+  "chosen": "chosen-js",
   "ckeditor": "ckeditor4",
   "ckeditor 5": "ckeditor5",
+  "clipboard.js": "clipboard",
+  "codemirror": "codemirror",
   "core-js": "core-js",
   "crypto-js": "crypto-js",
   "d3.js": "d3",
   "datatables": "datatables.net",
+  "dojo": "dojo",
   "dompurify": "dompurify",
+  "dropzone": "dropzone",
+  "echarts": "echarts",
+  "element ui": "element-ui",
   "ember.js": "ember-source",
   "emotion": "@emotion/react",
+  "fabric.js": "fabric",
+  "firebase": "firebase",
   "font awesome": "font-awesome",
   "froala": "froala-editor",
+  "fullcalendar": "fullcalendar",
   "hammer.js": "hammerjs",
   "handlebars.js": "handlebars",
   "highcharts": "highcharts",
   "highlightjs": "highlight.js",
   "htmx": "htmx.org",
+  "hugerte": "hugerte",
+  "intro.js": "intro.js",
+  "isotope": "isotope-layout",
   "jquery": "jquery",
   "jquery file upload": "blueimp-file-upload",
   "jquery migrate": "jquery-migrate",
+  "jquery mobile": "jquery-mobile",
   "jquery ui": "jquery-ui",
+  "jquery ui autocomplete": "jquery-ui",
+  "jquery ui dialog": "jquery-ui",
+  "jquery ui tooltip": "jquery-ui",
   "jquery validate": "jquery-validation",
   "jquery-ui-autocomplete": "jquery-ui",
   "jquery-ui-dialog": "jquery-ui",
@@ -215,9 +364,13 @@
   "jsrsasign": "jsrsasign",
   "knockout": "knockout",
   "leaflet": "leaflet",
+  "lightbox": "lightbox2",
   "lit-element": "lit-element",
   "lit-html": "lit-html",
   "lodash": "lodash",
+  "marionette": "backbone.marionette",
+  "masonry": "masonry-layout",
+  "materialize": "materialize-css",
   "mathjax": "mathjax",
   "modernizr": "modernizr",
   "moment.js": "moment",
@@ -228,6 +381,7 @@
   "nuxt": "nuxt",
   "owl carousel": "owl.carousel",
   "pdf.js": "pdfjs-dist",
+  "pixi.js": "pixi.js",
   "polymer": "@polymer/polymer",
   "popper.js": "popper.js",
   "preact": "preact",
@@ -237,6 +391,7 @@
   "react dom": "react-dom",
   "requirejs": "requirejs",
   "select2": "select2",
+  "selectize.js": "selectize",
   "sentry browser sdk": "@sentry/browser",
   "slick carousel": "slick-carousel",
   "sm-crypto": "sm-crypto",
@@ -249,10 +404,13 @@
   "three.js": "three",
   "threejs": "three",
   "tinymce": "tinymce",
+  "tippy.js": "tippy.js",
   "toastr": "toastr",
   "underscore.js": "underscore",
   "video.js": "video.js",
-  "vue.js": "vue"
+  "vue.js": "vue",
+  "vuetify": "vuetify",
+  "wow": "wow.js"
  },
  "PRESENCE": [
   [
@@ -311,15 +469,23 @@
  "RE": {
   "RE_BANNER": {
    "flags": "i",
-   "src": "(?:/\\*!?\\**|\\*|//|@license|@preserve)\\s*(?:@license\\s+)?([A-Za-z][A-Za-z0-9 ._\\-]{1,40}?)(?:\\.js)?\\s+[-@ ]?\\s*v(?:ersion)?[\\s.:]*([0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:[-+][\\w.]{1,20})?)"
+   "src": "(?:/\\*!?\\**|\\*|//|@license|@preserve)\\s*(?:@license\\s+)?([A-Za-z][A-Za-z0-9 ._\\-]{1,40}?)\\s+[-@ ]?\\s*v(?:ersion)?[\\s.:]*([0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:[-+]\\w[\\w.\\-]{0,30})?)(?![\\w.\\-]|\\s*\\+|\\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\\b|[ \\t]+underscorejs\\.org/LICENSE)"
   },
   "RE_BANNER_BARE": {
    "flags": "m",
-   "src": "(?:/\\*[!*]|^[ \\t]*\\*|//!?)[ \\t]*([A-Z][A-Za-z0-9._\\-]{1,30}(?:[ \\t][A-Z][A-Za-z0-9._\\-]{1,20}){0,3})[ \\t]+v?([0-9]{1,3}\\.[0-9]+\\.[0-9]+(?:[-+][\\w.]{1,20})?)\\b"
+   "src": "(?:/\\*[!*]|^[ \\t]*\\*|//!?)[ \\t]*([A-Z][A-Za-z0-9._\\-]{1,30}(?:[ \\t][A-Z][A-Za-z0-9._\\-]{1,20}){0,3})[ \\t]+v?([0-9]{1,3}\\.[0-9]+\\.[0-9]+(?:[-+]\\w[\\w.\\-]{0,30})?)(?![\\w.\\-]|\\s*\\+|\\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\\b|[ \\t]+underscorejs\\.org/LICENSE)"
+  },
+  "RE_BANNER_FILE": {
+   "flags": "",
+   "src": "^[\\s*]*([a-z][a-z\\-]{1,40})\\.[\\w.\\-]*js\\b"
   },
   "RE_CDNJS": {
    "flags": "i",
    "src": "/ajax/libs/([\\w.\\-]+)/([0-9][\\w.\\-]*)/"
+  },
+  "RE_DIR_VER": {
+   "flags": "i",
+   "src": "/([a-z][\\w\\-]{1,40}?)(?:\\.?js)?/v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?[\\w.\\-]*)/(?:[\\w\\-]+/){0,3}\\1(?:\\.js)?(?:[.\\-](?:min|slim|bundle|all|pkgd|umd|esm|global|prod|production|runtime|common|full|browser))*\\.(?:m?js|css)(?:$|\\?)"
   },
   "RE_FILENAME_VER": {
    "flags": "i",
@@ -328,6 +494,10 @@
   "RE_GLOBAL_VERSION": {
    "flags": "",
    "src": "\\b([A-Z][A-Za-z0-9_]{2,24})\\.(?:version|VERSION)\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+  },
+  "RE_HASHISH": {
+   "flags": "",
+   "src": "^[0-9a-f]{7,}$"
   },
   "RE_JS_REDIRECT": {
    "flags": "i",
@@ -368,6 +538,14 @@
   "RE_PKG_JSON_REV": {
    "flags": "s",
    "src": "\\{[^{}]{0,200}?\"version\"\\s*:\\s*\"([0-9][\\w.\\-+]{0,40})\"[^{}]{0,400}?\"name\"\\s*:\\s*\"(@?[\\w.\\-/]{1,80})\""
+  },
+  "RE_PKG_PAIR": {
+   "flags": "",
+   "src": "[\"\\'`](@[a-z0-9][\\w.\\-]{0,40}/[\\w.\\-]{1,60})[\"\\'`]\\s*,\\s*(?:[^{}]{0,300}?\\bversion\\s*:\\s*|[\\w$]{1,40}\\s*=\\s*)?[\"\\'`]([0-9]+\\.[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]"
+  },
+  "RE_PKG_SHARE": {
+   "flags": "",
+   "src": "\\(\\s*[\"\\']((?:@[\\w.\\-]+/)?[\\w.\\-]{2,60})[\"\\']\\s*,\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']\\s*,\\s*[(]?(?:\\(\\s*\\)\\s*=>|function\\s*\\(\\s*\\))"
   },
   "RE_QS_VER": {
    "flags": "",
@@ -1164,6 +1342,365 @@
    "input": "/*! jQuery v1.7.2 */\nvar a=1;\n/*! jQuery v3.7.1 */",
    "label": "two banners, one file",
    "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "AngularJS",
+     "1.7.9"
+    ]
+   ],
+   "forbid": [
+    [
+     "Angular",
+     "1.7.9"
+    ]
+   ],
+   "input": "https://cdn.jsdelivr.net/npm/angular@1.7.9/angular.min.js",
+   "label": "angular 1.x is AngularJS",
+   "mode": "url"
+  },
+  {
+   "expect": [
+    [
+     "AngularJS",
+     "1.8.3"
+    ]
+   ],
+   "forbid": [
+    [
+     "Angular",
+     "1.8.3"
+    ]
+   ],
+   "input": "{\"name\":\"angular\",\"version\":\"1.8.3\"}",
+   "label": "angular 1.x package.json",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Bootstrap",
+     "4.3.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "https://t.tld/bootstrap/4.3.1/js/bootstrap.min.js",
+   "label": "version directory",
+   "mode": "url"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "Bootstrap",
+     "1.10.0"
+    ]
+   ],
+   "input": "/*!\n * Datepicker for Bootstrap v1.10.0 (https://github.com/uxsolutions/bootstrap-datepicker)\n */",
+   "label": "plugin banner is not the library",
+   "mode": "text"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "DataTables",
+     "1.10.3"
+    ]
+   ],
+   "input": "/*! Responsive 2.2.3\n * requires DataTables 1.10.3 or newer */",
+   "label": "requires DataTables",
+   "mode": "text"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "DataTables",
+     "3.1.0"
+    ],
+    [
+     "DataTables",
+     "3.0.3"
+    ]
+   ],
+   "input": "const n={oasVersion:\"3.1.0\"};x.oasVersion=\"3.0.3\"",
+   "label": "oasVersion is not DataTables",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "HugeRTE",
+     "1.0.4"
+    ]
+   ],
+   "forbid": [
+    [
+     "TinyMCE",
+     "1.0.4"
+    ]
+   ],
+   "input": "majorVersion:\"1\",minorVersion:\"0.4\",releaseDate:\"2024\"",
+   "label": "HugeRTE is not TinyMCE",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "TinyMCE",
+     "4.9.11"
+    ]
+   ],
+   "forbid": [
+    [
+     "HugeRTE",
+     "4.9.11"
+    ]
+   ],
+   "input": "majorVersion:\"4\",minorVersion:\"9.11\",releaseDate:\"2020-07-13\"",
+   "label": "TinyMCE",
+   "mode": "text"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "Sentry Browser SDK",
+     "8.10.1"
+    ],
+    [
+     "Sentry",
+     "8.10.1"
+    ]
+   ],
+   "input": "var SDK_VERSION=\"8.10.1\";firebase.SDK_VERSION=SDK_VERSION",
+   "label": "Firebase is not Sentry",
+   "mode": "text"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "React",
+     "16.11"
+    ],
+    [
+     "React",
+     "17.0"
+    ]
+   ],
+   "input": "// In React v16.11 and below, refs were strings\n// see React v17.0+",
+   "label": "React prose",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "react-is",
+     "16.13.1"
+    ]
+   ],
+   "forbid": [
+    [
+     "React",
+     "16.13.1"
+    ]
+   ],
+   "input": "/**\n * @license React v16.13.1\n * react-is.production.min.js\n */",
+   "label": "React banner names the file",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Bootstrap",
+     "3.4.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "var l='[data-dismiss=\"alert\"]',p=function(n){t(n).on(\"click\",l,this.close)};p.VERSION=\"3.4.1\",p.TRANSITION_DURATION=150,p.prototype.close=function(n){}",
+   "label": "min: Bootstrap 3 part",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Bootstrap",
+     "4.3.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "var Y=\"alert\",ve=\"bs.alert\",Le=\".\"+ve;s(l,null,[{key:\"VERSION\",get:function(){return\"4.3.0\"}}]),s})();t(document).on(je.CLICK_DATA_API,'[data-dismiss=\"alert\"]',f)",
+   "label": "min: Bootstrap 4",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Bootstrap",
+     "5.0.2"
+    ]
+   ],
+   "forbid": [],
+   "input": "static get VERSION(){return\"5.0.2\"}static get NAME(){throw new Error('You have to implement the static method \"NAME\", for each component!')}static get DATA_KEY(){return\"bs.\"+this.NAME}",
+   "label": "min: Bootstrap 5",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Vue.js",
+     "2.5.17"
+    ]
+   ],
+   "forbid": [],
+   "input": "Object.defineProperty(V,\"FunctionalRenderContext\",{value:sn}),V.version=\"2.5.17\";",
+   "label": "min: Vue 2",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Vue.js",
+     "3.0.5"
+    ]
+   ],
+   "forbid": [],
+   "input": "const ca=Symbol(\"\"),Hi=\"3.0.5\",zi=\"x\";T.vShow=Ca,T.version=Hi,T.warn=function(n){}",
+   "label": "min: Vue 3 via variable",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "React",
+     "18.3.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "o.useTransition=function(){return p.current.useTransition()},o.version=\"18.3.1\"})})();",
+   "label": "min: React",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "React DOM",
+     "18.3.1"
+    ]
+   ],
+   "forbid": [
+    [
+     "React",
+     "18.3.1"
+    ]
+   ],
+   "input": "version:\"18.3.1\",rendererPackageName:\"react-dom\"};(function(",
+   "label": "min: React DOM",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "React DOM",
+     "18.3.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "{\"name\":\"react-dom\",\"version\":\"18.3.1-next-f1338f8080-20240426\"}",
+   "label": "React DOM 18 internal suffix",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "three.js",
+     "0.124.0"
+    ]
+   ],
+   "forbid": [
+    [
+     "three.js",
+     "124"
+    ]
+   ],
+   "input": "detail:{revision:\"124\"}})),g.ACESFilmicToneMapping=4,g.AddEquation=100",
+   "label": "min: three.js revision",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "Knockout",
+     "3.4.2"
+    ]
+   ],
+   "forbid": [],
+   "input": "e.version=\"3.4.2\",e.b(\"version\",e.version),e.options={deferUpdates:!1}",
+   "label": "min: Knockout",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "core-js",
+     "3.38.1"
+    ]
+   ],
+   "forbid": [],
+   "input": "n.push({version:\"3.38.1\",mode:r?\"pure\":\"global\",copyright:\"x\"})",
+   "label": "min: core-js",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "AngularJS",
+     "1.6.9"
+    ]
+   ],
+   "forbid": [],
+   "input": ".info({angularVersion:\"1.6.9\"})}function dn(t,e){}",
+   "label": "min: AngularJS",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "@azure/msal-browser",
+     "3.27.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "const n=\"@azure/msal-browser\",i=\"3.27.0\";",
+   "label": "scoped package pair",
+   "mode": "text"
+  },
+  {
+   "expect": [
+    [
+     "React",
+     "18.2.0"
+    ]
+   ],
+   "forbid": [],
+   "input": "register(\"react\",\"18.2.0\",(()=>()=>r(1)))",
+   "label": "module federation share",
+   "mode": "text"
+  },
+  {
+   "expect": [],
+   "forbid": [
+    [
+     "jQuery",
+     "9.9.9"
+    ]
+   ],
+   "input": "var o=\"9.9.9\";w.fn=w.prototype={jquery:o.version}",
+   "label": "a value read from an object is not its name",
+   "mode": "text"
   }
  ],
  "SEVERITY_ALIASES": {
@@ -1273,387 +1810,938 @@
  "SIGNATURES": [
   [
    "jQuery",
-   "\\bjQuery\\.fn\\.jquery\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "\\bjQuery\\.fn\\.jquery\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "jquery.fn.jquery"
   ],
   [
    "jQuery",
-   "/\\*!?\\s*jQuery\\s+v([0-9][\\w.\\-]*)"
+   "/\\*!?\\s*jQuery\\s+v([0-9][\\w.\\-]*)",
+   "jquery"
   ],
   [
    "jQuery",
-   "\\bjquery\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+   "\\bjquery\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']",
+   "jquery"
   ],
   [
    "jQuery UI",
-   "jQuery UI\\s*[-@]?\\s*v?([0-9][\\w.\\-]*)"
+   "(?:/\\*[*!]*|//!?|[\\r\\n][ \\t]*\\*?)\\s*(?:@(?:license|preserve)\\s+)?jQuery UI\\s*[-@]?\\s*v?([0-9][\\w.\\-]*)(?![\\w.\\-]|\\s*\\+|\\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\\b|[ \\t]+underscorejs\\.org/LICENSE)",
+   "jquery ui"
   ],
   [
    "jQuery UI",
-   "\\$\\.ui\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)"
+   "\\$\\.ui\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)",
+   "version"
   ],
   [
    "jQuery Migrate",
-   "jQuery Migrate\\s*[-@]?\\s*v?([0-9][\\w.\\-]*)"
+   "jQuery Migrate\\s*[-@]?\\s*v?([0-9][\\w.\\-]*)",
+   "jquery migrate"
   ],
   [
    "jQuery Validate",
-   "jQuery Validation Plugin\\s*[-v]*\\s*([0-9][\\w.\\-]*)"
+   "jQuery Validation Plugin\\s*[-v]*\\s*([0-9][\\w.\\-]*)",
+   "jquery validation plugin"
   ],
   [
    "jQuery File Upload",
-   "jQuery File Upload Plugin[\\s\\S]{0,40}?([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "jQuery File Upload Plugin[\\s\\S]{0,40}?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "jquery file upload plugin"
   ],
   [
    "jQuery",
-   "\\.fn\\s*=\\s*[\\w$]+\\.prototype\\s*=\\s*\\{\\s*jquery\\s*:\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+   "\\.fn\\s*=\\s*[\\w$]+\\.prototype\\s*=\\s*\\{\\s*jquery\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".prototype"
   ],
   [
    "jQuery UI",
-   "\\.extend\\(\\s*[\\w$]+\\.ui\\s*,\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+   "\\.extend\\(\\s*[\\w$]+\\.ui\\s*,\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']",
+   ".extend("
   ],
   [
    "jQuery UI",
-   "[\\w$]+\\.ui\\.version\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+   "\\.ui\\.version\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']",
+   ".ui.version"
   ],
   [
    "jQuery UI",
-   "[\\w$]+\\.ui\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+   "\\.ui\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']",
+   "version"
   ],
   [
    "Ember.js",
-   "[\"\\']ember/version[\"\\'][^{]{0,80}\\{[^}]{0,40}?\\.default\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']"
+   "[\"\\']ember/version[\"\\'][^{]{0,80}\\{[^}]{0,40}?\\.default\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']",
+   "ember/version"
   ],
   [
    "Dojo",
-   "\\.version\\s*=\\s*\\{\\s*major\\s*:\\s*([0-9]+)\\s*,\\s*minor\\s*:\\s*([0-9]+)\\s*,\\s*patch\\s*:\\s*([0-9]+)\\s*,\\s*flag\\s*:"
+   "\\.version\\s*=\\s*\\{\\s*major\\s*:\\s*([0-9]+)\\s*,\\s*minor\\s*:\\s*([0-9]+)\\s*,\\s*patch\\s*:\\s*([0-9]+)\\s*,\\s*flag\\s*:",
+   ".version"
   ],
   [
    "Handlebars.js",
-   "\\b([\\w$]+)\\.HandlebarsEnvironment\\s*=\\s*[\\w$]+\\s*;[\\s\\S]{0,400}?\\b\\1\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+   "\\b([\\w$]+)\\.HandlebarsEnvironment\\s*=\\s*[\\w$]+\\s*;[\\s\\S]{0,400}?\\b\\1\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))",
+   ".handlebarsenvironment"
   ],
   [
    "DOMPurify",
-   "\\b([\\w$]+)\\.version\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']\\s*[,;]\\s*\\1\\.removed\\s*="
+   "\\b([\\w$]+)\\.version\\s*=\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']\\s*[,;]\\s*\\1\\.removed\\s*=",
+   ".version"
   ],
   [
    "Axios",
-   "\\b([\\w$]+)\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*,[\\s\\S]{0,200}?\\b\\1\\.AxiosError\\s*="
+   "\\b([\\w$]+)\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;][\\s\\S]{0,200}?\\b\\1\\.AxiosError\\s*=",
+   ".axioserror"
   ],
   [
    "Axios",
-   "\\baxios\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+   "\\baxios\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))",
+   "axios.version"
   ],
   [
    "Lodash",
-   "\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;][\\s\\S]{0,200}?[\"\\']bind[\"\\',\\s]+bindKey"
+   "\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;][\\s\\S]{0,200}?[\"\\']bind[\"\\',\\s]+bindKey",
+   ".version"
   ],
   [
    "ua-parser-js",
-   "\\b([\\w$]+)\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;]\\s*\\1\\.BROWSER\\s*="
+   "\\b([\\w$]+)\\.VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))\\s*[,;]\\s*\\1\\.BROWSER\\s*=",
+   ".version"
   ],
   [
    "highlight.js",
-   "\\.safeMode\\s*=[\\s\\S]{0,300}?\\.versionString\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+   "\\.safeMode\\s*=[\\s\\S]{0,300}?\\.versionString\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))",
+   ".versionstring"
   ],
   [
    "zrender",
-   "\\b([\\w$]+)\\.showDebugDirtyRect\\s*=[\\s\\S]{0,3000}?\\b\\1\\.version\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+   "\\b([\\w$]+)\\.showDebugDirtyRect\\s*=[\\s\\S]{0,3000}?\\b\\1\\.version\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))",
+   ".showdebugdirtyrect"
   ],
   [
    "CKEditor 5",
-   "\\.CKEDITOR_VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))"
+   "\\.CKEDITOR_VERSION\\s*=\\s*(?:[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))",
+   ".ckeditor_version"
   ],
   [
-   "Bootstrap",
-   "Bootstrap\\s+v([0-9][\\w.\\-]*)"
+   "Axios",
+   "\\b([\\w$]{1,40})\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*\\1\\.toFormData\\s*=",
+   ".toformdata"
   ],
   [
-   "AngularJS",
-   "full\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'][^}]{0,80}(?:major|codeName)"
-  ],
-  [
-   "AngularJS",
-   "AngularJS\\s+v([0-9][\\w.\\-]*)"
-  ],
-  [
-   "Angular",
-   "\\bng-version=[\"\\']([0-9][\\w.\\-]*)"
-  ],
-  [
-   "Angular",
-   "@angular/core[\"\\'][^}]{0,120}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']"
-  ],
-  [
-   "React",
-   "@license\\s+React\\s+v?([0-9][\\w.\\-]*)"
-  ],
-  [
-   "React",
-   "reactVersion\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "React DOM",
-   "react-dom[\"\\'][^}]{0,80}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']"
-  ],
-  [
-   "Vue.js",
-   "Vue\\.js\\s+v([0-9][\\w.\\-]*)"
-  ],
-  [
-   "Vue.js",
-   "\\bversion\\s*[:=]\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\'][^;]{0,120}?__VUE"
-  ],
-  [
-   "Preact",
-   "preact@([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Svelte",
-   "svelte/internal[\"\\'][\\s\\S]{0,120}?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Nuxt",
-   "__NUXT__[^;]{0,60}?version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Polymer",
-   "POLYMER_VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "lit-html",
-   "lit-html/(?:development/)?lit-html\\.js[\\s\\S]{0,200}?([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Ember.js",
-   "Ember\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "Axios",
+   "\\bexports\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\'](?<v>0\\.2[0-9]\\.[0-9]+)[\"\\']\\s*\\}(?=[\\s\\S]{0,60000}?axios)",
+   "exports"
   ],
   [
    "Backbone.js",
-   "Backbone\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.\\$\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.noConflict\\s*=",
+   ".noconflict"
   ],
   [
-   "Knockout",
-   "\\bko\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "Marionette",
+   "\\.Marionette\\s*=\\s*\\{\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".marionette"
   ],
   [
-   "Dojo",
-   "dojo\\.version\\s*=\\s*\\{[^}]{0,120}?major\\s*:\\s*([0-9]+)"
+   "Marionette",
+   "\\.(?:FEATURES|Region)\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.(?:DomApi|View)\\s*=",
+   ".version"
   ],
   [
-   "Ext JS",
-   "Ext\\.versions[\\s\\S]{0,120}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']"
+   "backbone.radio",
+   "\\.Radio\\s*=\\s*\\{\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".version"
   ],
   [
-   "Prototype.js",
-   "Prototype\\s*=\\s*\\{\\s*Version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "Bootstrap",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.(?:TRANSITION_DURATION\\s*=\\s*150\\s*[,;]\\s*[\\w$]{1,40}\\.)?prototype\\.close\\s*=",
+   "prototype.close"
   ],
   [
-   "MooTools",
-   "MooTools\\s*=\\s*\\{[^}]{0,80}version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "Bootstrap",
+   "[\"\\'`.]bs\\.alert[\"\\'`][\\s\\S]{0,2500}?\\bkey\\s*:\\s*[\"\\']VERSION[\"\\']\\s*,\\s*get\\s*:\\s*function\\s*\\(\\)\\s*\\{\\s*return\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "bs.alert"
   ],
   [
-   "Alpine.js",
-   "Alpine[\\s\\S]{0,80}?version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "htmx",
-   "htmx[\\s\\S]{0,80}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Lodash",
-   "lodash[^\\n]{0,400}?(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Lodash",
-   "@license\\s+Lodash\\s+v?([0-9][\\w.\\-]*)"
-  ],
-  [
-   "Underscore.js",
-   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][^\\n]{0,300}?underscore"
-  ],
-  [
-   "Moment.js",
-   "hooks\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Moment.js",
-   "moment\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Moment.js",
-   "\\._d\\s*=\\s*new\\s+Date\\([\\w$]+\\([\\w$]+\\)\\)\\s*\\}\\)\\s*,\\s*[\\w$]{1,3}\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Axios",
-   "axios/([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Axios",
-   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][^\\n]{0,200}?axios"
-  ],
-  [
-   "core-js",
-   "core-js[@/]([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Babel polyfill",
-   "@babel/polyfill[\\s\\S]{0,120}?([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "RequireJS",
-   "\\brequirejs\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Modernizr",
-   "Modernizr[\\s\\S]{0,120}?_version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Handlebars.js",
-   "Handlebars\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "DataTables",
-   "DataTables\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "DataTables",
-   "sVersion\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Select2",
-   "Select2\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Swiper",
-   "Swiper\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Slick Carousel",
-   "\\bSlick\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Owl Carousel",
-   "Owl Carousel\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "toastr",
-   "\\btoastr\\s*[-@]?\\s*v([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Bootstrap Datepicker",
-   "bootstrap-datepicker\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Font Awesome",
-   "Font\\s*Awesome\\s+(?:Free|Pro)?\\s*([0-9]+\\.[0-9]+\\.[0-9]+)"
-  ],
-  [
-   "Hammer.js",
-   "Hammer\\.JS\\s*[-@]?\\s*v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
-  ],
-  [
-   "Hammer.js",
-   "Hammer\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Hammer.js",
-   "\\bHammer\\b[^\\n]{0,300}?(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Popper.js",
-   "popper\\.js[\\s\\S]{0,120}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "CKEditor",
-   "CKEDITOR\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\- ]*)[\"\\']"
-  ],
-  [
-   "CKEditor 5",
-   "ckeditor5[\\s\\S]{0,200}?[\"\\']version[\"\\']\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "TinyMCE",
-   "majorVersion\\s*:\\s*[\"\\']([0-9]+)[\"\\']\\s*,\\s*minorVersion\\s*:\\s*[\"\\']([\\w.]+)[\"\\']"
-  ],
-  [
-   "Quill",
-   "Quill[\\s\\S]{0,80}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "Video.js",
-   "videojs\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "PDF.js",
-   "pdfjsVersion\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "MathJax",
-   "MathJax[\\s\\S]{0,80}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
-  ],
-  [
-   "D3.js",
-   "/\\*!?\\s*d3[\\s\\S]{0,40}?v([0-9][\\w.\\-]*)"
-  ],
-  [
-   "D3.js",
-   "\\bversion\\s*=\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\'][\\s\\S]{0,120}?d3\\."
+   "Bootstrap",
+   "\\bstatic\\s+get\\s+VERSION\\s*\\(\\)\\s*\\{\\s*return\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))[\\s\\S]{0,250}?\\bDATA_KEY\\s*\\(\\)\\s*\\{\\s*return\\s*[\"\\'`]bs\\.",
+   "data_key"
   ],
   [
    "Chart.js",
-   "Chart\\.js\\s+v?([0-9][\\w.\\-]*)"
+   "\\bstatic\\s+version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*;\\s*static\\s+getChart\\s*=",
+   "getchart"
+  ],
+  [
+   "Chart.js",
+   "\\bversion\\s*:\\s*\\{\\s*enumerable\\s*:\\s*[\\w$!]+\\s*,\\s*value\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*\\}\\s*,\\s*getChart\\s*:",
+   "enumerable"
+  ],
+  [
+   "core-js",
+   "\\.push\\(\\s*\\{\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*mode\\s*:",
+   "version"
+  ],
+  [
+   "core-js",
+   "\\bexports\\s*=\\s*\\{\\s*version\\s*:\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]\\s*\\}\\s*[,;]\\s*[\"\\']?(?:typeof\\s+[\\w$]+\\s*==\\s*[\"\\'])?number[\"\\']",
+   "exports"
+  ],
+  [
+   "CKEditor",
+   "\\btimestamp\\s*:\\s*[\"\\'][^\"\\']*[\"\\']\\s*,\\s*version\\s*:\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[^\"\\']*[\"\\']\\s*,\\s*revision\\s*:",
+   "timestamp"
+  ],
+  [
+   "CodeMirror",
+   "\\.fromTextArea\\s*=[^;{}]{1,60}?[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".fromtextarea"
+  ],
+  [
+   "D3.js",
+   "\\{\\s*version\\s*:\\s*[\"\\'](?<v>3\\.[0-9]+\\.[0-9]+)[\"\\']\\s*\\}\\s*[,;]\\s*(?:var\\s+)?[\\w$]+\\s*=\\s*\\[\\]\\.slice",
+   "[].slice"
+  ],
+  [
+   "D3.js",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.(?:bisect|voronoi|window)\\s*=",
+   ".version"
+  ],
+  [
+   "DataTables",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.settings\\s*=\\s*\\[\\]",
+   ".settings"
+  ],
+  [
+   "Dropzone",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.options\\s*=\\s*\\{\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.optionsForElement\\s*=",
+   ".optionsforelement"
+  ],
+  [
+   "ECharts",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.(?:zrUtil\\s*=|dependencies\\s*=\\s*\\{\\s*zrender)",
+   ".version"
+  ],
+  [
+   "ECharts",
+   "[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]\\s*[,;]\\s*(?:var\\s+)?[\\w$]+\\s*=\\s*\\{\\s*zrender\\s*:",
+   "zrender"
+  ],
+  [
+   "Element UI",
+   "\\{\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*locale\\s*:[^,]{1,40}\\.use\\s*,\\s*i18n\\s*:",
+   "version"
+  ],
+  [
+   "Fabric.js",
+   "\\bfabric\\s*=\\s*fabric\\s*\\|\\|\\s*\\{\\s*version\\s*:\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   "version"
+  ],
+  [
+   "Firebase",
+   "[\"\\'`]firebase[\"\\'`]\\s*,\\s*(?:[\\w$]+\\s*=\\s*)?[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   "firebase"
+  ],
+  [
+   "Firebase",
+   "\\bSDK_VERSION\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*INTERNAL\\s*:",
+   "sdk_version"
+  ],
+  [
+   "froala",
+   "\\bVERSION\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*INSTANCES\\s*:",
+   "instances"
+  ],
+  [
+   "FullCalendar",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.internalApiVersion\\s*=",
+   ".internalapiversion"
+  ],
+  [
+   "gsap",
+   "\\.version\\s*=\\s*[\\w$]+\\.version\\s*=\\s*[\\w$]+\\.version\\s*=\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   ".version"
+  ],
+  [
+   "Hammer.js",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.defaults\\s*=\\s*\\{\\s*domEvents\\s*:",
+   ".defaults"
+  ],
+  [
+   "Handlebars.js",
+   "\\b([\\w$]{1,40})\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;](?:\\s*(?:var|let|const)\\s+[\\w$]+\\s*=\\s*[0-9]+\\s*;)?\\s*\\1\\.COMPILER_REVISION\\s*=",
+   ".compiler_revision"
   ],
   [
    "Highcharts",
-   "Highcharts(?:\\s+JS)?\\s+v([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "\\.product\\s*=\\s*[\"\\']Highcharts[\"\\']\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "highcharts"
   ],
   [
-   "Highcharts",
-   "product\\s*:\\s*[\"\\']Highcharts[\"\\']\\s*,\\s*version\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "hls.js",
+   "\\bkey\\s*:\\s*[\"\\']version[\"\\']\\s*,\\s*get\\s*:\\s*function\\s*\\(\\)\\s*\\{\\s*return\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*;?\\s*\\}\\s*\\}\\s*,\\s*\\{\\s*key\\s*:\\s*[\"\\']Events[\"\\']",
+   "function"
   ],
   [
-   "ApexCharts",
-   "ApexCharts[\\s\\S]{0,60}?v?([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "htmx",
+   "\\bversion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*\\}\\s*[,;]\\s*(?:var\\s+)?[\\w$]+\\s*=\\s*\\{\\s*addTriggerHandler\\s*:",
+   "addtriggerhandler"
+  ],
+  [
+   "htmx",
+   "\\bparseInterval\\s*:[^,{}]{1,40},\\s*_\\s*:[^,{}]{1,40},\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "parseinterval"
+  ],
+  [
+   "immutable",
+   "\\{\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*Collection\\s*:",
+   "collection"
+  ],
+  [
+   "jQuery Migrate",
+   "\\.migrateVersion\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".migrateversion"
+  ],
+  [
+   "jQuery Mobile",
+   "\\.extend\\(\\s*[\\w$]+\\.mobile\\s*,\\s*\\{\\s*version\\s*:\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   ".extend("
+  ],
+  [
+   "jspdf",
+   "\\.API\\s*=\\s*\\{\\s*events\\s*:\\s*\\[\\]\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".version"
+  ],
+  [
+   "jstree",
+   "\\.jstree\\s*=\\s*\\{\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".jstree"
+  ],
+  [
+   "jszip",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.loadAsync\\s*=",
+   ".loadasync"
+  ],
+  [
+   "katex",
+   "\\bversion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*render\\s*:\\s*[\\w$]+\\s*,\\s*renderToString\\s*:",
+   "rendertostring"
   ],
   [
    "Leaflet",
-   "/\\*\\s*@preserve[\\s\\S]{0,60}?Leaflet\\s+([0-9][\\w.\\-]*)"
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.(?:videoOverlay\\s*=|Control\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.control\\s*=)",
+   ".version"
   ],
   [
-   "Leaflet",
-   "\\bversion\\s*[:=]\\s*[\"\\']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'][\\s\\S]{0,80}?Leaflet"
+   "Lodash",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.prototype\\.(?:chain|toString)\\s*=",
+   ".prototype."
+  ],
+  [
+   "luxon",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.Zone\\s*=",
+   ".version"
+  ],
+  [
+   "mapbox-gl",
+   "\\bsdkIdentifier\\s*:\\s*[\"\\']mapbox-gl-js[\"\\']\\s*,\\s*sdkVersion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "sdkidentifier"
+  ],
+  [
+   "Materialize",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.keys\\s*=\\s*\\{\\s*TAB\\s*:",
+   ".version"
+  ],
+  [
+   "Moment.js",
+   "\\b([\\w$]{1,40})\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;][^,;]{1,60}[,;]\\s*\\1\\.fn\\s*=\\s*[\\w$.]+\\s*[,;]\\s*\\1\\.min\\s*=",
+   ".version"
+  ],
+  [
+   "moment-timezone",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.dataVersion\\s*=",
+   ".dataversion"
+  ],
+  [
+   "mustache",
+   "\\bname\\s*[:=]\\s*[\"\\']mustache\\.js[\"\\']\\s*[,;]\\s*(?:[\\w$]+\\.)?version\\s*[:=]\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "mustache.js"
+  ],
+  [
+   "Next.js",
+   "\\.next\\s*=\\s*\\{\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "version"
+  ],
+  [
+   "ol",
+   "\\.util\\s*=\\s*\\{\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.util\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".util.version"
+  ],
+  [
+   "PDF.js",
+   "[\"\\']GetDocRequest[\"\\']\\s*,\\s*\\{\\s*docId\\s*:[^,]{1,40},\\s*apiVersion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "getdocrequest"
+  ],
+  [
+   "Quill",
+   "(?:\\bstatic\\s+|\\.)version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*(?:static\\s+|[\\w$]+\\.)imports\\s*=\\s*\\{",
+   "version"
+  ],
+  [
+   "React",
+   "\\.use(?:State|Transition)\\s*=\\s*function\\s*\\([\\w$]*\\)\\s*\\{[^{}]{0,90}\\}\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "function"
+  ],
+  [
+   "React DOM",
+   "\\bversion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*rendererPackageName\\s*:\\s*[\"\\']react-dom[\"\\']",
+   "rendererpackagename"
+  ],
+  [
+   "React DOM",
+   "\\buseHostTransitionStatus\\(\\)\\s*;?\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "usehosttransitionstatus()"
+  ],
+  [
+   "RequireJS",
+   "\\bversion\\s*=\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]\\s*[,;][^;]{0,120}?\\bjsSuffixRegExp\\s*=",
+   "jssuffixregexp"
+  ],
+  [
+   "styled-components",
+   "\\bdata-styled-version\\s*=\\s*\\\\?[\"\\'](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)\\\\?[\"\\']",
+   "data-styled-version"
+  ],
+  [
+   "summernote",
+   "\\.summernote\\s*,\\s*\\{\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".summernote"
+  ],
+  [
+   "swagger-ui-dist",
+   "\\bPACKAGE_VERSION\\s*:\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]\\s*,\\s*GIT_COMMIT\\s*:",
+   "package_version"
+  ],
+  [
+   "sweetalert2",
+   "\\.DismissReason\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".dismissreason"
+  ],
+  [
+   "toastr",
+   "\\bsuccess\\s*:\\s*[\\w$]+\\s*,\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*warning\\s*:",
+   "success"
+  ],
+  [
+   "uikit",
+   "\\.options\\s*=\\s*\\{\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))[\\s\\S]{0,40}?[\"\\']uk-",
+   ".options"
+  ],
+  [
+   "Underscore.js",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.prototype\\.value\\s*=\\s*function\\s*\\(\\)\\s*\\{\\s*return\\s+this\\._wrapped",
+   ".prototype.value"
+  ],
+  [
+   "Underscore.js",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*;\\s*var\\s+(?:[\\w$]+\\s*,\\s*)?[\\w$]+\\s*=\\s*function\\s*\\([\\w$,\\s]+\\)\\s*\\{\\s*if\\s*\\([^()]{5,30}\\)\\s*return\\s+[\\w$]+\\s*;\\s*switch",
+   ".version"
+  ],
+  [
+   "Video.js",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.options\\s*=\\s*[\\w$.]+\\s*[,;]\\s*[\\w$]{1,40}\\.getPlayers\\s*=",
+   ".getplayers"
+  ],
+  [
+   "Vue.js",
+   "\\b_instance\\s*:\\s*null\\s*,\\s*version\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*get\\s+config\\b",
+   "_instance"
+  ],
+  [
+   "Vue.js",
+   "\\.vShow\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".version"
+  ],
+  [
+   "Vue.js",
+   "\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.warn\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.watch\\s*=",
+   ".version"
+  ],
+  [
+   "Vue.js",
+   "[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`][^\"\\'`]{0,300}?\\{\\s*createComponentInstance\\s*:",
+   "createcomponentinstance"
+  ],
+  [
+   "Vue.js",
+   "[\"\\'](?:FunctionalRenderContext|\\$ssrContext)[\"\\']\\s*,\\s*\\{[^;]{1,120}?\\}\\s*\\)\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".version"
+  ],
+  [
+   "vue-router",
+   "\\.beforeRouteUpdate\\s*=\\s*[\\w$]+\\.created\\s*;?\\s*\\}\\s*\\}\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".beforerouteupdate"
+  ],
+  [
+   "vue-i18n",
+   "\\.NumberFormat[\\s\\S]{1,80}?\\.install\\s*=\\s*[\\w$]+\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".numberformat"
+  ],
+  [
+   "vue-i18n",
+   "\\bversion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*locale\\s*:[^,]{1,30},\\s*fallbackLocale\\s*:",
+   "fallbacklocale"
+  ],
+  [
+   "vue-i18n",
+   "[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]\\s*;\\s*function\\s+[\\w$]+\\(\\)\\s*\\{[^{}]{0,80}__VUE_I18N_FULL_INSTALL__",
+   "__vue_i18n_full_install__"
+  ],
+  [
+   "Vuetify",
+   "\\.installed\\s*=\\s*(?:!1|false)\\s*[,;]\\s*[\\w$]{1,40}\\.version\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   ".installed"
+  ],
+  [
+   "vuex",
+   "(?:\\binstall\\s*:\\s*[\\w$]+\\s*,\\s*version\\s*:\\s*|\\{\\s*version\\s*:\\s*)(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*(?:Store\\s*:|mapState\\s*:)",
+   ","
+  ],
+  [
+   "xlsx",
+   "\\bmake_xlsx_lib\\([\\w$]+\\)\\s*\\{\\s*[\\w$]+\\.version\\s*=\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   "make_xlsx_lib("
   ],
   [
    "three.js",
-   "REVISION\\s*=\\s*[\"\\']([0-9]{2,3}[a-z]?)[\"\\']"
+   "\\bdetail\\s*:\\s*\\{\\s*revision\\s*:\\s*(?:[\"\\'](?<v>[0-9]{2,3})[a-z]*[\"\\']|(?<ref>[A-Za-z_$][\\w$]*))",
+   "revision"
+  ],
+  [
+   "Alpine.js",
+   "\\bversion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*,\\s*(?:flushAndStopDeferringMutations|pauseMutationObserver)\\s*:",
+   "version"
+  ],
+  [
+   "Angular",
+   "\\.slice\\(2\\)\\.join\\([\"\\']\\.[\"\\']\\)\\s*;?\\s*\\}\\s*\\}[^\"\\']{0,60}?\\bnew\\s+[\\w$]+\\(\\s*[\"\\'](?<v>[0-9]+\\.[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\']",
+   ".slice(2).join("
+  ],
+  [
+   "AngularJS",
+   "\\.info\\(\\s*\\{\\s*angularVersion\\s*:\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   "angularversion"
+  ],
+  [
+   "angular-material",
+   "\\.ngMaterial\\s*=\\s*\\{\\s*version\\s*:\\s*\\{\\s*full\\s*:\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   ".ngmaterial"
+  ],
+  [
+   "mixpanel-browser",
+   "\\bLIB_VERSION\\s*:\\s*[\"\\'](?<v>2\\.[0-9]+\\.[0-9]+)[\"\\']",
+   "lib_version"
+  ],
+  [
+   "posthog-js",
+   "\\bLIB_VERSION\\s*:\\s*[\"\\'](?<v>1\\.[0-9]+\\.[0-9]+)[\"\\']",
+   "lib_version"
+  ],
+  [
+   "bootbox",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;][^;]{0,60}?\\ben\\s*:\\s*\\{\\s*OK\\s*:",
+   ".version"
+  ],
+  [
+   "Bootstrap Datepicker",
+   "\\.fn\\.datepicker\\.version\\s*=\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]",
+   ".fn.datepicker.version"
+  ],
+  [
+   "bootstrap-select",
+   "\\.VERSION\\s*=\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))\\s*[,;]\\s*[\\w$]{1,40}\\.DEFAULTS\\s*=\\s*\\{\\s*noneSelectedText",
+   "noneselectedtext"
+  ],
+  [
+   "bootstrap-table",
+   "\\bTHEME\\s*:[^,]{1,60},\\s*VERSION\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "version"
+  ],
+  [
+   "Bootstrap",
+   "(?:/\\*[*!]*|//!?|[\\r\\n][ \\t]*\\*?)\\s*(?:@(?:license|preserve)\\s+)?Bootstrap\\s+v([0-9][\\w.\\-]*)(?![\\w.\\-]|\\s*\\+|\\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\\b|[ \\t]+underscorejs\\.org/LICENSE)",
+   "bootstrap"
+  ],
+  [
+   "AngularJS",
+   "full\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'][^}]{0,80}(?:major|codeName)",
+   "full"
+  ],
+  [
+   "AngularJS",
+   "AngularJS\\s+v([0-9][\\w.\\-]*)",
+   "angularjs"
+  ],
+  [
+   "Angular",
+   "\\bng-version=[\"\\']([0-9][\\w.\\-]*)",
+   "ng-version="
+  ],
+  [
+   "Angular",
+   "@angular/core[\"\\'][^}]{0,120}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']",
+   "@angular/core"
+  ],
+  [
+   "React",
+   "@license\\s+React\\s+v?([0-9][\\w.\\-]*)[\\s*]+react(?:-jsx-(?:dev-)?runtime)?\\.",
+   "@license"
+  ],
+  [
+   "React",
+   "reactVersion\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "reactversion"
+  ],
+  [
+   "React DOM",
+   "react-dom[\"\\'][^}]{0,80}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']",
+   "react-dom"
+  ],
+  [
+   "Vue.js",
+   "Vue\\.js\\s+v([0-9][\\w.\\-]*)",
+   "vue.js"
+  ],
+  [
+   "Vue.js",
+   "\\bversion\\s*[:=]\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\'][^;]{0,120}?__VUE",
+   "version"
+  ],
+  [
+   "Preact",
+   "preact@([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "preact@"
+  ],
+  [
+   "Svelte",
+   "svelte/internal[\"\\'][\\s\\S]{0,120}?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "svelte/internal"
+  ],
+  [
+   "Nuxt",
+   "__NUXT__[^;]{0,60}?version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "__nuxt__"
+  ],
+  [
+   "Polymer",
+   "POLYMER_VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "polymer_version"
+  ],
+  [
+   "lit-html",
+   "lit-html/(?:development/)?lit-html\\.js[^\\n;]{0,200}?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "lit-html.js"
+  ],
+  [
+   "Ember.js",
+   "Ember\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "ember.version"
+  ],
+  [
+   "Backbone.js",
+   "Backbone\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "backbone.version"
+  ],
+  [
+   "Knockout",
+   "\\b([\\w$]{1,40})\\.version\\s*=\\s*[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]\\s*[,;]\\s*\\1\\.\\w+\\(\\s*[\"\\']version[\"\\']\\s*,\\s*\\1\\.version",
+   ".version"
+  ],
+  [
+   "Dojo",
+   "dojo\\.version\\s*=\\s*\\{[^}]{0,120}?major\\s*:\\s*([0-9]+)",
+   "dojo.version"
+  ],
+  [
+   "Ext JS",
+   "Ext\\.versions[\\s\\S]{0,120}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']",
+   "ext.versions"
+  ],
+  [
+   "Prototype.js",
+   "Prototype\\s*=\\s*\\{\\s*Version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "prototype"
+  ],
+  [
+   "MooTools",
+   "MooTools\\s*=\\s*\\{[^}]{0,80}version\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "mootools"
+  ],
+  [
+   "Alpine.js",
+   "Alpine[\\s\\S]{0,80}?version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "version"
+  ],
+  [
+   "htmx",
+   "htmx[\\s\\S]{0,80}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "version"
+  ],
+  [
+   "Lodash",
+   "lodash[^\\n]{0,400}?(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "version"
+  ],
+  [
+   "Lodash",
+   "@license\\s+Lodash\\s+v?([0-9][\\w.\\-]*)",
+   "@license"
+  ],
+  [
+   "Underscore.js",
+   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][^\\n]{0,300}?underscore",
+   "underscore"
+  ],
+  [
+   "Moment.js",
+   "hooks\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "hooks.version"
+  ],
+  [
+   "Moment.js",
+   "moment\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "moment.version"
+  ],
+  [
+   "Moment.js",
+   "\\._d\\s*=\\s*new\\s+Date\\([\\w$]+\\([\\w$]+\\)\\)\\s*\\}\\)\\s*,\\s*[\\w$]{1,3}\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   ".version"
+  ],
+  [
+   "Axios",
+   "axios/([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "axios/"
+  ],
+  [
+   "Axios",
+   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][^\\n]{0,200}?axios",
+   "version"
+  ],
+  [
+   "core-js",
+   "core-js[@/]([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "core-js"
+  ],
+  [
+   "Babel polyfill",
+   "@babel/polyfill[\\s\\S]{0,120}?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "@babel/polyfill"
+  ],
+  [
+   "RequireJS",
+   "\\brequirejs\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "requirejs.version"
+  ],
+  [
+   "Modernizr",
+   "Modernizr[\\s\\S]{0,120}?_version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "modernizr"
+  ],
+  [
+   "Handlebars.js",
+   "Handlebars\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "handlebars.version"
+  ],
+  [
+   "DataTables",
+   "(?:/\\*[*!]*|//!?|[\\r\\n][ \\t]*\\*?)\\s*(?:@(?:license|preserve)\\s+)?DataTables\\s+([0-9]+\\.[0-9]+\\.[0-9]+)(?![\\w.\\-]|\\s*\\+|\\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\\b|[ \\t]+underscorejs\\.org/LICENSE)",
+   "datatables"
+  ],
+  [
+   "DataTables",
+   "\\bsVersion\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "sversion"
+  ],
+  [
+   "Select2",
+   "Select2\\s+([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "select2"
+  ],
+  [
+   "Swiper",
+   "Swiper\\s+([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "swiper"
+  ],
+  [
+   "Slick Carousel",
+   "\\bSlick\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "slick"
+  ],
+  [
+   "Owl Carousel",
+   "Owl Carousel\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "owl carousel"
+  ],
+  [
+   "toastr",
+   "\\btoastr\\s*[-@]?\\s*v([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "toastr"
+  ],
+  [
+   "Bootstrap Datepicker",
+   "bootstrap-datepicker\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "bootstrap-datepicker"
+  ],
+  [
+   "Font Awesome",
+   "Font\\s*Awesome\\s+(?:Free|Pro)?\\s*([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "awesome"
+  ],
+  [
+   "Hammer.js",
+   "Hammer\\.JS\\s*[-@]?\\s*v?([0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:-\\w+)?)",
+   "hammer.js"
+  ],
+  [
+   "Hammer.js",
+   "Hammer\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "hammer.version"
+  ],
+  [
+   "Hammer.js",
+   "\\bHammer\\b[^\\n]{0,300}?(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "version"
+  ],
+  [
+   "Popper.js",
+   "popper\\.js[\\s\\S]{0,120}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "popper.js"
+  ],
+  [
+   "CKEditor",
+   "CKEDITOR\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\- ]*)[\"\\']",
+   "ckeditor.version"
+  ],
+  [
+   "CKEditor 5",
+   "ckeditor5[\\s\\S]{0,200}?[\"\\']version[\"\\']\\s*:\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "ckeditor5"
+  ],
+  [
+   "HugeRTE",
+   "majorVersion\\s*:\\s*[\"\\']([12])[\"\\']\\s*,\\s*minorVersion\\s*:\\s*[\"\\']([\\w.]+)[\"\\']",
+   "majorversion"
+  ],
+  [
+   "TinyMCE",
+   "majorVersion\\s*:\\s*[\"\\']([3-9]|[0-9]{2})[\"\\']\\s*,\\s*minorVersion\\s*:\\s*[\"\\']([\\w.]+)[\"\\']",
+   "majorversion"
+  ],
+  [
+   "Quill",
+   "Quill[\\s\\S]{0,80}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "version"
+  ],
+  [
+   "Video.js",
+   "videojs\\.VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "videojs.version"
+  ],
+  [
+   "PDF.js",
+   "pdfjsVersion\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "pdfjsversion"
+  ],
+  [
+   "MathJax",
+   "MathJax[\\s\\S]{0,80}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "mathjax"
+  ],
+  [
+   "D3.js",
+   "/\\*!?\\s*d3[\\s\\S]{0,40}?v([0-9][\\w.\\-]*)",
+   "/*"
+  ],
+  [
+   "D3.js",
+   "(?:^|[^.\\w$]|\\bd3\\.)version\\s*=\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\'][\\s\\S]{0,120}?d3\\.",
+   "version"
+  ],
+  [
+   "Chart.js",
+   "(?:/\\*[*!]*|//!?|[\\r\\n][ \\t]*\\*?)\\s*(?:@(?:license|preserve)\\s+)?Chart\\.js\\s+v?([0-9]+\\.[\\w.\\-]*)(?![\\w.\\-]|\\s*\\+|\\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\\b|[ \\t]+underscorejs\\.org/LICENSE)",
+   "chart.js"
+  ],
+  [
+   "Highcharts",
+   "Highcharts(?:\\s+JS)?\\s+v([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "highcharts"
+  ],
+  [
+   "Highcharts",
+   "product\\s*:\\s*[\"\\']Highcharts[\"\\']\\s*,\\s*version\\s*:\\s*[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "highcharts"
+  ],
+  [
+   "ApexCharts",
+   "ApexCharts[\\s\\S]{0,60}?v?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "apexcharts"
+  ],
+  [
+   "Leaflet",
+   "/\\*\\s*@preserve[\\s\\S]{0,60}?Leaflet\\s+([0-9][\\w.\\-]*)",
+   "@preserve"
+  ],
+  [
+   "Leaflet",
+   "\\bversion\\s*[:=]\\s*[\"\\']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'][\\s\\S]{0,80}?Leaflet",
+   "version"
+  ],
+  [
+   "three.js",
+   "REVISION\\s*=\\s*[\"\\']([0-9]{2,3}[a-z]?)[\"\\']",
+   "revision"
   ],
   [
    "DOMPurify",
-   "DOMPurify\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "DOMPurify\\.version\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "dompurify.version"
   ],
   [
    "DOMPurify",
-   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][^\\n]{0,200}?DOMPurify"
+   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][^\\n]{0,200}?DOMPurify",
+   "dompurify"
   ],
   [
    "crypto-js",
-   "CryptoJS[\\s\\S]{0,120}?version\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "CryptoJS[^;()]{0,120}?\\bversion\\s*[:=]\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']",
+   "cryptojs"
   ],
   [
    "jsrsasign",
-   "jsrsasign[\\s\\S]{0,80}?([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "jsrsasign[\\s\\S]{0,80}?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "jsrsasign"
   ],
   [
    "sm-crypto",
-   "sm-crypto[\\s\\S]{0,80}?([0-9]+\\.[0-9]+\\.[0-9]+)"
+   "sm-crypto[\\s\\S]{0,80}?([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "sm-crypto"
   ],
   [
    "Sentry Browser SDK",
-   "(?:^|[^.\\w])(?:[A-Za-z$_]\\w{0,3}\\.)?SDK_VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\']"
+   "\\bSDK_VERSION\\s*=\\s*[\"\\']([0-9][\\w.\\-]*)[\"\\'][\\s\\S]{0,2000}?sentry",
+   "sdk_version"
+  ],
+  [
+   "Sentry Browser SDK",
+   "[\"\\'`]sentry\\.javascript\\.[^;]{0,200}?\\bversion\\s*:\\s*(?:[\"\\'`](?<v>[0-9]+\\.[0-9]+[\\w.\\-]*)[\"\\'`]|(?<ref>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*[.(\\[]))",
+   "sentry.javascript."
   ],
   [
    "Socket.IO client",
-   "socket\\.io-client[\\s\\S]{0,200}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']"
+   "socket\\.io-client[\\s\\S]{0,200}?[\"\\']([0-9]+\\.[0-9]+\\.[0-9]+)[\"\\']",
+   "socket.io-client"
   ]
  ],
  "_comment": "GENERATED by gen_js_rules.py from jsinv_core.py - do not edit by hand."

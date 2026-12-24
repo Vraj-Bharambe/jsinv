@@ -27,14 +27,16 @@ import java.util.zip.ZipFile;
  * records, and kept as maps they would cost Burp several hundred megabytes.
  */
 public final class OsvDB implements VulnSource {
+    private static final String[] KINDS = {"introduced", "fixed", "last_affected"};
+
     private static final class Range {
-        String type, introduced, fixed, lastAffected;
+        String type;
+        String[][] events;      // {"introduced" | "fixed" | "last_affected", version}, in order
     }
 
     private static final class Affected {
         Range[] ranges;
         String[] versions;      // null when the record has none
-        String firstFixed;
     }
 
     private static final class Record {
@@ -121,6 +123,9 @@ public final class OsvDB implements VulnSource {
         if (!(raw instanceof Map)) return null;
         Map<String, Object> rec = Json.obj(raw);
         if (!Json.truthy(rec.get("id"))) return null;
+        // MAL- records are malicious packages squatting a name; a page global called "esri"
+        // is not one of them. A withdrawn advisory is a retraction or a duplicate.
+        if (Json.str(rec.get("id")).startsWith("MAL-") || Json.truthy(rec.get("withdrawn"))) return null;
         List<Object> affected = new ArrayList<>();
         for (Object a : Json.arr(rec.get("affected"))) {
             Map<String, Object> aff = Json.obj(a);
@@ -208,16 +213,14 @@ public final class OsvDB implements VulnSource {
                 Map<String, Object> rng = Json.obj(ranges.get(k));
                 Range g = new Range();
                 g.type = Json.str(rng.get("type")).toUpperCase();
+                List<String[]> events = new ArrayList<>();
                 for (Object ev : Json.arr(rng.get("events"))) {
                     Map<String, Object> e = Json.obj(ev);
-                    // the last event of each kind wins, as in the Python loop
-                    if (e.containsKey("introduced")) g.introduced = intern(strOrNull(e.get("introduced")));
-                    if (e.containsKey("fixed")) {
-                        g.fixed = intern(strOrNull(e.get("fixed")));
-                        if (x.firstFixed == null) x.firstFixed = g.fixed;
+                    for (String kind : KINDS) {
+                        if (e.containsKey(kind)) events.add(new String[]{kind, intern(Json.str(e.get(kind)))});
                     }
-                    if (e.containsKey("last_affected")) g.lastAffected = intern(strOrNull(e.get("last_affected")));
                 }
+                g.events = events.toArray(new String[0][]);
                 x.ranges[k] = g;
             }
             if (aff.get("versions") instanceof List) {
@@ -228,10 +231,6 @@ public final class OsvDB implements VulnSource {
             byPackage.computeIfAbsent(intern(name.toLowerCase()), k -> new ArrayList<>()).add(new Object[]{r, x});
             count++;
         }
-    }
-
-    private static String strOrNull(Object o) {
-        return o == null ? null : Json.str(o);
     }
 
     private static boolean contains(String[] arr, String v) {
@@ -246,14 +245,25 @@ public final class OsvDB implements VulnSource {
         if (aff.ranges.length == 0) return aff.versions != null && aff.versions.length > 0 && contains(aff.versions, version);
         for (Range r : aff.ranges) {
             if (!r.type.isEmpty() && !r.type.equals("SEMVER") && !r.type.equals("ECOSYSTEM")) continue;
-            if (r.introduced == null || r.introduced.equals("0") || Core.verGe(version, r.introduced)) {
-                if (r.fixed != null && !r.fixed.isEmpty() && Core.verGe(version, r.fixed)) continue;
-                if (r.lastAffected != null && !r.lastAffected.isEmpty()
-                        && Core.compareVersions(version, r.lastAffected) > 0) continue;
-                return true;
+            // one range can open and close more than once; the npm export lists events in version order
+            boolean hit = true;
+            for (String[] e : r.events) if (e[0].equals("introduced")) hit = false;
+            for (String[] e : r.events) {
+                int c = Core.compareVersions(version, e[1]);
+                if (e[0].equals("introduced")) hit |= e[1].equals("0") || c >= 0;
+                else if (e[0].equals("fixed") ? c >= 0 : c > 0) hit = false;
             }
+            if (hit) return true;
         }
         return false;
+    }
+
+    /** The first fix above this version: 4.1.0 needs 4.3.1, not the 3.x branch's 3.4.1. */
+    private static String fixedVersion(Affected aff, String version) {
+        for (Range r : aff.ranges) {
+            for (String[] e : r.events) if (e[0].equals("fixed") && Core.verLt(version, e[1])) return e[1];
+        }
+        return "";
     }
 
     @Override
@@ -271,7 +281,7 @@ public final class OsvDB implements VulnSource {
             Double score = r.vector.isEmpty() ? null : Core.cvssBaseScore(r.vector);
             String sev = Core.normalizeSeverity(r.dbSeverity, score, r.vector);
             out.add(Core.makeVuln(sev, String.join(", ", r.cves), r.summary,
-                    a.firstFixed == null ? "" : a.firstFixed, "", "", "osv", r.id, score, r.vector));
+                    fixedVersion(a, version), "", "", "osv", r.id, score, r.vector));
         }
         return out;
     }
