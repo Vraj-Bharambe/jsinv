@@ -2,6 +2,13 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### All engines
+- **SBOM export.** CycloneDX 1.6 JSON with every component, where it was seen, and its
+  known vulnerabilities: `--sbom FILE` in the CLI, **Export › SBOM** in the browser and
+  Burp. A component gets an npm package URL only when its npm name is known.
+
 ## [3.0.5]
 
 ### All engines

@@ -34,6 +34,8 @@ import json
 import math
 import re
 import sys
+import time
+import uuid
 from functools import cmp_to_key
 
 __version__ = "3.0.5"
@@ -1733,6 +1735,74 @@ def rows_to_json(rows):
                     "max_severity": severity_label(max_severity(r["vulns"])),
                     "vulnerabilities": r["vulns"]})
     return out
+
+
+# Ways of finding a component that show its npm package name, not just a display name.
+NPM_METHODS = ("package.json", "cdn-pkg@ver", "map:source-path", "map:node_modules", "url:node_modules")
+RE_NPM_PURL = re.compile(r'^(?:@[a-z0-9~\-][a-z0-9._~\-]*/)?[a-z0-9~\-][a-z0-9._~\-]*\Z')
+RE_PURL_VERSION = re.compile(r'^[0-9A-Za-z.+~_\-]*\Z')
+
+
+def npm_purl(row):
+    """Package URL, or "" when the npm name would be a guess: a tool that imports
+    the SBOM looks advisories up by it, so a wrong one reports another package's CVEs."""
+    comp, version = row["component"].strip(), row["version"]
+    if not (comp.lower() in NPM_NAMES or comp.startswith("@") or set(row["methods"]) & set(NPM_METHODS)):
+        return ""
+    name = npm_name(comp).lower()
+    if not RE_NPM_PURL.match(name) or not RE_PURL_VERSION.match(version):
+        return ""
+    return "pkg:npm/" + name.replace("@", "%40") + ("@" + version.replace("+", "%2B") if version else "")
+
+
+def cyclonedx(rows, target):
+    """The inventory as a CycloneDX 1.6 SBOM, with its known vulnerabilities."""
+    components, vulns = [], []
+    for r in rows:
+        ref = r["component"] + "@" + r["version"]
+        c = {"type": "file" if r["component"].startswith("asset:") else "library",
+             "bom-ref": ref, "name": r["component"]}
+        if r["version"]:
+            c["version"] = r["version"]
+        purl = npm_purl(r)
+        if purl:
+            c["purl"] = purl
+        c["properties"] = [{"name": "jsinv:confidence", "value": r["confidence"]}]
+        seen = []
+        for loc in r["locations"]:
+            o = {"location": loc["file"]}
+            if loc["line"]:
+                o["line"] = loc["line"]
+            o["additionalContext"] = loc["method"]
+            seen.append(o)
+        c["evidence"] = {"occurrences": seen}
+        components.append(c)
+        for v in r["vulns"]:
+            # one advisory can name several CVEs; an importer needs one id per entry
+            for vid in [x.strip() for x in v["cve"].split(",") if x.strip()] or [v["id"]]:
+                e = {"id": vid} if vid else {}
+                if v["source"]:
+                    e["source"] = {"name": v["source"]}
+                e["ratings"] = [{"severity": v["severity"] or "unknown"}]
+                if v["summary"]:
+                    e["description"] = v["summary"]
+                if v["below"]:
+                    e["recommendation"] = "Upgrade to %s or later" % v["below"]
+                if v["info"].startswith(("https://", "http://")):
+                    e["advisories"] = [{"url": v["info"]}]
+                e["affects"] = [{"ref": ref}]
+                vulns.append(e)
+    return {
+        "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+        "bomFormat": "CycloneDX", "specVersion": "1.6",
+        "serialNumber": "urn:uuid:%s" % uuid.uuid4(), "version": 1,
+        "metadata": {
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "tools": {"components": [{"type": "application", "name": "jsinv", "version": __version__}]},
+            "component": {"type": "application", "bom-ref": "target", "name": target}},
+        "components": components,
+        "dependencies": [{"ref": "target", "dependsOn": [c["bom-ref"] for c in components]}],
+        "vulnerabilities": vulns}
 
 
 # =========================================================================== selftest

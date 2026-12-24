@@ -188,6 +188,9 @@ public final class FakeBurpTest {
         // exports
         String csv = probe.csv();
         check("CSV export has a header and the jQuery row", csv.startsWith("component,version") && csv.contains("jQuery,1.12.4"));
+        String sbom = probe.sbom();
+        check("SBOM export has the jQuery package, its advisory and the host", sbom.contains("pkg:npm/jquery@1.12.4")
+                && sbom.contains("\"id\":\"CVE-2020-11022\"") && sbom.contains("\"name\":\"app.test\""));
         check("Markdown export lists the advisory", probe.markdown().contains("CVE-2020-11022"));
 
         // clear, then unload

@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const det = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "detect.js")).href);
 const { RetireDB } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "vulndb.js")).href);
+const { toCycloneDx } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "export.js")).href);
 const { SELFTEST } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "rules.js")).href);
 
 // ---------------------------------------------------------------- the corpus
@@ -91,6 +92,38 @@ const retireQueries = [["Prototype.js", "1.7.3"], ["Alpine.js", "2.8.0"], ["Next
   ["three.js", "0.120.0"], ["jQuery UI", "1.12.1"], ["Angular", "1.5.0"], ["AngularJS", "1.5.0"],
   ["Prototype.js", "1.7.4"], ["TinyMCE", "4.0.20"]];
 
+// The SBOM: same rows in, same document out. Rows as rows_to_json/getInventory give them.
+const sbomVuln = (o) => ({ severity: "", cve: "", summary: "", below: "", info: "", source: "", id: "", ...o });
+const sbomRow = (component, version, methods, vulns = [], locations = [
+  { file: "https://t.example/a.js", line: 3, col: 9, evidence: "x", method: methods[0] }]) =>
+  ({ component, version, confidence: "high", methods, locations, vulns });
+const SBOM_ROWS = [
+  sbomRow("jQuery", "1.12.4", ["banner"], [
+    sbomVuln({ severity: "medium", cve: "CVE-2020-11022, CVE-2020-11023", summary: "XSS", below: "3.5.0",
+      info: "https://github.com/advisories/GHSA-gxr4-xjj5-5px2", source: "osv+retire" }),
+    sbomVuln({ id: "GHSA-xxxx", info: "javascript:alert(1)", source: "osv" })]),
+  sbomRow("Angular", "15.2.9", ["ng-version"]),
+  sbomRow("@scope/pkg", "1.0.0+build.5", ["pkg@version"]),
+  sbomRow("left-pad", "1.3.0", ["cdn-pkg@ver"]),
+  sbomRow("left-pad", "", ["map:node_modules"], [], [{ file: "app.js.map", line: 0, col: 0, evidence: "", method: "map:node_modules" }]),
+  sbomRow("WordPress", "6.4.2", ["meta-generator"]),           // not an npm package: no purl
+  sbomRow("some-banner", "2.0", ["banner"]),                   // a guess: no purl
+  sbomRow("constructor", "1.0", ["banner"]),                   // an Object.prototype key is not a known name
+  sbomRow("jQuery", "1.2 <b>\u00e9", ["meta-generator"]),      // hostile version: no purl
+  sbomRow("asset:main.js", "5.8", ["?ver="]),
+];
+const SBOM_PURLS = ["pkg:npm/jquery@1.12.4", "pkg:npm/%40angular/core@15.2.9", "pkg:npm/%40scope/pkg@1.0.0%2Bbuild.5",
+  "pkg:npm/left-pad@1.3.0", "pkg:npm/left-pad", null, null, null, null, null];
+/** Key order and the two values that differ on every run do not count. */
+const sbomKey = (bom) => {
+  const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object"
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+  const { serialNumber, ...rest } = bom;
+  const { timestamp, ...metadata } = rest.metadata;
+  return JSON.stringify(sorted({ ...rest, metadata,
+    stamped: /^urn:uuid:[0-9a-f-]{36}$/.test(serialNumber) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(timestamp) }));
+};
+
 // ---------------------------------------------------------------- run each engine
 const pick = (f) => [f.component, f.version, f.file, f.line, f.col, f.evidence, f.method, f.confidence];
 
@@ -103,6 +136,7 @@ const js = {
     return retireQueries.map(([c, v]) => db.vulnsFor(c, v).map((x) => x.cve || x.id));
   })(),
   scans: retireScans.map(([u, b]) => new RetireDB(RETIRE_DB).scan(u, b).map(scanKey)),
+  sbom: toCycloneDx(SBOM_ROWS, "https://t.example"),
 };
 
 const PY = process.env.JSINV_PY || (process.platform === "win32" ? "python" : "python3");
@@ -128,9 +162,10 @@ print(json.dumps({
     "unsafe": [core.is_unsafe_url(u) for u in req["urls"]],
     "retire": [[v["cve"] or v["id"] for v in retire.vulns_for(c, v)] for c, v in req["retire_queries"]],
     "scans": [[[f["component"].lower(), f["version"], f["method"]] for f in retire.scan(u, b)] for u, b in req["retire_scans"]],
+    "sbom": core.cyclonedx(req["sbom_rows"], "https://t.example"),
 }))
 `, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls,
-  retire_db: RETIRE_DB, retire_queries: retireQueries, retire_scans: retireScans }), encoding: "utf8" });
+  retire_db: RETIRE_DB, retire_queries: retireQueries, retire_scans: retireScans, sbom_rows: SBOM_ROWS }), encoding: "utf8" });
 if (py.status !== 0) {
   console.log(`python failed (${PY}): ${py.error || py.stderr}`);
   process.exit(1);
@@ -154,6 +189,7 @@ if (fs.existsSync(JAR)) {
     unsafe: call({ op: "unsafe", urls: unsafeUrls }).unsafe,
     retire: call({ op: "retire", db: RETIRE_DB, queries: retireQueries }).found.map((vs) => vs.map((x) => x.cve || x.id)),
     scans: call({ op: "retire", db: RETIRE_DB, queries: [], scans: retireScans }).scanned.map((fs_) => fs_.map(scanKey)),
+    sbom: call({ op: "sbom", target: "https://t.example", rows: SBOM_ROWS }).sbom,
   };
 } else {
   console.log(`skip  java engine: ${path.relative(REPO, JAR)} not built (cd burp && gradle jar)`);
@@ -197,6 +233,12 @@ check("an advisory with no CVE or GHSA is named by its retire.js number or issue
 check("a 300 KB easyXDM file is found (Java used to overflow)", same(pyOut.scans[3], [["easyxdm", "2.4.19", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[3])}`);
 check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-deparam", "0.5.3", "retire:hash"]]), `  got ${JSON.stringify(pyOut.scans[1])}`);
 check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);
+check("SBOM: js = python", sbomKey(js.sbom) === sbomKey(pyOut.sbom), `  py ${sbomKey(pyOut.sbom)}\n  js ${sbomKey(js.sbom)}`);
+if (java) check("SBOM: java = python", sbomKey(java.sbom) === sbomKey(pyOut.sbom), `  py   ${sbomKey(pyOut.sbom)}\n  java ${sbomKey(java.sbom)}`);
+check("SBOM purls: only where the npm name is known", same(pyOut.sbom.components.map((c) => c.purl ?? null), SBOM_PURLS),
+  `  got ${JSON.stringify(pyOut.sbom.components.map((c) => c.purl ?? null))}`);
+check("SBOM: one entry per CVE, advisory links are http only", same(pyOut.sbom.vulnerabilities.map((v) => [v.id, !!v.advisories]),
+  [["CVE-2020-11022", true], ["CVE-2020-11023", true], ["GHSA-xxxx", false]]), `  got ${JSON.stringify(pyOut.sbom.vulnerabilities)}`);
 // The corpus must actually exercise the engines, or agreement proves nothing.
 const total = pyOut.found.reduce((n, f) => n + f.length, 0);
 check("a version variable 600 KB before its use is resolved",

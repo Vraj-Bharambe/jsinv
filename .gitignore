@@ -15,6 +15,7 @@ snyk.json
 # Scan output - may contain client data. Keeping this here is a safety net.
 inv.md
 inv.csv
+*.cdx.json
 inv.json
 *-crawl.log
 collected.json

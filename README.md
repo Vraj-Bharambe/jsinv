@@ -29,7 +29,8 @@ In Burp: **Extensions › Installed › Add**, *Extension type* **Java**, choose
   latest retire.js and OSV data, and re-scores everything already found. A fresh
   install fetches both by itself, so CVEs show up from the first finding.
 - **Built for triage and reporting.** Severity first, CVEs with the fixed-in version, the
-  evidence for every file, and Markdown, CSV or JSON export.
+  evidence for every file, and Markdown, CSV or JSON export. An SBOM export
+  (CycloneDX) feeds Dependency-Track and similar tools.
 - **Safe on engagements.** Scope-aware, the active scan sends GET requests only, and there
   is no telemetry: findings stay on your machine.
 

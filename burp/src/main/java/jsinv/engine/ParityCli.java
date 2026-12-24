@@ -16,6 +16,7 @@ import java.util.Map;
  *   {"op":"versions","pairs":[["1.0","1"],...]}   -> compare results
  *   {"op":"unsafe","urls":[...]}
  *   {"op":"retire","db":{...jsrepository...},"queries":[["Prototype.js","1.7.3"],...]}
+ *   {"op":"sbom","target":"...","rows":[...rows_to_json...]}
  */
 public final class ParityCli {
     public static void main(String[] args) throws IOException {
@@ -77,6 +78,19 @@ public final class ParityCli {
                     scanned.add(fs);
                 }
                 out.put("scanned", scanned);
+                break;
+            }
+            case "sbom": {
+                List<Row> rows = new ArrayList<>();
+                for (Object o : Json.arr(req.get("rows"))) {
+                    Map<String, Object> m = Json.obj(o);
+                    Row r = new Row(Json.str(m.get("component")), Json.str(m.get("version")), Json.str(m.get("confidence")));
+                    for (Object x : Json.arr(m.get("methods"))) r.methods.add(Json.str(x));
+                    for (Object x : Json.arr(m.get("locations"))) r.locations.add(Json.obj(x));
+                    for (Object x : Json.arr(m.get("vulns"))) r.vulns.add(Json.obj(x));
+                    rows.add(r);
+                }
+                out.put("sbom", Report.cyclonedx(rows, Json.str(req.get("target"))));
                 break;
             }
             case "unsafe": {
