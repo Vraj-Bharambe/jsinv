@@ -1085,8 +1085,16 @@ NPM_NAMES = {
     "fullcalendar": "fullcalendar", "dropzone": "dropzone", "dojo": "dojo", "chosen": "chosen-js", "masonry": "masonry-layout",
     "isotope": "isotope-layout", "adminlte": "admin-lte", "lightbox": "lightbox2", "intro.js": "intro.js",
     "tippy.js": "tippy.js", "pixi.js": "pixi.js", "wow": "wow.js", "clipboard.js": "clipboard",
-    "selectize.js": "selectize",
+    "selectize.js": "selectize", "flickity": "flickity",
 }
+# Already npm names. Listed so the SBOM knows they are not a guess (npm_purl).
+NPM_NAMES.update((n, n) for n in (
+    "angular-material", "backbone.radio", "bluebird", "bootbox", "bootstrap-select", "bootstrap-table",
+    "bootstrap-vue", "cropperjs", "foundation-sites", "gsap", "highlight.js", "hls.js", "immutable",
+    "jquery.cookie", "jspdf", "jstree", "jszip", "katex", "luxon", "mapbox-gl", "mixpanel-browser",
+    "moment-timezone", "mustache", "nvd3", "ol", "plotly.js", "posthog-js", "quasar", "summernote",
+    "swagger-ui-dist", "sweetalert2", "ua-parser-js", "uikit", "vue-i18n", "vue-router", "vuex", "xlsx",
+    "zrender"))
 
 
 def npm_name(component):
