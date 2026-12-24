@@ -4,10 +4,6 @@ Notable changes per release, newest first.
 
 ## [Unreleased]
 
-Measured on 329 releases of popular libraries, minified with their comments removed and no
-database loaded: 167 are named with the right version, up from 35. In 51 single-library
-bundles, 34 are found, up from 8.
-
 ### All engines: names and versions
 - **More libraries are found inside minified code and bundles**, with their version:
   Bootstrap 3 to 5, Vue 2 and 3, React and React DOM, AngularJS, Knockout, Leaflet,
@@ -21,7 +17,7 @@ bundles, 34 are found, up from 8.
   `18.3.1-next-…` is 18.3.1, build metadata (`1.8.3+sha.5`) no longer changes the order,
   and prose such as "React v16.11 and below" is not a version.
 - **A version in a directory is read** (`/bootstrap/4.3.1/js/bootstrap.min.js`).
-- **A file that took 14 seconds to scan** (`html2canvas.min.js`) takes under one.
+- **A file that took 14 seconds to scan** (`html2canvas.min.js`) no longer does.
 
 ### All engines: vulnerability matching
 - **Malware records and withdrawn advisories are ignored.** A page variable named `esri`
