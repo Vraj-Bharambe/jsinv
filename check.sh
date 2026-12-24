@@ -183,5 +183,18 @@ if [ "$QUICK" = "0" ]; then
   fi
 fi
 
+if [ "$QUICK" = "0" ]; then
+  step "11. Firefox: scanning and redirects"
+  if command -v "${GECKODRIVER:-geckodriver}" > /dev/null && command -v "${FIREFOX:-firefox}" > /dev/null; then
+    if node tests/firefox-redirect.mjs > /tmp/jsinv-ff.log 2>&1; then
+      ok "$(head -1 /tmp/jsinv-ff.log): $(tail -1 /tmp/jsinv-ff.log)"
+    else
+      bad "Firefox"; tail -30 /tmp/jsinv-ff.log
+    fi
+  else
+    printf '   \033[33mskip\033[0m Firefox and geckodriver not on PATH (or set FIREFOX and GECKODRIVER)\n'
+  fi
+fi
+
 printf '\n\033[1m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

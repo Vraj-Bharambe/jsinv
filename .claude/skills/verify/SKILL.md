@@ -25,6 +25,11 @@ extension page until `job.running` is false. Open the target page, then `popup.h
 tab: it shows the last real tab. Menus open from `[data-menu=scanMenu]` and `[data-menu=exportMenu]`.
 Playwright saves downloads under UUID names, so check the content, not the file name.
 
+**Firefox.** `node tests/firefox-redirect.mjs` drives the Firefox build through geckodriver; set
+`FIREFOX` and `GECKODRIVER` if they are not on PATH. In a cloud box that cannot reach Mozilla, the
+conda-forge `firefox` and `geckodriver` packages work: unpack them, run `bin/FirefoxApp/firefox`, and
+set `LD_LIBRARY_PATH` to that `FirefoxApp` folder.
+
 **Burp.** `cd burp && ./gradlew jar` builds `build/libs/jsinv-montoya.jar`. The tab needs Burp Suite
 Professional, which a cloud box can't get, so the Burp UI has to be checked on a machine with Burp.
 `java -cp jsinv-montoya.jar jsinv.engine.ParityCli` (JSON on stdin) runs the Java engine alone.
