@@ -69,6 +69,10 @@
     };
 
     // ---- 1. known globals: the exact reads Wappalyzer performs ----------
+    // Underscore and Lodash both live at window._ and both set VERSION. Underscore never
+    // passed 1.x and never had forIn, which every full Lodash build has.
+    // shortcut: Lodash 0.x/1.x "underscore" builds read as Underscore; tell them apart if one turns up.
+    const isUnderscore = () => !window._.forIn && /^[01]\./.test(window._.VERSION);
     const probes = [
       ["jQuery", () => window.jQuery && window.jQuery.fn && window.jQuery.fn.jquery],
       ["jQuery UI", () => window.jQuery && window.jQuery.ui && window.jQuery.ui.version],
@@ -78,8 +82,8 @@
       ["React", () => window.React && window.React.version],
       ["React DOM", () => window.ReactDOM && window.ReactDOM.version],
       ["Preact", () => window.preact && window.preact.version],
-      ["Lodash", () => window._ && window._.VERSION],
-      ["Underscore.js", () => window._ && !window._.chain && window._.VERSION],
+      ["Lodash", () => window._ && !isUnderscore() && window._.VERSION, "window._.VERSION"],
+      ["Underscore.js", () => window._ && isUnderscore() && window._.VERSION, "window._.VERSION"],
       ["Moment.js", () => window.moment && window.moment.version],
       ["Axios", () => window.axios && window.axios.VERSION],
       ["D3.js", () => window.d3 && window.d3.version],
@@ -132,10 +136,10 @@
       ["Stimulus", () => window.Stimulus && "detected"],
       ["Turbo", () => window.Turbo && "detected"],
     ];
-    for (const [name, fn] of probes) {
+    for (const [name, fn, source] of probes) {
       try {
         const v = str(fn());
-        if (v) add(name, isVer(v) ? v : "", "window." + name);
+        if (v) add(name, isVer(v) ? v : "", source || "window." + name);
       } catch { /* a throwing getter must not stop the sweep */ }
     }
 
@@ -181,7 +185,7 @@
       } catch { return false; }
     };
     const isDotted = (v) => /^\d+\.\d+/.test(String(v == null ? "" : v));
-    // A version a named probe already reported is that library (window._ is Lodash),
+    // A version a named probe already reported is that library (window._ is Lodash or Underscore),
     // not a second component called "_".
     const named = new Set(out.components.map((c) => c.version));
     try {

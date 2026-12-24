@@ -2,6 +2,14 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Browser extension and console script
+- **Underscore is no longer reported as Lodash.** Both libraries live at `window._`, and the
+  runtime read called either one Lodash, so Underscore 1.13.6 showed as "Lodash 1.13.6" and
+  was checked against Lodash's advisories. The evidence now names the real read,
+  `window._.VERSION`.
+
 ## [3.0.5]
 
 ### All engines

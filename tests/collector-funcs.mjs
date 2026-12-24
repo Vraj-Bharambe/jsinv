@@ -70,6 +70,29 @@ for (const [name, ver] of [["TinyMCE", "4.1.2"], ["pendo", "2.15.17"], ["three.j
   check(`${name} ${ver}: expression needing more than a path is a jsinv probe`, found(name, ver));
 }
 check("window._ is Lodash only, not also a component named \"_\"", found("Lodash", "4.17.20") && !all.some((c) => c.name === "_"));
+
+// window._ is Underscore or Lodash; the extension and the console script must both tell them apart.
+const fn = () => {};
+for (const file of ["../jsinv-ext/collector.js", "../jsinv-collect.js"]) {
+  for (const [what, lib, name] of [
+    ["Underscore 1.13.6", { VERSION: "1.13.6", chain: fn, pluck: fn }, "Underscore.js"],
+    ["Lodash 4.17.21", { VERSION: "4.17.21", chain: fn, forIn: fn }, "Lodash"],
+    ["Lodash 4.17.21 core build", { VERSION: "4.17.21", chain: fn }, "Lodash"],
+    ["Lodash 1.3.1", { VERSION: "1.3.1", chain: fn, pluck: fn, forIn: fn }, "Lodash"],
+  ]) {
+    const sent = [];
+    const w = { _: lib, location: page.location, document: page.document, performance: page.performance,
+      setTimeout() {}, setInterval() {}, addEventListener() {}, postMessage: (m) => sent.push(m),
+      copy() {}, console: { log() {}, table() {} } };
+    w.window = w;
+    vm.createContext(w);
+    vm.runInContext(fs.readFileSync(new URL(file, import.meta.url), "utf8"), w);
+    const names = (w.__jsinv || sent[0].data).components
+      .filter((c) => /^(Lodash|Underscore\.js)$/.test(c.name) && c.version === lib.VERSION && c.source === "window._.VERSION")
+      .map((c) => c.name);
+    check(`${file.split("/").pop()}: ${what} is ${name}`, names.length === 1 && names[0] === name);
+  }
+}
 check("jQuery is reported once", all.filter((c) => norm(c.name) === "jquery").length === 1);
 check("nothing from the database runs: no calls, no new, no require", called === 0 && !fromDb("evil") && !fromDb("react") && !fromDb("jPlayer"));
 check("a library absent from the page reports nothing", !all.some((c) => norm(c.name) === "axios"));

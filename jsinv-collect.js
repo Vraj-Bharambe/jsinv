@@ -33,6 +33,10 @@
   const isVer = v => /^\d+(\.\d+){0,3}([-+][\w.]+)?$/.test(String(v || ""));
 
   /* ---- 1. known globals: the exact reads Wappalyzer performs ---------- */
+  // Underscore and Lodash both live at window._ and both set VERSION. Underscore never
+  // passed 1.x and never had forIn, which every full Lodash build has.
+  // shortcut: Lodash 0.x/1.x "underscore" builds read as Underscore; tell them apart if one turns up.
+  const isUnderscore = () => !window._.forIn && /^[01]\./.test(window._.VERSION);
   const probes = [
     ["jQuery",            () => window.jQuery && window.jQuery.fn && window.jQuery.fn.jquery],
     ["jQuery UI",         () => window.jQuery && window.jQuery.ui && window.jQuery.ui.version],
@@ -41,7 +45,8 @@
     ["React",             () => window.React && window.React.version],
     ["React DOM",         () => window.ReactDOM && window.ReactDOM.version],
     ["Preact",            () => window.preact && window.preact.version],
-    ["Lodash",            () => window._ && window._.VERSION && window._.templateSettings && "lodash" in Object(window._) === false ? window._.VERSION : (window._ && window._.VERSION)],
+    ["Lodash",            () => window._ && !isUnderscore() && window._.VERSION, "window._.VERSION"],
+    ["Underscore.js",     () => window._ && isUnderscore() && window._.VERSION, "window._.VERSION"],
     ["Moment.js",         () => window.moment && window.moment.version],
     ["Axios",             () => window.axios && (window.axios.VERSION || (window.axios.defaults && window.axios.VERSION))],
     ["D3.js",             () => window.d3 && window.d3.version],
@@ -81,8 +86,8 @@
     ["Nuxt",              () => window.__NUXT__ && "detected"],
     ["Stencil",           () => window.__stencil_getAssetPath && "detected"],
   ];
-  for (const [name, fn] of probes) {
-    try { const v = str(fn()); if (v) add(name, isVer(v) ? v : "", "window." + name); }
+  for (const [name, fn, source] of probes) {
+    try { const v = str(fn()); if (v) add(name, isVer(v) ? v : "", source || "window." + name); }
     catch (e) { /* ignore */ }
   }
 
