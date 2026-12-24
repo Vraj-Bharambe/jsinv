@@ -738,15 +738,19 @@ public final class Jsinv implements BurpExtension, HttpHandler, ContextMenuItems
         return rows;
     }
 
-    String exportName(String ext) {
+    /** The host most rows were found on, or "burp". */
+    String mainHost() {
         Map<String, Integer> hosts = new TreeMap<>();
         for (Row r : inv.scopedSnapshot()) {
             if (r.locations.isEmpty()) continue;
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("https?://([^/:?#]+)").matcher(Json.str(r.locations.get(0).get("file")));
             if (m.lookingAt()) hosts.merge(m.group(1), 1, Integer::sum);
         }
-        String host = hosts.isEmpty() ? "burp" : Collections.max(hosts.entrySet(), Map.Entry.comparingByValue()).getKey();
-        return "jsinv-" + host.replaceAll("[^\\w.-]", "_") + "-" + new SimpleDateFormat("yyyyMMdd-HHmm").format(new Date()) + "." + ext;
+        return hosts.isEmpty() ? "burp" : Collections.max(hosts.entrySet(), Map.Entry.comparingByValue()).getKey();
+    }
+
+    String exportName(String ext) {
+        return "jsinv-" + mainHost().replaceAll("[^\\w.-]", "_") + "-" + new SimpleDateFormat("yyyyMMdd-HHmm").format(new Date()) + "." + ext;
     }
 
     String markdown(List<Row> rows) {
