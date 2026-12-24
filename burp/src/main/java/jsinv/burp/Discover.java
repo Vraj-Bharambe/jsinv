@@ -18,9 +18,11 @@ import jsinv.engine.Rules;
 /** Link and asset discovery for the active scan: ported from jsinv_burp.py. */
 final class Discover {
     private static final int IS = Pattern.CASE_INSENSITIVE | Pattern.DOTALL;
-    static final Pattern SCRIPT_SRC = Pattern.compile("<script\\b[^>]*?\\bsrc\\s*=\\s*([\"'])(.*?)\\1", IS);
-    static final Pattern LINK_HREF = Pattern.compile("<link\\b[^>]*?\\bhref\\s*=\\s*([\"'])(.*?)\\1", IS);
-    static final Pattern A_HREF = Pattern.compile("<a\\b[^>]*?\\bhref\\s*=\\s*([\"'])(.*?)\\1", IS);
+    /** Quotes are optional in HTML, and minifiers drop them: &lt;script src=/app.js&gt;. */
+    private static final String ATTR = "\\s*=\\s*(?:([\"'])(.*?)\\1|([^\\s\"'>]+))";
+    static final Pattern SCRIPT_SRC = Pattern.compile("<script\\b[^>]*?\\bsrc" + ATTR, IS);
+    static final Pattern LINK_HREF = Pattern.compile("<link\\b[^>]*?\\bhref" + ATTR, IS);
+    static final Pattern A_HREF = Pattern.compile("<a\\b[^>]*?\\bhref" + ATTR, IS);
     static final Pattern ES_IMPORT = Pattern.compile("\\bimport\\s+(?:[\\w*{}$,\\s]+?\\s+from\\s+)?[\"']([^\"']{1,400})[\"']");
     static final Pattern DYN_IMPORT = Pattern.compile("\\bimport\\s*\\(\\s*[\"']([^\"']{1,400})[\"']\\s*\\)");
     static final Pattern REQUIRE = Pattern.compile("\\brequire\\s*\\(\\s*[\"']([^\"']{1,400})[\"']\\s*\\)");
@@ -58,7 +60,7 @@ final class Discover {
         if (body == null || body.isEmpty()) return links;
         if (html) {
             for (Pattern p : new Pattern[]{SCRIPT_SRC, LINK_HREF, A_HREF}) {
-                for (Matcher m = p.matcher(body); m.find(); ) links.add(m.group(2));
+                for (Matcher m = p.matcher(body); m.find(); ) links.add(m.group(2) != null ? m.group(2) : m.group(3));
             }
         }
         for (Pattern p : new Pattern[]{ES_IMPORT, DYN_IMPORT, REQUIRE, IMPORT_SCRIPTS, WORKER}) {

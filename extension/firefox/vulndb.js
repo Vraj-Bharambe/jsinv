@@ -13,7 +13,10 @@
 // here: SnykDB ingests output you generate yourself with `snyk test --json`.
 
 import { npmName, verGe, verLt, verCmp, makeVuln, normalizeSeverity, severityRank,
-  severityLabel, cvssBaseScore } from "./detect.js";
+  severityLabel, cvssBaseScore, finding, lineCol, snippet, MAX_SIG_VERSIONS } from "./detect.js";
+import { RE } from "./rules.js";
+
+const HASHISH = new RegExp(RE.RE_HASHISH.src);
 
 const VER_TOKEN = "§§version§§";
 
@@ -53,6 +56,7 @@ export class RetireDB {
     this.hashes = new Map();
     this.funcs = []; // [name, [js expressions]]: retire.js's in-page version reads
     this.index = new Map();
+    this.npm = new Map();
     this.count = 0;
     for (const [name, entry] of Object.entries(data || {})) {
       if (name.startsWith("-")) continue;
@@ -61,18 +65,21 @@ export class RetireDB {
       for (const v of RetireDB.variants(name)) {
         if (!this.index.has(v)) this.index.set(v, name);
       }
+      if (entry.npmname && !data[entry.npmname] && !this.npm.has(entry.npmname)) this.npm.set(entry.npmname, name);
       const ex = entry.extractors || {};
       for (const [key, bucket] of [["filecontent", this.filecontent],
                                    ["filename", this.filename], ["uri", this.uri]]) {
         for (const pat of ex[key] || []) {
-          const re = RetireDB.compile(pat);
+          // File content is matched with case, as retire.js does: its patterns rely on it.
+          const re = key === "filecontent" ? RetireDB.compile(pat, "g")
+            : RetireDB.compile(key === "filename" ? `^(?:${pat})$` : pat, "i");
           if (re) bucket.push([name, re]);
         }
       }
       // filecontentreplace: "/regex/$1.$2/" builds the version from several groups.
       for (const spec of ex.filecontentreplace || []) {
         const m = /^\/(.*[^\\])\/([^/]+)\/$/s.exec(spec);
-        const re = m && RetireDB.compile(m[1]);
+        const re = m && RetireDB.compile(m[1], "g");
         if (re) this.replace.push([name, re, m[2]]);
       }
       for (const [h, ver] of Object.entries(ex.hashes || {})) this.hashes.set(h.toLowerCase(), [name, ver]);
@@ -88,9 +95,9 @@ export class RetireDB {
       .filter(Boolean));
   }
 
-  static compile(pattern) {
+  static compile(pattern, flags) {
     try {
-      return new RegExp(pattern.split(VER_TOKEN).join("([0-9][0-9a-z_.\\-]+)"), "i");
+      return new RegExp(pattern.split(VER_TOKEN).join("([0-9][0-9a-z_.\\-]+)"), flags);
     } catch {
       return null; // retire ships a few patterns JS cannot compile; skip them
     }
@@ -102,7 +109,7 @@ export class RetireDB {
     for (const v of RetireDB.variants(name)) {
       if (this.index.has(v)) return this.index.get(v);
     }
-    return null;
+    return this.npm.get(npmName(name)) || null;
   }
 
   vulnsFor(component, version) {
@@ -114,6 +121,7 @@ export class RetireDB {
       const below = v.below, above = v.atOrAbove;
       if (below && !verLt(version, below)) continue;
       if (above && !verGe(version, above)) continue;
+      if ((v.excludes || []).includes(version)) continue;
       const ident = v.identifiers || {};
       out.push(makeVuln(v.severity, (ident.CVE || []).join(", "),
         ident.summary || ident.bug || "", {
@@ -127,43 +135,35 @@ export class RetireDB {
   /** retire.js content/filename/uri signatures, used as extra detection. */
   scan(url, body) {
     const out = [];
-    const mk = (name, ver, line, col, evidence, method) => ({
-      component: name, version: ver, file: url, line, col, evidence, method,
-      confidence: ver ? "high" : "medium", vulns: [],
-    });
+    const add = (...f) => out.push(finding(...f));
     if (body) {
-      for (const [name, re] of this.filecontent) {
-        const m = re.exec(body);
-        if (m) {
-          const ver = m[1] || "";
-          const line = (body.slice(0, m.index).match(/\n/g) || []).length + 1;
-          out.push(mk(name, ver, line, m.index - body.lastIndexOf("\n", m.index - 1),
-            body.slice(Math.max(0, m.index - 30), m.index + 110).replace(/\s+/g, " ").trim(),
-            "retire:content"));
-        }
-      }
-      for (const [name, re, tmpl] of this.replace) {
-        const m = re.exec(body);
-        if (m) {
-          const line = (body.slice(0, m.index).match(/\n/g) || []).length + 1;
-          out.push(mk(name, tmpl.replace(/\$(\d)/g, (_, g) => m[g] || ""), line,
-            m.index - body.lastIndexOf("\n", m.index - 1),
-            body.slice(Math.max(0, m.index - 30), m.index + 110).replace(/\s+/g, " ").trim(), "retire:content"));
+      body = body.replace(/\r\n/g, "\n");          // retire.js patterns expect LF
+      for (const [name, re, tmpl] of [...this.filecontent.map((r) => [...r, "$1"]), ...this.replace]) {
+        const seen = new Set();
+        // every copy in the file, not only the first: the second may be the old one
+        for (const m of body.matchAll(re)) {
+          const ver = tmpl.replace(/\$(\d)/g, (_, g) => m[g] || "");
+          if (seen.has(ver)) continue;
+          seen.add(ver);
+          const [line, col] = lineCol(body, m.index);
+          add(name, ver, url, line, col, snippet(body, m.index), "retire:content", ver ? "high" : "medium");
+          if (seen.size >= MAX_SIG_VERSIONS) break;
         }
       }
       if (this.hashes.size) {
         const hit = this.hashes.get(sha1Hex(body));
-        if (hit) out.push(mk(hit[0], hit[1], 1, 1, "sha1 match", "retire:hash"));
+        if (hit) add(hit[0], hit[1], url, 1, 1, "sha1 match", "retire:hash", "high");
       }
     }
     const base = (url || "").split("?")[0].split("/").pop() || "";
-    for (const [name, re] of this.filename) {
-      const m = re.exec(base);
-      if (m) out.push(mk(name, m[1] || "", 1, 1, base, "retire:filename"));
-    }
-    for (const [name, re] of this.uri) {
-      const m = re.exec(url || "");
-      if (m) out.push(mk(name, m[1] || "", 1, 1, (url || "").slice(0, 160), "retire:uri"));
+    for (const [rules, text, method] of [[this.filename, base, "retire:filename"], [this.uri, url || "", "retire:uri"]]) {
+      for (const [name, re] of rules) {
+        const m = re.exec(text);
+        // jquery-3f4a5b6c.js carries a build hash, not a version (retire.js has the same guard)
+        if (m && !HASHISH.test(m[1] || "")) {
+          add(name, m[1] || "", url, 1, 1, text.slice(0, 160), method, m[1] ? "high" : "low");
+        }
+      }
     }
     return out;
   }
@@ -194,6 +194,9 @@ export class OsvDB {
    */
   static compact(rec) {
     if (!rec || typeof rec !== "object" || !rec.id) return null;
+    // MAL- records are malicious packages squatting a name; a page global called "esri"
+    // is not one of them. A withdrawn advisory is a retraction or a duplicate.
+    if (String(rec.id).startsWith("MAL-") || rec.withdrawn) return null;
     const affected = [];
     for (const aff of rec.affected || []) {
       const pkg = aff.package || {};
@@ -230,7 +233,8 @@ export class OsvDB {
   }
 
   addRecord(rec) {
-    if (!rec || typeof rec !== "object" || !rec.id) return;
+    // checked here too: a database saved by an older version still holds the MAL- records
+    if (!rec || typeof rec !== "object" || !rec.id || String(rec.id).startsWith("MAL-") || rec.withdrawn) return;
     for (const aff of rec.affected || []) {
       const pkg = aff.package || {};
       const name = pkg.name;
@@ -252,18 +256,16 @@ export class OsvDB {
     for (const rng of ranges) {
       const type = (rng.type || "").toUpperCase();
       if (type && type !== "SEMVER" && type !== "ECOSYSTEM") continue;
-      let introduced = null, fixed = null, lastAffected = null;
-      for (const ev of rng.events || []) {
-        if ("introduced" in ev) introduced = ev.introduced;
-        if ("fixed" in ev) fixed = ev.fixed;
-        if ("last_affected" in ev) lastAffected = ev.last_affected;
-      }
-      if (introduced === null || introduced === "0" || verGe(version, introduced)) {
-        if (fixed && verGe(version, fixed)) continue;
+      // one range can open and close more than once; the npm export lists events in version order
+      const events = rng.events || [];
+      let hit = !events.some((ev) => "introduced" in ev);
+      for (const ev of events) {
+        if ("introduced" in ev) hit = hit || ev.introduced === "0" || verGe(version, ev.introduced);
+        if ("fixed" in ev && verGe(version, ev.fixed)) hit = false;
         // A string compare of the keys put 2.29.10 below 2.29.9 ("1" < "9").
-        if (lastAffected && verCmp(version, lastAffected) > 0) continue;
-        return true;
+        if ("last_affected" in ev && verCmp(version, ev.last_affected) > 0) hit = false;
       }
+      if (hit) return true;
     }
     return false;
   }
@@ -287,9 +289,10 @@ export class OsvDB {
     return [normalizeSeverity(dbs.severity, score, vector), score, vector];
   }
 
-  static fixedVersion(aff) {
+  /** The first fix above this version: 4.1.0 needs 4.3.1, not the 3.x branch's 3.4.1. */
+  static fixedVersion(aff, version) {
     for (const rng of aff.ranges || []) {
-      for (const ev of rng.events || []) if ("fixed" in ev) return ev.fixed;
+      for (const ev of rng.events || []) if ("fixed" in ev && verLt(version, ev.fixed)) return ev.fixed;
     }
     return "";
   }
@@ -304,7 +307,7 @@ export class OsvDB {
       const [sev, score, vector] = OsvDB.severityOf(rec);
       const cves = (rec.aliases || []).filter((a) => String(a).startsWith("CVE-"));
       out.push(makeVuln(sev, cves.join(", "), rec.summary || rec.details || "", {
-        below: OsvDB.fixedVersion(aff), source: "osv", id: rec.id,
+        below: OsvDB.fixedVersion(aff, version), source: "osv", id: rec.id,
         cvssScore: score, cvssVector: vector,
       }));
     }

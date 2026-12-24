@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,6 +22,7 @@ public final class RetireDB implements VulnSource {
     private final String path;
     final Map<String, Map<String, Object>> data = new LinkedHashMap<>();
     private final Map<String, String> index = new HashMap<>();
+    private final Map<String, String> npm = new HashMap<>();
     private final List<Rules.Rule> filecontent = new ArrayList<>();
     private final List<Rules.Rule> filename = new ArrayList<>();
     private final List<Rules.Rule> uri = new ArrayList<>();
@@ -40,16 +42,21 @@ public final class RetireDB implements VulnSource {
             Map<String, Object> entry = Json.obj(e.getValue());
             data.put(name, entry);
             for (String v : variants(name)) index.putIfAbsent(v, name);
+            String npmName = Json.str(entry.get("npmname"));
+            if (!npmName.isEmpty() && !raw.containsKey(npmName)) npm.putIfAbsent(npmName, name);
             Map<String, Object> ex = Json.obj(entry.get("extractors"));
-            add(ex.get("filecontent"), name, filecontent);
-            add(ex.get("filename"), name, filename);
-            add(ex.get("uri"), name, uri);
+            // File content is matched with case, as retire.js does: its patterns rely on it.
+            add(ex.get("filecontent"), name, filecontent, 0);
+            List<Object> whole = new ArrayList<>();
+            for (Object p : Json.arr(ex.get("filename"))) whole.add("^(?:" + Json.str(p) + ")$");
+            add(whole, name, filename, Pattern.CASE_INSENSITIVE);
+            add(ex.get("uri"), name, uri, Pattern.CASE_INSENSITIVE);
             // filecontentreplace: "/regex/$1.$2/" builds the version from several groups.
             for (Object spec : Json.arr(ex.get("filecontentreplace"))) {
                 Matcher m = REPLACE_SPEC.matcher(Json.str(spec));
                 if (!m.matches()) continue;
                 List<Rules.Rule> one = new ArrayList<>();
-                add(List.of(m.group(1)), name, one);
+                add(List.of(m.group(1)), name, one, 0);
                 if (!one.isEmpty()) replace.add(new Object[]{name, one.get(0).pattern, m.group(2)});
             }
             for (Map.Entry<String, Object> h : Json.obj(ex.get("hashes")).entrySet())
@@ -70,11 +77,11 @@ public final class RetireDB implements VulnSource {
         return m.appendTail(out).toString();
     }
 
-    private static void add(Object pats, String name, List<Rules.Rule> bucket) {
+    private static void add(Object pats, String name, List<Rules.Rule> bucket, int flags) {
         for (Object p : Json.arr(pats)) {
             try {
                 bucket.add(new Rules.Rule(name, Pattern.compile(
-                        javaSafe(Json.str(p).replace(VER_TOKEN, "([0-9][0-9a-z_.\\-]+)")), Pattern.CASE_INSENSITIVE)));
+                        javaSafe(Json.str(p).replace(VER_TOKEN, "([0-9][0-9a-z_.\\-]+)")), flags)));
             } catch (PatternSyntaxException ignored) {
                 // retire.js ships a few patterns only JavaScript compiles; skip them
             }
@@ -99,7 +106,7 @@ public final class RetireDB implements VulnSource {
             String k = index.get(v);
             if (k != null) return k;
         }
-        return null;
+        return npm.get(Core.npmName(name));
     }
 
     @Override
@@ -113,6 +120,7 @@ public final class RetireDB implements VulnSource {
             String below = Json.str(v.get("below")), above = Json.str(v.get("atOrAbove"));
             if (!below.isEmpty() && !Core.verLt(version, below)) continue;
             if (!above.isEmpty() && !Core.verGe(version, above)) continue;
+            if (Json.arr(v.get("excludes")).contains(version)) continue;
             Map<String, Object> ident = Json.obj(v.get("identifiers"));
             List<String> cves = new ArrayList<>();
             for (Object c : Json.arr(ident.get("CVE"))) cves.add(Json.str(c));
@@ -151,28 +159,21 @@ public final class RetireDB implements VulnSource {
         List<Finding> out = new ArrayList<>();
         String u = url == null ? "" : url;
         if (body != null && !body.isEmpty()) {
-            for (Rules.Rule r : filecontent) {
-                Matcher m = r.pattern.matcher(body);
-                if (find(m)) {
-                    String ver = group1(m);
+            body = body.replace("\r\n", "\n");          // retire.js patterns expect LF
+            List<Object[]> rules = new ArrayList<>();
+            for (Rules.Rule r : filecontent) rules.add(new Object[]{r.name, r.pattern, "$1"});
+            rules.addAll(replace);
+            for (Object[] r : rules) {
+                Set<String> seen = new HashSet<>();
+                // every copy in the file, not only the first: the second may be the old one
+                for (Matcher m = ((Pattern) r[1]).matcher(body); find(m); ) {
+                    String ver = version(m, (String) r[2]);
+                    if (!seen.add(ver)) continue;
                     int[] lc = Core.lineCol(body, m.start());
-                    out.add(new Finding(r.name, ver, u, lc[0], lc[1], Core.snippet(body, m.start()),
+                    out.add(new Finding((String) r[0], ver, u, lc[0], lc[1], Core.snippet(body, m.start()),
                             "retire:content", ver.isEmpty() ? "medium" : "high"));
+                    if (seen.size() >= Detect.MAX_SIG_VERSIONS) break;
                 }
-            }
-            for (Object[] r : replace) {
-                Matcher m = ((Pattern) r[1]).matcher(body);
-                if (!find(m)) continue;
-                Matcher d = Pattern.compile("\\$(\\d)").matcher((String) r[2]);
-                StringBuilder ver = new StringBuilder();
-                while (d.find()) {
-                    int g = Integer.parseInt(d.group(1));
-                    d.appendReplacement(ver, Matcher.quoteReplacement(g <= m.groupCount() && m.group(g) != null ? m.group(g) : ""));
-                }
-                d.appendTail(ver);
-                int[] lc = Core.lineCol(body, m.start());
-                out.add(new Finding((String) r[0], ver.toString(), u, lc[0], lc[1], Core.snippet(body, m.start()),
-                        "retire:content", "high"));
             }
             if (!hashes.isEmpty()) {
                 String[] hit = hashes.get(sha1(body));
@@ -183,20 +184,36 @@ public final class RetireDB implements VulnSource {
         base = base.substring(base.lastIndexOf('/') + 1);
         for (Rules.Rule r : filename) {
             Matcher m = r.pattern.matcher(base);
-            if (m.find()) {
+            if (m.find() && !hashish(m)) {
                 String ver = group1(m);
                 out.add(new Finding(r.name, ver, u, 1, 1, base, "retire:filename", ver.isEmpty() ? "low" : "high"));
             }
         }
         for (Rules.Rule r : uri) {
             Matcher m = r.pattern.matcher(u);
-            if (m.find()) {
+            if (m.find() && !hashish(m)) {
                 String ver = group1(m);
                 out.add(new Finding(r.name, ver, u, 1, 1, u.length() > 160 ? u.substring(0, 160) : u,
                         "retire:uri", ver.isEmpty() ? "low" : "high"));
             }
         }
         return out;
+    }
+
+    /** jquery-3f4a5b6c.js carries a build hash, not a version (retire.js has the same guard). */
+    private static boolean hashish(Matcher m) {
+        return Core.m("RE_HASHISH", group1(m)).find();
+    }
+
+    /** "$1.$2" filled in from the match. */
+    private static String version(Matcher m, String template) {
+        Matcher d = Pattern.compile("\\$(\\d)").matcher(template);
+        StringBuilder ver = new StringBuilder();
+        while (d.find()) {
+            int g = Integer.parseInt(d.group(1));
+            d.appendReplacement(ver, Matcher.quoteReplacement(g <= m.groupCount() && m.group(g) != null ? m.group(g) : ""));
+        }
+        return d.appendTail(ver).toString();
     }
 
     private static String group1(Matcher m) {

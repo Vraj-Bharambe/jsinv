@@ -16,8 +16,9 @@ public final class Finding {
 
     public Finding(String component, String version, String file, int line, int col,
                    String evidence, String method, String confidence) {
-        this.component = Core.canon(component);
-        this.version = Core.cleanVersion(version);
+        String[] settled = Core.settle(component, Core.cleanVersion(version));
+        this.component = settled[0];
+        this.version = settled[1];
         this.file = file;
         this.line = line;
         this.col = col;

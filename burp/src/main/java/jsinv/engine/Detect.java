@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
  */
 public final class Detect {
     /** Ceiling on distinct versions per signature: more means a runaway pattern. */
-    private static final int MAX_SIG_VERSIONS = 12;
+    static final int MAX_SIG_VERSIONS = 12;
     private static final Pattern EDGE_JUNK = Pattern.compile("^[\\s\\-*/:]+|[\\s\\-*/:]+$");
     private static final Pattern WS = Pattern.compile("\\s+");
     private static final Pattern STARTS_ALPHA = Pattern.compile("^[A-Za-z]");
@@ -52,8 +52,9 @@ public final class Detect {
         if (text == null || text.isEmpty()) return out;
         if (text.length() > Core.DEFAULT_SCAN_LIMIT) text = text.substring(0, Core.DEFAULT_SCAN_LIMIT);
         final String t = text;
+        final String low = text.toLowerCase(java.util.Locale.ROOT);
         List<Supplier<List<Finding>>> units = new ArrayList<>();
-        for (Rules.Rule r : Rules.SIGNATURES) units.add(() -> unit(t, path, add -> signature(r, t, add)));
+        for (Rules.Rule r : Rules.SIGNATURES) if (low.contains(r.needs)) units.add(() -> unit(t, path, add -> signature(r, t, add)));
         for (int step = 2; step <= 7; step++) {
             final int k = step;
             units.add(() -> unit(t, path, add -> step(k, t, add)));
@@ -83,26 +84,30 @@ public final class Detect {
         if (m.find()) add.add(r.name, "", m.start(), method, conf);
     }
 
-    /** 1. A library signature: every distinct version, not just the first match. */
     /** Version held in a minified variable: the nearest earlier ref = "x.y" (as jsinv_core.resolve_ref). */
-    static String resolveRef(String t, String ref, int before) {
+    static String resolveRef(String t, String ref, int before, String number) {
         if (ref == null || ref.isEmpty()) return "";
-        Matcher m = Pattern.compile("(?:^|[^\\w$.])" + Pattern.quote(ref) + "\\s*=\\s*[\"']([0-9]+\\.[0-9]+[\\w.\\-]*)[\"']")
+        Matcher m = Pattern.compile("(?:^|[^\\w$.])" + Pattern.quote(ref) + "\\s*=\\s*[\"'`](" + number + ")[\"'`]")
                 .matcher(t).region(0, before);
         String last = "";
         while (m.find()) last = m.group(1);
         return last;
     }
 
+    /** 1. A library signature: every distinct version, not just the first match. */
     private static void signature(Rules.Rule r, String t, Adder add) {
         {
             Set<String> seen = new HashSet<>();
             Matcher m = r.pattern.matcher(t);
             boolean named = r.pattern.pattern().contains("(?<v>");
+            boolean hasRef = r.pattern.pattern().contains("(?<ref>");
+            // three.js releases are bare numbers
+            String number = r.name.equals("three.js") ? "[0-9]{2,3}" : "[0-9]+\\.[0-9]+[\\w.\\-]*";
             while (m.find()) {
                 String ver;
                 if (named) {
-                    ver = m.group("v") != null ? m.group("v") : resolveRef(t, m.group("ref"), m.start());
+                    ver = m.group("v") != null ? m.group("v")
+                            : hasRef ? resolveRef(t, m.group("ref"), m.start(), number) : "";
                     if (ver.isEmpty()) continue;
                 } else {
                     List<String> groups = new ArrayList<>();
@@ -135,6 +140,9 @@ public final class Detect {
         // 2. embedded package.json fragments, both key orders
         for (Matcher m = Core.m("RE_PKG_JSON", t); m.find(); ) add.add(m.group(1), m.group(2), m.start(), "package.json", "high");
         for (Matcher m = Core.m("RE_PKG_JSON_REV", t); m.find(); ) add.add(m.group(2), m.group(1), m.start(), "package.json", "high");
+        for (String re : new String[]{"RE_PKG_PAIR", "RE_PKG_SHARE"}) {
+            for (Matcher m = Core.m(re, t); m.find(); ) add.add(m.group(1), m.group(2), m.start(), "package.json", "high");
+        }
     }
 
     private static void registry(String t, Adder add) {
@@ -150,6 +158,8 @@ public final class Detect {
             String name = m.group(1);
             if (Rules.GENERIC_NAME_BLOCKLIST.contains(name.toLowerCase())) continue;
             if (name.equals(name.toUpperCase()) && name.length() > 12) continue;
+            // Bootstrap 3 versions each of its parts (Affix.VERSION, Alert.VERSION); 'bs.affix' marks them
+            if (t.contains("bs." + name.toLowerCase())) name = "Bootstrap";
             add.add(name, m.group(2), m.start(), "global-version", "high");
         }
     }
@@ -158,7 +168,12 @@ public final class Detect {
         // 5. license banners, "Name v1.2.3"
         for (Matcher m = Core.m("RE_BANNER", t); m.find(); ) {
             String name = trimEdges(m.group(1));
-            if (name.length() >= 2 && !Rules.GENERIC_NAME_BLOCKLIST.contains(firstWord(name))
+            boolean generic = Rules.GENERIC_NAME_BLOCKLIST.contains(firstWord(name));
+            if (name.equalsIgnoreCase("react")) {
+                Matcher f = Core.m("RE_BANNER_FILE", t.substring(m.end(), Math.min(t.length(), m.end() + 80)));
+                if (f.find()) name = f.group(1);
+            }
+            if (name.length() >= 2 && !generic
                     && STARTS_ALPHA.matcher(name).find()) {
                 add.add(name, m.group(2), m.start(), "banner", "medium");
             }
@@ -205,6 +220,10 @@ public final class Detect {
         String ev = url.length() > 160 ? url.substring(0, 160) : url;
         Matcher m = Core.m("RE_CDNJS", url);
         if (m.find()) out.add(new Finding(m.group(1), m.group(2), url, 1, 1, ev, "cdn-path", "high"));
+        else {
+            m = Core.m("RE_DIR_VER", url);
+            if (m.find()) out.add(new Finding(m.group(1), m.group(2), url, 1, 1, ev, "cdn-path", "medium"));
+        }
         m = Core.m("RE_FILENAME_VER", url);
         if (m.find()) out.add(new Finding(m.group(1), m.group(2), url, 1, 1, ev, "filename", "medium"));
         m = Core.m("RE_QS_VER", url);

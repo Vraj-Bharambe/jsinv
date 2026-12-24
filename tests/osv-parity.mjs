@@ -40,6 +40,13 @@ const RECORDS = [
     database_specific: { severity: "CRITICAL" },
     affected: [npm("jquery", range({ introduced: "0" }, { fixed: "1.9.0" })),
                npm("jquery", range({ introduced: "1.6.0" }, { fixed: "2.0.0" }))] },
+  { id: "MAL-2024-1", summary: "Malicious code in esri (npm)",
+    affected: [npm("esri", range({ introduced: "0" }))] },
+  { id: "GHSA-gone", summary: "withdrawn", withdrawn: "2024-01-01T00:00:00Z",
+    affected: [npm("axios", range({ introduced: "0" }))] },
+  // two vulnerable spans in one range; the gap between them is safe
+  { id: "GHSA-gap", summary: "two spans", database_specific: { severity: "HIGH" },
+    affected: [npm("bootstrap", range({ introduced: "2.0.0" }, { fixed: "3.4.1" }, { introduced: "4.0.0" }, { fixed: "4.3.1" }))] },
 ];
 const QUERIES = [
   ["lodash", "4.17.20"], ["lodash", "4.17.21"], ["lodash", "3.0.0"],
@@ -48,6 +55,7 @@ const QUERIES = [
   ["moment", "2.29.1"], ["Moment.js", "2.29.1"], ["moment", "2.29.2"], ["moment", "1.9.0"],
   ["DOMPurify", "2.0.0"], ["DOMPurify", "2.0.2"], ["unknown", "1.0.0"],
   ["moment", "2.29.10"], ["moment", "2.29.9"], ["jQuery", "3.5"],
+  ["esri", "4.0"], ["axios", "0.21.0"], ["Bootstrap", "3.3.7"], ["Bootstrap", "3.4.1"], ["Bootstrap", "4.1.0"],
 ];
 
 const compacted = RECORDS.map((r) => OsvDB.compact(r));
@@ -107,6 +115,8 @@ check("non-npm record ignored", compacted[3], null);
 check("one finding per record", jsOut.found[5].map((x) => x.id).sort(), ["GHSA-jquery", "GHSA-twice"]);
 check("last_affected 2.29.9 does not cover 2.29.10", pyOut.found[16].map((x) => x.id), []);
 check("last_affected 2.29.9 covers 2.29.9", pyOut.found[17].map((x) => x.id), ["GHSA-last"]);
+check("malware records and withdrawn advisories flag nothing", [pyOut.found[19], pyOut.found[20]], [[], []]);
+check("each span has its own fix; the gap is safe", pyOut.found.slice(21).map((f) => f.map((x) => x.below)), [["3.4.1"], [], ["4.3.1"]]);
 check("jQuery 3.5 counts as fixed by 3.5.0", pyOut.found[18].map((x) => x.id), []);
 
 console.log(`${passed} passed, ${failed} failed`);

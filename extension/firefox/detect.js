@@ -20,7 +20,7 @@ import {
 export const DEFAULT_SCAN_LIMIT = 4_000_000;
 // Ceiling on distinct versions reported per signature. Two or three copies of one
 // library in a bundle is normal; a dozen means a runaway pattern, not a finding.
-const MAX_SIG_VERSIONS = 12;
+export const MAX_SIG_VERSIONS = 12;
 
 // ---------------------------------------------------------------- compiled tables
 // Compiled once at module load. Signatures carry /g because every distinct
@@ -40,6 +40,8 @@ function rx(name, extraFlags = "") {
 const G = {
   PKG_JSON: rx("RE_PKG_JSON", "g"),
   PKG_JSON_REV: rx("RE_PKG_JSON_REV", "g"),
+  PKG_PAIR: rx("RE_PKG_PAIR", "g"),
+  PKG_SHARE: rx("RE_PKG_SHARE", "g"),
   BANNER: rx("RE_BANNER", "g"),
   BANNER_BARE: rx("RE_BANNER_BARE", "g"),
   REGISTRY: rx("RE_REGISTRY", "g"),
@@ -55,6 +57,8 @@ const G = {
 };
 const S = {
   CDNJS: rx("RE_CDNJS"),
+  DIR_VER: rx("RE_DIR_VER"),
+  BANNER_FILE: rx("RE_BANNER_FILE"),
   FILENAME_VER: rx("RE_FILENAME_VER"),
   QS_VER: rx("RE_QS_VER"),
   SOURCEMAP: rx("RE_SOURCEMAP"),
@@ -63,10 +67,10 @@ const S = {
 
 /** Version held in a minified variable: the nearest earlier `ref = "x.y"`.
  *  shortcut: nearest assignment, not scope-aware (same as jsinv_core.resolve_ref). */
-function resolveRef(text, ref, before) {
+function resolveRef(text, ref, before, number = "[0-9]+\\.[0-9]+[\\w.\\-]*") {
   if (!ref) return "";
   const esc = ref.replace(/\$/g, "\\$");
-  const re = new RegExp(`(?:^|[^\\w$.])${esc}\\s*=\\s*["']([0-9]+\\.[0-9]+[\\w.\\-]*)["']`, "g");
+  const re = new RegExp(`(?:^|[^\\w$.])${esc}\\s*=\\s*["'\`](${number})["'\`]`, "g");
   let last = "";
   for (const m of allMatches(re, text.slice(0, before))) last = m[1];
   return last;
@@ -118,8 +122,12 @@ export function cleanVersion(v) {
 
 /** Version comparison matching the core's ver_key(): text parts before numbers and before a missing part. */
 export function verKey(v) {
-  return String(v || "").split(/[.\-+_]/).filter(Boolean).map((p) =>
-    /^\d+$/.test(p) ? [0, BigInt(p), ""] : [-1, 0n, p.toLowerCase()]);   // BigInt: as exact as Python's int; text below 0: 3.0.0-rc1 < 3.0.0
+  v = String(v || "").split("+")[0];   // "+..." is build metadata, not order: 1.8.3+sha.5 == 1.8.3
+  const dash = v.indexOf("-"), base = v.slice(0, Math.max(dash, 0));
+  // a number right after the first dash is a pre-release too: 1.8.3-1 < 1.8.3
+  const preAt = /^[\d.]*\d[\d.]*$/.test(base) ? base.split(".").filter(Boolean).length : -1;
+  return v.split(/[.\-_]/).filter(Boolean).map((p, i) =>
+    /^\d+$/.test(p) ? [i === preAt ? -2 : 0, BigInt(p), ""] : [-1, 0n, p.toLowerCase()]);   // BigInt: as exact as Python's int; text below 0: 3.0.0-rc1 < 3.0.0
 }
 
 /** -1, 0 or 1; a missing part counts as zero (2.0 == 2.0.0), as core.ver_cmp. */
@@ -257,9 +265,21 @@ export function makeVuln(severity, cve, summary, opts = {}) {
 }
 
 // ---------------------------------------------------------------- findings
-function finding(component, version, file, line, col, evidence, method, confidence) {
+/** Canonical name and version, for the libraries whose name or number needs both. Twin of core settle(). */
+function settle(component, version) {
+  let name = canon(component);
+  if (name === "Angular" && (/^[01]\./.test(version) || (!version && (component || "").trim() === "angular"))) {
+    name = "AngularJS";
+  }
+  if (name === "three.js" && /^[0-9]{2,3}(?:dev)?$/.test(version)) version = `0.${version.replace(/\D/g, "")}.0`;
+  if (name === "React DOM") version = version.replace(/-next-[0-9a-f]+-[0-9]+$/, "");
+  return [name, version];
+}
+
+export function finding(component, version, file, line, col, evidence, method, confidence) {
+  const [name, ver] = settle(component, cleanVersion(version));
   return {
-    component: canon(component), version: cleanVersion(version),
+    component: name, version: ver,
     file, line, col, evidence, method, confidence, vulns: [],
   };
 }
@@ -285,7 +305,8 @@ export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_L
     for (const m of allMatches(re, text)) {
       let ver;
       if (m.groups && "v" in m.groups) {
-        ver = m.groups.v || resolveRef(text, m.groups.ref, m.index);
+        ver = m.groups.v || (name === "three.js"
+          ? resolveRef(text, m.groups.ref, m.index, "[0-9]{2,3}") : resolveRef(text, m.groups.ref, m.index));
         if (!ver) continue;
       } else {
         const groups = m.slice(1).filter(Boolean);
@@ -302,6 +323,10 @@ export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_L
   for (const m of allMatches(G.PKG_JSON, text)) add(m[1], m[2], m.index, "package.json", "high");
   for (const m of allMatches(G.PKG_JSON_REV, text)) add(m[2], m[1], m.index, "package.json", "high");
 
+  for (const re of [G.PKG_PAIR, G.PKG_SHARE]) {
+    for (const m of allMatches(re, text)) add(m[1], m[2], m.index, "package.json", "high");
+  }
+
   // 3. runtime version registries (Lit and anything using the same idiom)
   for (const m of allMatches(G.REGISTRY, text)) {
     add(registryName(m[1]), m[2], m.index, "global-registry", "high");
@@ -312,13 +337,18 @@ export function detect(text, path, { presence = true, scanLimit = DEFAULT_SCAN_L
     const name = m[1];
     if (GENERIC_NAME_BLOCKLIST.has(name.toLowerCase())) continue;
     if (name === name.toUpperCase() && name.length > 12) continue;
-    add(name, m[2], m.index, "global-version", "high");
+    // Bootstrap 3 versions each of its parts (Affix.VERSION, Alert.VERSION); 'bs.affix' marks them
+    add(text.includes("bs." + name.toLowerCase()) ? "Bootstrap" : name, m[2], m.index, "global-version", "high");
   }
 
   // 5. license banners, "Name v1.2.3"
   for (const m of allMatches(G.BANNER, text)) {
-    const name = m[1].replace(/^[\s\-*/:]+|[\s\-*/:]+$/g, "");
+    let name = m[1].replace(/^[\s\-*/:]+|[\s\-*/:]+$/g, "");
     const first = (name.split(/\s+/)[0] || "").toLowerCase();
+    if (name.toLowerCase() === "react") {
+      const end = m.index + m[0].length, f = S.BANNER_FILE.exec(text.slice(end, end + 80));
+      if (f) name = f[1];
+    }
     if (name.length >= 2 && !GENERIC_NAME_BLOCKLIST.has(first) && /^[A-Za-z]/.test(name)) {
       add(name, m[2], m.index, "banner", "medium");
     }
@@ -371,6 +401,10 @@ export function detectPath(url) {
 
   let m = S.CDNJS.exec(url);
   if (m) push(m[1], m[2], url.slice(0, 160), "cdn-path", "high");
+  else {
+    m = S.DIR_VER.exec(url);
+    if (m) push(m[1], m[2], url.slice(0, 160), "cdn-path", "medium");
+  }
   m = S.FILENAME_VER.exec(url);
   if (m) push(m[1], m[2], url.slice(0, 160), "filename", "medium");
   m = S.QS_VER.exec(url);

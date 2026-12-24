@@ -76,10 +76,12 @@ def log(msg):
 
 
 # --------------------------------------------------------------------------- discovery
-RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+# Quotes are optional in HTML, and minifiers drop them: <script src=/app.js>.
+_ATTR = r'\s*=\s*(?:(["\'])(.*?)\1|([^\s"\'>]+))'
+RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc' + _ATTR, re.I | re.S)
 RE_SCRIPT_BLOCK = re.compile(r'<script\b([^>]*)>(.*?)</script\s*>', re.I | re.S)
-RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref\s*=\s*(["\'])(.*?)\1', re.I | re.S)
-RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref\s*=\s*(["\'])(.*?)\1', re.I | re.S)
+RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref' + _ATTR, re.I | re.S)
+RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref' + _ATTR, re.I | re.S)
 RE_ES_IMPORT = re.compile(r'\bimport\s+(?:[\w*{}$,\s]+?\s+from\s+)?["\']([^"\']{1,400})["\']')
 RE_EXPORT_FROM = re.compile(r'\bexport\s+(?:\*|\{[^}]{0,400}\})\s*(?:as\s+[\w$]+\s+)?from\s+["\']([^"\']{1,400})["\']')
 RE_DYN_IMPORT = re.compile(r'\bimport\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
@@ -136,13 +138,9 @@ def extract_links(body, kind, crawl_pages=True):
         except ValueError:
             pass
     if kind == "html":
-        for m in RE_SCRIPT_SRC.finditer(body):
-            links.add(m.group(2))
-        for m in RE_LINK_HREF.finditer(body):
-            links.add(m.group(2))
-        if crawl_pages:
-            for m in RE_A_HREF.finditer(body):
-                links.add(m.group(2))
+        for rx in (RE_SCRIPT_SRC, RE_LINK_HREF) + ((RE_A_HREF,) if crawl_pages else ()):
+            for m in rx.finditer(body):
+                links.add(m.group(2) or m.group(3) or "")
     if kind in ("js", "html", "json", "map"):
         for rx in (RE_ES_IMPORT, RE_EXPORT_FROM, RE_DYN_IMPORT, RE_REQUIRE,
                    RE_IMPORTSCRIPTS, RE_WORKER):

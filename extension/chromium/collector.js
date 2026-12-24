@@ -21,7 +21,7 @@
   window.__jsinvCollectorLoaded = true;
 
   const ALIAS = { Hammer: "Hammer.js", Slick: "Slick Carousel", moment: "Moment.js" };
-  const isVer = (v) => /^\d+(\.\d+){0,3}([-+][\w.]+)?$/.test(String(v == null ? "" : v));
+  const isVer = (v) => /^\d+(\.\d+){0,3}([-+][\w.+-]+)?$/.test(String(v == null ? "" : v));
   const str = (v) => (typeof v === "string" || typeof v === "number") ? String(v) : "";
 
   // retire.js's "func" extractors, read as data and never executed: a property
@@ -69,17 +69,33 @@
     };
 
     // ---- 1. known globals: the exact reads Wappalyzer performs ----------
+    // Underscore and Lodash both live at window._ and both set VERSION. Underscore never
+    // passed 1.x and never had forIn, which every full Lodash build has.
+    // shortcut: Lodash 0.x/1.x "underscore" builds read as Underscore; tell them apart if one turns up.
+    const isUnderscore = () => !window._.forIn && /^[01]\./.test(window._.VERSION);
+    // Preact's compat build stands in for React and reports the React version it imitates.
+    // React itself lost these DOM methods in 0.14.
+    const isCompat = () => window.React.unmountComponentAtNode && !/^0\./.test(window.React.version);
+    // Bootstrap 3 and 4 are jQuery plugins, and a custom build may hold only one of them.
+    const bsParts = ["tooltip", "alert", "modal", "dropdown", "collapse", "carousel", "button", "tab",
+      "popover", "scrollspy", "affix"];
+    const bootstrapVersion = () => {
+      const b = window.bootstrap, fn = (window.jQuery && window.jQuery.fn) || {};
+      for (const p of b ? Object.keys(b) : []) if (b[p] && b[p].VERSION) return b[p].VERSION;
+      for (const p of bsParts) if (fn[p] && fn[p].Constructor && fn[p].Constructor.VERSION) return fn[p].Constructor.VERSION;
+      return "";
+    };
     const probes = [
       ["jQuery", () => window.jQuery && window.jQuery.fn && window.jQuery.fn.jquery],
       ["jQuery UI", () => window.jQuery && window.jQuery.ui && window.jQuery.ui.version],
       ["jQuery Migrate", () => window.jQuery && window.jQuery.migrateVersion],
       ["AngularJS", () => window.angular && window.angular.version && window.angular.version.full],
       ["Vue.js", () => (window.Vue && window.Vue.version) || (window.__VUE__ && "detected")],
-      ["React", () => window.React && window.React.version],
-      ["React DOM", () => window.ReactDOM && window.ReactDOM.version],
+      ["React", () => window.React && !isCompat() && window.React.version],
+      ["React DOM", () => window.ReactDOM && window.ReactDOM !== window.React && window.ReactDOM.version],
       ["Preact", () => window.preact && window.preact.version],
-      ["Lodash", () => window._ && window._.VERSION],
-      ["Underscore.js", () => window._ && !window._.chain && window._.VERSION],
+      ["Lodash", () => window._ && !isUnderscore() && window._.VERSION, "window._.VERSION"],
+      ["Underscore.js", () => window._ && isUnderscore() && window._.VERSION, "window._.VERSION"],
       ["Moment.js", () => window.moment && window.moment.version],
       ["Axios", () => window.axios && window.axios.VERSION],
       ["D3.js", () => window.d3 && window.d3.version],
@@ -88,8 +104,9 @@
       ["Handlebars.js", () => window.Handlebars && window.Handlebars.VERSION],
       ["Knockout", () => window.ko && window.ko.version],
       ["Modernizr", () => window.Modernizr && window.Modernizr._version],
-      ["CKEditor", () => window.CKEDITOR && window.CKEDITOR.version],
-      ["CKEditor 5", () => window.CKEDITOR_VERSION],
+      // CKEditor 5 fills window.CKEDITOR too, and has its own probe
+      ["CKEditor", () => window.CKEDITOR && /^[0-4]\./.test(window.CKEDITOR.version) && window.CKEDITOR.version],
+      ["CKEditor 5", () => window.CKEDITOR_VERSION || (window.CKEDITOR && !/^[0-4]\./.test(window.CKEDITOR.version) && window.CKEDITOR.version)],
       ["TinyMCE", () => { const t = window.tinymce || window.tinyMCE; return t && t.majorVersion && (t.majorVersion + "." + t.minorVersion); }],
       ["pendo", () => window.pendo && typeof window.pendo.VERSION === "string" && window.pendo.VERSION.split("_")[0]],
       ["jPlayer", () => { const j = window.jQuery && window.jQuery.jPlayer; return j && j.prototype && j.prototype.version && j.prototype.version.script; }],
@@ -101,9 +118,7 @@
       ["three.js", () => window.THREE && window.THREE.REVISION],
       ["three.js", () => !window.THREE && /^\d+$/.test(String(window.__THREE__ || "")) && `0.${window.__THREE__}.0`],
       ["Swiper", () => window.Swiper && window.Swiper.version],
-      ["Bootstrap", () => (window.bootstrap && window.bootstrap.Tooltip && window.bootstrap.Tooltip.VERSION) ||
-        (window.jQuery && window.jQuery.fn && window.jQuery.fn.tooltip &&
-         window.jQuery.fn.tooltip.Constructor && window.jQuery.fn.tooltip.Constructor.VERSION)],
+      ["Bootstrap", bootstrapVersion],
       ["Quill", () => window.Quill && window.Quill.version],
       ["MathJax", () => window.MathJax && window.MathJax.version],
       ["Alpine.js", () => window.Alpine && window.Alpine.version],
@@ -126,16 +141,28 @@
       ["Video.js", () => window.videojs && window.videojs.VERSION],
       ["PDF.js", () => window.pdfjsLib && window.pdfjsLib.version],
       ["Next.js", () => window.__NEXT_DATA__ &&
-        (window.__NEXT_DATA__.buildId ? "buildId " + window.__NEXT_DATA__.buildId : "detected")],
+        !(window.next && window.next.version) && (window.__NEXT_DATA__.buildId ? "buildId " + window.__NEXT_DATA__.buildId : "detected")],
       ["Nuxt", () => window.__NUXT__ && "detected"],
       ["Stencil", () => window.__stencil_getAssetPath && "detected"],
       ["Stimulus", () => window.Stimulus && "detected"],
       ["Turbo", () => window.Turbo && "detected"],
+      ["Preact", () => window.React && isCompat() && "detected", "window.React (Preact compat)"],
+      ["core-js", () => { const s = window["__core-js_shared__"]; const v = s && s.versions; return v && v.length && v[v.length - 1].version; }, "window.__core-js_shared__"],
+      ["Next.js", () => window.next && window.next.version, "window.next.version"],
+      ["jQuery Mobile", () => window.jQuery && window.jQuery.mobile && window.jQuery.mobile.version],
+      ["jQuery Validate", () => window.jQuery && window.jQuery.validator && window.jQuery.validator.methods && "detected"],
+      ["Slick Carousel", () => window.jQuery && window.jQuery.fn && window.jQuery.fn.slick && "detected"],
+      ["Popper.js", () => typeof window.Popper === "function" && "detected"],
+      ["@popperjs/core", () => window.Popper && window.Popper.createPopper && "detected"],
+      ["jspdf", () => window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.version],
+      ["Materialize", () => window.M && window.M.toast && window.M.version],
+      ["Chart.js", () => window.Chart && !window.Chart.version && window.Chart.defaults && "detected"],
+      ["Socket.IO client", () => typeof window.io === "function" && !window.io.version && window.io.Manager && "detected"],
     ];
-    for (const [name, fn] of probes) {
+    for (const [name, fn, source] of probes) {
       try {
         const v = str(fn());
-        if (v) add(name, isVer(v) ? v : "", "window." + name);
+        if (v) add(name, isVer(v) ? v : "", source || "window." + name);
       } catch { /* a throwing getter must not stop the sweep */ }
     }
 
@@ -181,28 +208,39 @@
       } catch { return false; }
     };
     const isDotted = (v) => /^\d+\.\d+/.test(String(v == null ? "" : v));
-    // A version a named probe already reported is that library (window._ is Lodash),
-    // not a second component called "_".
-    const named = new Set(out.components.map((c) => c.version));
+    // Not a second component: the page's own window (a plain "var VERSION" lands there), an object a
+    // probe above already named (window._ is Lodash or Underscore), and further names for one object
+    // (Swal, swal, SweetAlert), of which the longest says most.
+    const probed = new Set();
+    for (const [key] of String([...probes.map((p) => p[1]), ...retireFuncs]).matchAll(/[A-Za-z_$][\w$]*/g)) {
+      try { if (window[key]) probed.add(window[key]); } catch { /* a throwing getter */ }
+    }
+    const reported = new Set(out.components.map((c) => c.version));
+    const best = new Map();
     try {
+      const own = [window, window.top, window.parent];
       for (const k of Object.getOwnPropertyNames(window)) {
-        if (/^(webkit|moz|on|chrome)/i.test(k)) continue;
+        if (/^(webkit|moz|on|chrome)/i.test(k) || k === "default" || k === "exports") continue;
         // DOM and Web API surface: Element, HTMLDivElement, WebGLRenderingContext, ...
         if (/(Element|Event|Context|Observer|Error|Array|Buffer|Stream|Worker|Request|Response|Node|Document|Window|Promise|Proxy|Reflect|Intl|Atomics)$/.test(k)) continue;
         let o;
         try { o = window[k]; } catch { continue; }
         if (!o || (typeof o !== "object" && typeof o !== "function")) continue;
-        if (isNative(o)) continue;
+        if (own.includes(o) || isNative(o)) continue;
         for (const prop of ["version", "VERSION", "Version", "SDK_VERSION", "REVISION", "_version"]) {
           let v;
           try { v = o[prop]; } catch { continue; }
           if (isVer(v) && isDotted(v)) {
-            if (!named.has(String(v))) add(k, String(v), `window.${k}.${prop}`);
+            const cur = best.get(o);
+            if (!(probed.has(o) && (reported.has(String(v)) || o === window.React)) && (!cur || k.length > cur[0].length)) {
+              best.set(o, [k, String(v), `window.${k}.${prop}`]);
+            }
             break;
           }
         }
       }
     } catch { /* ignore */ }
+    for (const row of best.values()) add(...row);
 
     // ---- 4. DOM-level markers ------------------------------------------
     try {
@@ -223,6 +261,10 @@
       const tags = new Set();
       for (const el of document.querySelectorAll("*")) {
         if (el.tagName.includes("-")) tags.add(el.tagName.toLowerCase());
+        // A bundled Vue app has no window.Vue, but its root element keeps the app.
+        const app = el.__vue_app__, vm = el.__vue__;
+        const vue = app ? app.version : vm && vm.$options && vm.$options._base && vm.$options._base.version;
+        if (isVer(vue)) add("Vue.js", vue, app ? "root element __vue_app__" : "root element __vue__");
       }
       out.customElements = [...tags].slice(0, 200);
       if (tags.size) out.notes.push(`${tags.size} custom elements present (web components in use)`);

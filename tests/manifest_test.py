@@ -19,6 +19,12 @@ links = jsinv.extract_links(cra, "json")
 if links:
     bad.append((set(), links))
 cases.append(None)
+# HTML minifiers drop the quotes around src and href
+page = ('<script defer src=/a.js></script><script src="/b.js"></script><link rel=stylesheet href=/c.css>'
+        "<script src = '/d.js'></script>")
+if jsinv.extract_links(page, "html") != {"/a.js", "/b.js", "/c.css", "/d.js"}:
+    bad.append(({"/a.js", "/b.js", "/c.css", "/d.js"}, jsinv.extract_links(page, "html")))
+cases.append(None)
 for want, got in bad:
     print("FAIL got %s want %s" % (sorted(got), sorted(want)))
 print("%d passed, %d failed" % (len(cases) - len(bad), len(bad)))
