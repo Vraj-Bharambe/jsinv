@@ -114,6 +114,7 @@ const SBOM_ROWS = [
   sbomRow("@scope/pkg", "1.0.0+build.5", ["pkg@version"]),
   sbomRow("left-pad", "1.3.0", ["cdn-pkg@ver"]),
   sbomRow("left-pad", "", ["map:node_modules"], [], [{ file: "app.js.map", line: 0, col: 0, evidence: "", method: "map:node_modules" }]),
+  sbomRow("xlsx", "0.18.5", ["signature"]),
   sbomRow("WordPress", "6.4.2", ["meta-generator"]),           // not an npm package: no purl
   sbomRow("some-banner", "2.0", ["banner"]),                   // a guess: no purl
   sbomRow("constructor", "1.0", ["banner"]),                   // an Object.prototype key is not a known name
@@ -121,7 +122,7 @@ const SBOM_ROWS = [
   sbomRow("asset:main.js", "5.8", ["?ver="]),
 ];
 const SBOM_PURLS = ["pkg:npm/jquery@1.12.4", "pkg:npm/%40angular/core@15.2.9", "pkg:npm/%40scope/pkg@1.0.0%2Bbuild.5",
-  "pkg:npm/left-pad@1.3.0", "pkg:npm/left-pad", null, null, null, null, null];
+  "pkg:npm/left-pad@1.3.0", "pkg:npm/left-pad", "pkg:npm/xlsx@0.18.5", null, null, null, null, null];
 /** Key order and the two values that differ on every run do not count. */
 const sbomKey = (bom) => {
   const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object"
