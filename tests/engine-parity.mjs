@@ -55,10 +55,12 @@ cases.push({ mode: "text", path: "https://t.example/lodash.js", input: "var VERS
 const versionPairs = [["1", "1.0"], ["2.0", "2.0.0"], ["2.29.10", "2.29.9"], ["1.0.0-beta", "1.0.0"],
   ["1.0.0-beta.2", "1.0.0-beta.10"], ["10.0", "9.9.9"], ["1.2.3", "1.2.3"], ["4.17.21", "4.17.4"],
   ["1.0.0-rc1", "1.0.0-RC1"], ["2", "10"], ["1.0a", "1.0"], ["", "0"], ["3.5.0", "3.5"],
-  ["99999999999999999999.1", "99999999999999999998.9"], ["3.0.0-rc1", "3.0.0"]];
+  ["99999999999999999999.1", "99999999999999999998.9"], ["3.0.0-rc1", "3.0.0"],
+  ["1.8.3-1", "1.8.3"], ["1.8.3+sha.5", "1.8.3"]];
 // Agreement is not correctness: a pre-release sorts before its release, or an
 // advisory "fixed in 3.0.0" misses a site on 3.0.0-rc1.
-const expectedCmp = { "1.0.0-beta|1.0.0": -1, "3.0.0-rc1|3.0.0": -1, "1.0.0-beta.2|1.0.0-beta.10": -1, "2.0|2.0.0": 0 };
+const expectedCmp = { "1.0.0-beta|1.0.0": -1, "3.0.0-rc1|3.0.0": -1, "1.0.0-beta.2|1.0.0-beta.10": -1, "2.0|2.0.0": 0,
+  "1.8.3-1|1.8.3": -1, "1.8.3+sha.5|1.8.3": 0 };
 const unsafeUrls = ["https://t.example/logout", "https://t.example/users/sign_out.json",
   "https://t.example/api/item/5/delete.json", "https://t.example/data/config.json",
   "https://t.example/js/delete.js", "https://logout.example/app.js", "https://t.example/x?action=logout",
@@ -83,14 +85,20 @@ const RETIRE_DB = {
     filecontent: [" \\* easyXDM\n \\* http://easyxdm.net/(?:\r|\n|.)+version:\"(§§version§§)\""] } },
   "jquery-deparam": { vulnerabilities: [vuln("0.5.4", "CVE-TEST-DEPARAM")], extractors: {
     hashes: { "2a335785187cb7ddddcc55b6262b3b9929897609": "0.5.3" } } },
+  // one extractor, several copies; a vendor build is excluded; the name OSV uses is npmname
+  twolib: { npmname: "two-lib-npm", vulnerabilities: [{ ...vuln("1.5.0", "CVE-TEST-TWO"), excludes: ["1.2.0-aem"] }], extractors: {
+    filecontent: ["/\\*! TwoLib v(§§version§§)\n"], filename: ["twolib-(§§version§§)(.min)?\\.js"] } },
 };
 const retireScans = [["https://t.example/a.js", "x;dojo.version={major:1,minor:4,patch:1,flag:''}"],
   ["https://t.example/b.js", "deparam fixture \u00e9"], ["https://t.example/c.js", "nothing here"],
-  ["https://t.example/d.js", " * easyXDM\n * http://easyxdm.net/\n" + "var a = 1;\n".repeat(30000) + 'version:"2.4.19"']];
+  ["https://t.example/d.js", " * easyXDM\n * http://easyxdm.net/\n" + "var a = 1;\n".repeat(30000) + 'version:"2.4.19"'],
+  ["https://t.example/e.js", "/*! TwoLib v1.0.0\r\n */ x;\n/*! TwoLib v2.0.0\n */"],
+  ["https://t.example/twolib-1.0.0.min.js", "y"], ["https://t.example/nottwolib-1.0.0.js.map", "y"],
+  ["https://t.example/twolib-0123456789abcdef0123.js", "y"]];
 const scanKey = (f) => [String(f.component).toLowerCase(), f.version, f.method];
 const retireQueries = [["Prototype.js", "1.7.3"], ["Alpine.js", "2.8.0"], ["Next.js", "13.0.0"],
   ["three.js", "0.120.0"], ["jQuery UI", "1.12.1"], ["Angular", "1.5.0"], ["AngularJS", "1.5.0"],
-  ["Prototype.js", "1.7.4"], ["TinyMCE", "4.0.20"]];
+  ["Prototype.js", "1.7.4"], ["two-lib-npm", "1.2.0"], ["twolib", "1.2.0-aem"], ["TinyMCE", "4.0.20"]];
 
 // The SBOM: same rows in, same document out. Rows as rows_to_json/getInventory give them.
 const sbomVuln = (o) => ({ severity: "", cve: "", summary: "", below: "", info: "", source: "", id: "", ...o });
@@ -232,6 +240,9 @@ check("filecontentreplace builds 1.4.1 from three groups", same(pyOut.scans[0], 
 check("an advisory with no CVE or GHSA is named by its retire.js number or issue", same(pyOut.retire.at(-1), ["retire.js #61", "issue #1633"]), `  got ${JSON.stringify(pyOut.retire.at(-1))}`);
 check("a 300 KB easyXDM file is found (Java used to overflow)", same(pyOut.scans[3], [["easyxdm", "2.4.19", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[3])}`);
 check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-deparam", "0.5.3", "retire:hash"]]), `  got ${JSON.stringify(pyOut.scans[1])}`);
+check("both copies in one file, Windows line ends too", same(pyOut.scans[4].map((x) => x[1]), ["1.0.0", "2.0.0"]), `  got ${JSON.stringify(pyOut.scans[4])}`);
+check("a file name must match whole, and a hash is no version", same(pyOut.scans.slice(5).map((x) => x.length), [1, 0, 0]), `  got ${JSON.stringify(pyOut.scans.slice(5))}`);
+check("npmname finds the entry; an excluded build is not flagged", same(pyOut.retire.slice(8, 10), [["CVE-TEST-TWO"], []]), `  got ${JSON.stringify(pyOut.retire.slice(8, 10))}`);
 check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);
 check("SBOM: js = python", sbomKey(js.sbom) === sbomKey(pyOut.sbom), `  py ${sbomKey(pyOut.sbom)}\n  js ${sbomKey(js.sbom)}`);
 if (java) check("SBOM: java = python", sbomKey(java.sbom) === sbomKey(pyOut.sbom), `  py   ${sbomKey(pyOut.sbom)}\n  java ${sbomKey(java.sbom)}`);

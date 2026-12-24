@@ -64,7 +64,23 @@ original modified source and for with from under author build compiled generated
 portions adapted derived contributors updated date built part powered using copyright(c)
 redistribution permission software provided warranty rights reserved inc llc ltd foundation
 since as prior only in available safari chrome firefox opera edge ie msie node
+requires require required assuming starting at extracted when until before after compatible
+tested works needs like per uses using adds added removes removed deprecated changed fixed
+introduced supports see up in android ios webkit gecko es es3 es5 es6 es-5 ecmascript default
 """.split())
+
+# Start of a comment line or of a file's banner. "Datepicker for Bootstrap v1.10.0" and
+# "Responsive requires DataTables 1.10.10" name a product in mid-sentence; only a name
+# that opens the line is that product's own banner.
+_LINE = r'(?:/\*[*!]*|//!?|[\r\n][ \t]*\*?)\s*(?:@(?:license|preserve)\s+)?'
+# "React v16.11 and below", "jQuery UI 1.9+": the number is a condition, not this file's version.
+_FILE_VERSION = (r'(?![\w.\-]|\s*\+|\s+(?:and|or|only|has|is|does|will|removed|added|to|on|in|when)\b'
+                 r'|[ \t]+underscorejs\.org/LICENSE)')
+# A version literal ("v"), or the minified variable holding it ("ref", see resolve_ref).
+_LIT = r'["\'`](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\'`]'
+_VER = r'(?:' + _LIT + r'|(?P<ref>[A-Za-z_$][\w$]*)(?![\w$]|\s*[.(\[]))'
+# Next statement on the same exports object: ",e." or ";e."
+_NEXT = r'\s*[,;]\s*[\w$]{1,40}\.'
 
 # (component, regex with ONE version capture group). Matched case-insensitively.
 # Patterns are ordered loosely by specificity; the first match per signature wins.
@@ -73,7 +89,7 @@ SIGNATURES = [
     ("jQuery",              r'\bjQuery\.fn\.jquery\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("jQuery",              r'/\*!?\s*jQuery\s+v([0-9][\w.\-]*)'),
     ("jQuery",              r'\bjquery\s*:\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\']'),
-    ("jQuery UI",           r'jQuery UI\s*[-@]?\s*v?([0-9][\w.\-]*)'),
+    ("jQuery UI",           _LINE + r'jQuery UI\s*[-@]?\s*v?([0-9][\w.\-]*)' + _FILE_VERSION),
     ("jQuery UI",           r'\$\.ui\s*=\s*\{\s*version\s*:\s*["\']([0-9][\w.\-]*)'),
     ("jQuery Migrate",      r'jQuery Migrate\s*[-@]?\s*v?([0-9][\w.\-]*)'),
     ("jQuery Validate",     r'jQuery Validation Plugin\s*[-v]*\s*([0-9][\w.\-]*)'),
@@ -83,28 +99,121 @@ SIGNATURES = [
     # itself, as retire.js's AST queries do. Group "v" is the version; group "ref"
     # is a minified variable holding it, resolved to its nearest earlier
     # 'name="x.y.z"' (retire's "$$" resolution).
-    ("jQuery",              r'\.fn\s*=\s*[\w$]+\.prototype\s*=\s*\{\s*jquery\s*:\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("jQuery",              r'\.fn\s*=\s*[\w$]+\.prototype\s*=\s*\{\s*jquery\s*:\s*' + _VER),
     ("jQuery UI",           r'\.extend\(\s*[\w$]+\.ui\s*,\s*\{\s*version\s*:\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
-    ("jQuery UI",           r'[\w$]+\.ui\.version\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
-    ("jQuery UI",           r'[\w$]+\.ui\s*=\s*\{\s*version\s*:\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("jQuery UI",           r'\.ui\.version\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("jQuery UI",           r'\.ui\s*=\s*\{\s*version\s*:\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
     ("Ember.js",            r'["\']ember/version["\'][^{]{0,80}\{[^}]{0,40}?\.default\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']'),
     ("Dojo",                r'\.version\s*=\s*\{\s*major\s*:\s*([0-9]+)\s*,\s*minor\s*:\s*([0-9]+)\s*,\s*patch\s*:\s*([0-9]+)\s*,\s*flag\s*:'),
     ("Handlebars.js",       r'\b([\w$]+)\.HandlebarsEnvironment\s*=\s*[\w$]+\s*;[\s\S]{0,400}?\b\1\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
     ("DOMPurify",           r'\b([\w$]+)\.version\s*=\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']\s*[,;]\s*\1\.removed\s*='),
-    ("Axios",               r'\b([\w$]+)\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*,[\s\S]{0,200}?\b\1\.AxiosError\s*='),
+    ("Axios",               r'\b([\w$]+)\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*[,;][\s\S]{0,200}?\b\1\.AxiosError\s*='),
     ("Axios",               r'\baxios\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
     ("Lodash",              r'\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*[,;][\s\S]{0,200}?["\']bind["\',\s]+bindKey'),
     ("ua-parser-js",        r'\b([\w$]+)\.VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))\s*[,;]\s*\1\.BROWSER\s*='),
     ("highlight.js",        r'\.safeMode\s*=[\s\S]{0,300}?\.versionString\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
     ("zrender",             r'\b([\w$]+)\.showDebugDirtyRect\s*=[\s\S]{0,3000}?\b\1\.version\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
     ("CKEditor 5",          r'\.CKEDITOR_VERSION\s*=\s*(?:["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    # --- the same for more libraries: code only, no comments needed. Each anchor is the
+    # neighbouring public API name, which minifiers keep.
+    ("Axios",               r'\b([\w$]{1,40})\.VERSION\s*=\s*' + _VER + r'\s*[,;]\s*\1\.toFormData\s*='),
+    ("Axios",               r'\bexports\s*=\s*\{\s*version\s*:\s*["\'](?P<v>0\.2[0-9]\.[0-9]+)["\']\s*\}(?=[\s\S]{0,60000}?axios)'),
+    ("Backbone.js",         r'\.VERSION\s*=\s*' + _VER + _NEXT + r'\$\s*=\s*[\w$]+' + _NEXT + r'noConflict\s*='),
+    ("Marionette",          r'\.Marionette\s*=\s*\{\s*\}' + _NEXT + r'VERSION\s*=\s*' + _VER),
+    ("Marionette",          r'\.(?:FEATURES|Region)\s*=\s*[\w$]+' + _NEXT + r'VERSION\s*=\s*' + _VER + _NEXT + r'(?:DomApi|View)\s*='),
+    ("backbone.radio",      r'\.Radio\s*=\s*\{\s*\}' + _NEXT + r'VERSION\s*=\s*' + _VER),
+    ("Bootstrap",           r'\.VERSION\s*=\s*' + _VER + _NEXT + r'(?:TRANSITION_DURATION\s*=\s*150' + _NEXT + r')?prototype\.close\s*='),
+    ("Bootstrap",           r'["\'`.]bs\.alert["\'`][\s\S]{0,2500}?\bkey\s*:\s*["\']VERSION["\']\s*,\s*get\s*:\s*function\s*\(\)\s*\{\s*return\s*' + _VER),
+    ("Bootstrap",           r'\bstatic\s+get\s+VERSION\s*\(\)\s*\{\s*return\s*' + _VER + r'[\s\S]{0,250}?\bDATA_KEY\s*\(\)\s*\{\s*return\s*["\'`]bs\.'),
+    ("Chart.js",            r'\bstatic\s+version\s*=\s*' + _VER + r'\s*;\s*static\s+getChart\s*='),
+    ("Chart.js",            r'\bversion\s*:\s*\{\s*enumerable\s*:\s*[\w$!]+\s*,\s*value\s*:\s*' + _VER + r'\s*\}\s*,\s*getChart\s*:'),
+    ("core-js",             r'\.push\(\s*\{\s*version\s*:\s*' + _VER + r'\s*,\s*mode\s*:'),
+    ("core-js",             r'\bexports\s*=\s*\{\s*version\s*:\s*' + _LIT + r'\s*\}\s*[,;]\s*["\']?(?:typeof\s+[\w$]+\s*==\s*["\'])?number["\']'),
+    ("CKEditor",            r'\btimestamp\s*:\s*["\'][^"\']*["\']\s*,\s*version\s*:\s*["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)[^"\']*["\']\s*,\s*revision\s*:'),
+    ("CodeMirror",          r'\.fromTextArea\s*=[^;{}]{1,60}?[,;]\s*[\w$]{1,40}\.version\s*=\s*' + _VER),
+    ("D3.js",               r'\{\s*version\s*:\s*["\'](?P<v>3\.[0-9]+\.[0-9]+)["\']\s*\}\s*[,;]\s*(?:var\s+)?[\w$]+\s*=\s*\[\]\.slice'),
+    ("D3.js",               r'\.version\s*=\s*' + _VER + _NEXT + r'(?:bisect|voronoi|window)\s*='),
+    ("DataTables",          r'\.version\s*=\s*' + _VER + _NEXT + r'settings\s*=\s*\[\]'),
+    ("Dropzone",            r'\.version\s*=\s*' + _VER + _NEXT + r'options\s*=\s*\{\s*\}' + _NEXT + r'optionsForElement\s*='),
+    ("ECharts",             r'\.version\s*=\s*' + _VER + _NEXT + r'(?:zrUtil\s*=|dependencies\s*=\s*\{\s*zrender)'),
+    ("ECharts",             _LIT + r'\s*[,;]\s*(?:var\s+)?[\w$]+\s*=\s*\{\s*zrender\s*:'),
+    ("Element UI",          r'\{\s*version\s*:\s*' + _VER + r'\s*,\s*locale\s*:[^,]{1,40}\.use\s*,\s*i18n\s*:'),
+    ("Fabric.js",           r'\bfabric\s*=\s*fabric\s*\|\|\s*\{\s*version\s*:\s*' + _LIT),
+    ("Firebase",            r'["\'`]firebase["\'`]\s*,\s*(?:[\w$]+\s*=\s*)?' + _LIT),
+    ("Firebase",            r'\bSDK_VERSION\s*:\s*' + _VER + r'\s*,\s*INTERNAL\s*:'),
+    ("froala",              r'\bVERSION\s*:\s*' + _VER + r'\s*,\s*INSTANCES\s*:'),
+    ("FullCalendar",        r'\.version\s*=\s*' + _VER + _NEXT + r'internalApiVersion\s*='),
+    ("gsap",                r'\.version\s*=\s*[\w$]+\.version\s*=\s*[\w$]+\.version\s*=\s*' + _LIT),
+    ("Hammer.js",           r'\.VERSION\s*=\s*' + _VER + _NEXT + r'defaults\s*=\s*\{\s*domEvents\s*:'),
+    ("Handlebars.js",       r'\b([\w$]{1,40})\.VERSION\s*=\s*' + _VER + r'\s*[,;](?:\s*(?:var|let|const)\s+[\w$]+\s*=\s*[0-9]+\s*;)?\s*\1\.COMPILER_REVISION\s*='),
+    ("Highcharts",          r'\.product\s*=\s*["\']Highcharts["\']' + _NEXT + r'version\s*=\s*' + _VER),
+    ("hls.js",              r'\bkey\s*:\s*["\']version["\']\s*,\s*get\s*:\s*function\s*\(\)\s*\{\s*return\s*' + _VER + r'\s*;?\s*\}\s*\}\s*,\s*\{\s*key\s*:\s*["\']Events["\']'),
+    ("htmx",                r'\bversion\s*:\s*' + _VER + r'\s*\}\s*[,;]\s*(?:var\s+)?[\w$]+\s*=\s*\{\s*addTriggerHandler\s*:'),
+    ("htmx",                r'\bparseInterval\s*:[^,{}]{1,40},\s*_\s*:[^,{}]{1,40},\s*version\s*:\s*' + _VER),
+    ("immutable",           r'\{\s*version\s*:\s*' + _VER + r'\s*,\s*Collection\s*:'),
+    ("jQuery Migrate",      r'\.migrateVersion\s*=\s*' + _VER),
+    ("jQuery Mobile",       r'\.extend\(\s*[\w$]+\.mobile\s*,\s*\{\s*version\s*:\s*' + _LIT),
+    ("jspdf",               r'\.API\s*=\s*\{\s*events\s*:\s*\[\]\s*\}' + _NEXT + r'version\s*=\s*' + _VER),
+    ("jstree",              r'\.jstree\s*=\s*\{\s*version\s*:\s*' + _VER),
+    ("jszip",               r'\.version\s*=\s*' + _VER + _NEXT + r'loadAsync\s*='),
+    ("katex",               r'\bversion\s*:\s*' + _VER + r'\s*,\s*render\s*:\s*[\w$]+\s*,\s*renderToString\s*:'),
+    ("Leaflet",             r'\.version\s*=\s*' + _VER + _NEXT + r'(?:videoOverlay\s*=|Control\s*=\s*[\w$]+' + _NEXT + r'control\s*=)'),
+    ("Lodash",              r'\.VERSION\s*=\s*' + _VER + _NEXT + r'prototype\.(?:chain|toString)\s*='),
+    ("luxon",               r'\.VERSION\s*=\s*' + _VER + _NEXT + r'Zone\s*='),
+    ("mapbox-gl",           r'\bsdkIdentifier\s*:\s*["\']mapbox-gl-js["\']\s*,\s*sdkVersion\s*:\s*' + _VER),
+    ("Materialize",         r'\.version\s*=\s*' + _VER + _NEXT + r'keys\s*=\s*\{\s*TAB\s*:'),
+    ("Moment.js",           r'\b([\w$]{1,40})\.version\s*=\s*' + _VER + r'\s*[,;][^,;]{1,60}[,;]\s*\1\.fn\s*=\s*[\w$.]+\s*[,;]\s*\1\.min\s*='),
+    ("moment-timezone",     r'\.version\s*=\s*' + _VER + _NEXT + r'dataVersion\s*='),
+    ("mustache",            r'\bname\s*[:=]\s*["\']mustache\.js["\']\s*[,;]\s*(?:[\w$]+\.)?version\s*[:=]\s*' + _VER),
+    ("Next.js",             r'\.next\s*=\s*\{\s*version\s*:\s*' + _VER),
+    ("ol",                  r'\.util\s*=\s*\{\s*\}' + _NEXT + r'util\.VERSION\s*=\s*' + _VER),
+    ("PDF.js",              r'["\']GetDocRequest["\']\s*,\s*\{\s*docId\s*:[^,]{1,40},\s*apiVersion\s*:\s*' + _VER),
+    ("Quill",               r'(?:\bstatic\s+|\.)version\s*=\s*' + _VER + r'\s*[,;]\s*(?:static\s+|[\w$]+\.)imports\s*=\s*\{'),
+    ("React",               r'\.use(?:State|Transition)\s*=\s*function\s*\([\w$]*\)\s*\{[^{}]{0,90}\}' + _NEXT + r'version\s*=\s*' + _VER),
+    ("React DOM",           r'\bversion\s*:\s*' + _VER + r'\s*,\s*rendererPackageName\s*:\s*["\']react-dom["\']'),
+    ("React DOM",           r'\buseHostTransitionStatus\(\)\s*;?\s*\}' + _NEXT + r'version\s*=\s*' + _VER),
+    ("RequireJS",           r'\bversion\s*=\s*' + _LIT + r'\s*[,;][^;]{0,120}?\bjsSuffixRegExp\s*='),
+    ("styled-components",   r'\bdata-styled-version\s*=\s*\\?["\'](?P<v>[0-9]+\.[0-9]+[\w.\-]*)\\?["\']'),
+    ("summernote",          r'\.summernote\s*,\s*\{\s*version\s*:\s*' + _VER),
+    ("swagger-ui-dist",     r'\bPACKAGE_VERSION\s*:\s*' + _LIT + r'\s*,\s*GIT_COMMIT\s*:'),
+    ("sweetalert2",         r'\.DismissReason\s*=\s*[\w$]+' + _NEXT + r'version\s*=\s*' + _VER),
+    ("toastr",              r'\bsuccess\s*:\s*[\w$]+\s*,\s*version\s*:\s*' + _VER + r'\s*,\s*warning\s*:'),
+    ("uikit",               r'\.options\s*=\s*\{\s*\}' + _NEXT + r'version\s*=\s*' + _VER + r'[\s\S]{0,40}?["\']uk-'),
+    ("Underscore.js",       r'\.VERSION\s*=\s*' + _VER + _NEXT + r'prototype\.value\s*=\s*function\s*\(\)\s*\{\s*return\s+this\._wrapped'),
+    ("Underscore.js",       r'\.VERSION\s*=\s*' + _VER + r'\s*;\s*var\s+(?:[\w$]+\s*,\s*)?[\w$]+\s*=\s*function\s*\([\w$,\s]+\)\s*\{\s*if\s*\([^()]{5,30}\)\s*return\s+[\w$]+\s*;\s*switch'),
+    ("Video.js",            r'\.VERSION\s*=\s*' + _VER + _NEXT + r'options\s*=\s*[\w$.]+' + _NEXT + r'getPlayers\s*='),
+    ("Vue.js",              r'\b_instance\s*:\s*null\s*,\s*version\s*:\s*' + _VER + r'\s*,\s*get\s+config\b'),
+    ("Vue.js",              r'\.vShow\s*=\s*[\w$]+' + _NEXT + r'version\s*=\s*' + _VER),
+    ("Vue.js",              r'\.version\s*=\s*' + _VER + _NEXT + r'warn\s*=\s*[\w$]+' + _NEXT + r'watch\s*='),
+    ("Vue.js",              _LIT + r'[^"\'`]{0,300}?\{\s*createComponentInstance\s*:'),
+    ("Vue.js",              r'["\'](?:FunctionalRenderContext|\$ssrContext)["\']\s*,\s*\{[^;]{1,120}?\}\s*\)' + _NEXT + r'version\s*=\s*' + _VER),
+    ("vue-router",          r'\.beforeRouteUpdate\s*=\s*[\w$]+\.created\s*;?\s*\}\s*\}' + _NEXT + r'version\s*=\s*' + _VER),
+    ("vue-i18n",            r'\.NumberFormat[\s\S]{1,80}?\.install\s*=\s*[\w$]+' + _NEXT + r'version\s*=\s*' + _VER),
+    ("vue-i18n",            r'\bversion\s*:\s*' + _VER + r'\s*,\s*locale\s*:[^,]{1,30},\s*fallbackLocale\s*:'),
+    ("vue-i18n",            _LIT + r'\s*;\s*function\s+[\w$]+\(\)\s*\{[^{}]{0,80}__VUE_I18N_FULL_INSTALL__'),
+    ("Vuetify",             r'\.installed\s*=\s*(?:!1|false)' + _NEXT + r'version\s*=\s*' + _VER),
+    ("vuex",                r'(?:\binstall\s*:\s*[\w$]+\s*,\s*version\s*:\s*|\{\s*version\s*:\s*)' + _VER + r'\s*,\s*(?:Store\s*:|mapState\s*:)'),
+    ("xlsx",                r'\bmake_xlsx_lib\([\w$]+\)\s*\{\s*[\w$]+\.version\s*=\s*' + _LIT),
+    ("three.js",            r'\bdetail\s*:\s*\{\s*revision\s*:\s*(?:["\'](?P<v>[0-9]{2,3})[a-z]*["\']|(?P<ref>[A-Za-z_$][\w$]*))'),
+    ("Alpine.js",           r'\bversion\s*:\s*' + _VER + r'\s*,\s*(?:flushAndStopDeferringMutations|pauseMutationObserver)\s*:'),
+    ("Angular",             r'\.slice\(2\)\.join\(["\']\.["\']\)\s*;?\s*\}\s*\}[^"\']{0,60}?\bnew\s+[\w$]+\(\s*["\'](?P<v>[0-9]+\.[0-9]+\.[0-9]+[\w.\-]*)["\']'),
+    ("AngularJS",           r'\.info\(\s*\{\s*angularVersion\s*:\s*' + _LIT),
+    ("angular-material",    r'\.ngMaterial\s*=\s*\{\s*version\s*:\s*\{\s*full\s*:\s*' + _LIT),
+    # posthog-js began as a mixpanel copy and kept the field; the major version differs
+    ("mixpanel-browser",    r'\bLIB_VERSION\s*:\s*["\'](?P<v>2\.[0-9]+\.[0-9]+)["\']'),
+    ("posthog-js",          r'\bLIB_VERSION\s*:\s*["\'](?P<v>1\.[0-9]+\.[0-9]+)["\']'),
+    ("bootbox",             r'\.VERSION\s*=\s*' + _VER + r'\s*[,;][^;]{0,60}?\ben\s*:\s*\{\s*OK\s*:'),
+    ("Bootstrap Datepicker", r'\.fn\.datepicker\.version\s*=\s*' + _LIT),
+    ("bootstrap-select",    r'\.VERSION\s*=\s*' + _VER + _NEXT + r'DEFAULTS\s*=\s*\{\s*noneSelectedText'),
+    ("bootstrap-table",     r'\bTHEME\s*:[^,]{1,60},\s*VERSION\s*:\s*' + _VER),
     # --- frameworks --------------------------------------------------------
-    ("Bootstrap",           r'Bootstrap\s+v([0-9][\w.\-]*)'),
+    ("Bootstrap",           _LINE + r'Bootstrap\s+v([0-9][\w.\-]*)' + _FILE_VERSION),
     ("AngularJS",           r'full\s*:\s*["\']([0-9]+\.[0-9]+\.[0-9]+[\w.\-]*)["\'][^}]{0,80}(?:major|codeName)'),
     ("AngularJS",           r'AngularJS\s+v([0-9][\w.\-]*)'),
     ("Angular",             r'\bng-version=["\']([0-9][\w.\-]*)'),
     ("Angular",             r'@angular/core["\'][^}]{0,120}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
-    ("React",               r'@license\s+React\s+v?([0-9][\w.\-]*)'),
+    # the next banner line names the file: "@license React v16.13.1 / react-dom.production.min.js"
+    ("React",               r'@license\s+React\s+v?([0-9][\w.\-]*)[\s*]+react(?:-jsx-(?:dev-)?runtime)?\.'),
     ("React",               r'reactVersion\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
     ("React DOM",           r'react-dom["\'][^}]{0,80}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
     ("Vue.js",              r'Vue\.js\s+v([0-9][\w.\-]*)'),
@@ -113,10 +222,11 @@ SIGNATURES = [
     ("Svelte",              r'svelte/internal["\'][\s\S]{0,120}?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("Nuxt",                r'__NUXT__[^;]{0,60}?version\s*:\s*["\']([0-9][\w.\-]*)["\']'),
     ("Polymer",             r'POLYMER_VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
-    ("lit-html",            r'lit-html/(?:development/)?lit-html\.js[\s\S]{0,200}?([0-9]+\.[0-9]+\.[0-9]+)'),
+    ("lit-html",            r'lit-html/(?:development/)?lit-html\.js[^\n;]{0,200}?([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Ember.js",            r'Ember\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("Backbone.js",         r'Backbone\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
-    ("Knockout",            r'\bko\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    ("Knockout",            # "Ko.VERSION" is Hammer in one minified build, so the export that follows must match too
+                            r'\b([\w$]{1,40})\.version\s*=\s*' + _LIT + r'\s*[,;]\s*\1\.\w+\(\s*["\']version["\']\s*,\s*\1\.version'),
     ("Dojo",                r'dojo\.version\s*=\s*\{[^}]{0,120}?major\s*:\s*([0-9]+)'),
     ("Ext JS",              r'Ext\.versions[\s\S]{0,120}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
     ("Prototype.js",        r'Prototype\s*=\s*\{\s*Version\s*:\s*["\']([0-9][\w.\-]*)["\']'),
@@ -142,8 +252,8 @@ SIGNATURES = [
     ("Modernizr",           r'Modernizr[\s\S]{0,120}?_version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
     ("Handlebars.js",       r'Handlebars\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     # --- UI / widgets ------------------------------------------------------
-    ("DataTables",          r'DataTables\s+([0-9]+\.[0-9]+\.[0-9]+)'),
-    ("DataTables",          r'sVersion\s*:\s*["\']([0-9][\w.\-]*)["\']'),
+    ("DataTables",          _LINE + r'DataTables\s+([0-9]+\.[0-9]+\.[0-9]+)' + _FILE_VERSION),
+    ("DataTables",          r'\bsVersion\s*:\s*["\']([0-9][\w.\-]*)["\']'),
     ("Select2",             r'Select2\s+([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Swiper",              r'Swiper\s+([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Slick Carousel",      r'\bSlick\s+v?([0-9]+\.[0-9]+\.[0-9]+)'),
@@ -151,22 +261,25 @@ SIGNATURES = [
     ("toastr",              r'\btoastr\s*[-@]?\s*v([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Bootstrap Datepicker", r'bootstrap-datepicker\s+v?([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Font Awesome",        r'Font\s*Awesome\s+(?:Free|Pro)?\s*([0-9]+\.[0-9]+\.[0-9]+)'),
-    ("Hammer.js",           r'Hammer\.JS\s*[-@]?\s*v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)'),
+    ("Hammer.js",           r'Hammer\.JS\s*[-@]?\s*v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-\w+)?)'),
     ("Hammer.js",           r'Hammer\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("Hammer.js",           r'\bHammer\b[^\n]{0,300}?(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("Popper.js",           r'popper\.js[\s\S]{0,120}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
     # --- editors / media ---------------------------------------------------
     ("CKEditor",            r'CKEDITOR\.version\s*=\s*["\']([0-9][\w.\- ]*)["\']'),
     ("CKEditor 5",          r'ckeditor5[\s\S]{0,200}?["\']version["\']\s*:\s*["\']([0-9][\w.\-]*)["\']'),
-    ("TinyMCE",             r'majorVersion\s*:\s*["\']([0-9]+)["\']\s*,\s*minorVersion\s*:\s*["\']([\w.]+)["\']'),
+    # HugeRTE forked TinyMCE and restarted at 1.0. shortcut: told apart by major version;
+    # needs another marker once HugeRTE reaches 3.
+    ("HugeRTE",             r'majorVersion\s*:\s*["\']([12])["\']\s*,\s*minorVersion\s*:\s*["\']([\w.]+)["\']'),
+    ("TinyMCE",             r'majorVersion\s*:\s*["\']([3-9]|[0-9]{2})["\']\s*,\s*minorVersion\s*:\s*["\']([\w.]+)["\']'),
     ("Quill",               r'Quill[\s\S]{0,80}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
     ("Video.js",            r'videojs\.VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("PDF.js",              r'pdfjsVersion\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("MathJax",             r'MathJax[\s\S]{0,80}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
     # --- charts / maps / 3d -------------------------------------------------
     ("D3.js",               r'/\*!?\s*d3[\s\S]{0,40}?v([0-9][\w.\-]*)'),
-    ("D3.js",               r'\bversion\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\'][\s\S]{0,120}?d3\.'),
-    ("Chart.js",            r'Chart\.js\s+v?([0-9][\w.\-]*)'),
+    ("D3.js",               r'(?:^|[^.\w$]|\bd3\.)version\s*=\s*["\']([0-9]+\.[0-9]+\.[0-9]+)["\'][\s\S]{0,120}?d3\.'),
+    ("Chart.js",            _LINE + r'Chart\.js\s+v?([0-9]+\.[\w.\-]*)' + _FILE_VERSION),
     # not "Highcharts.dateFormats ... Since v6.0.5": doc comments name older versions
     ("Highcharts",          r'Highcharts(?:\s+JS)?\s+v([0-9]+\.[0-9]+\.[0-9]+)'),
     ("Highcharts",          r'product\s*:\s*["\']Highcharts["\']\s*,\s*version\s*:\s*["\']([0-9]+\.[0-9]+\.[0-9]+)'),
@@ -177,10 +290,12 @@ SIGNATURES = [
     # --- security / crypto / sdks ------------------------------------------
     ("DOMPurify",           r'DOMPurify\.version\s*=\s*["\']([0-9][\w.\-]*)["\']'),
     ("DOMPurify",           r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?VERSION\s*=\s*["\']([0-9][\w.\-]*)["\'][^\n]{0,200}?DOMPurify'),
-    ("crypto-js",           r'CryptoJS[\s\S]{0,120}?version\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
+    ("crypto-js",           r'CryptoJS[^;()]{0,120}?\bversion\s*[:=]\s*["\']([0-9][\w.\-]*)["\']'),
     ("jsrsasign",           r'jsrsasign[\s\S]{0,80}?([0-9]+\.[0-9]+\.[0-9]+)'),
     ("sm-crypto",           r'sm-crypto[\s\S]{0,80}?([0-9]+\.[0-9]+\.[0-9]+)'),
-    ("Sentry Browser SDK",  r'(?:^|[^.\w])(?:[A-Za-z$_]\w{0,3}\.)?SDK_VERSION\s*=\s*["\']([0-9][\w.\-]*)["\']'),
+    # Firebase and others also set SDK_VERSION
+    ("Sentry Browser SDK",  r'\bSDK_VERSION\s*=\s*["\']([0-9][\w.\-]*)["\'][\s\S]{0,2000}?sentry'),
+    ("Sentry Browser SDK",  r'["\'`]sentry\.javascript\.[^;]{0,200}?\bversion\s*:\s*' + _VER),
     ("Socket.IO client",    r'socket\.io-client[\s\S]{0,200}?["\']([0-9]+\.[0-9]+\.[0-9]+)["\']'),
 ]
 
@@ -250,7 +365,40 @@ CANONICAL = {
     "preact": "Preact", "stencil": "Stencil", "solid-js": "SolidJS",
     "prototype": "Prototype.js", "mootools": "MooTools", "requirejs": "RequireJS",
     "chart": "Chart.js", "video": "Video.js", "popper": "Popper.js",
+    # package, CDN and banner spellings of the same product
+    "angular": "Angular", "angular.js": "AngularJS", "twitter bootstrap": "Bootstrap",
+    "datepicker for bootstrap": "Bootstrap Datepicker", "bootstrap datepicker": "Bootstrap Datepicker",
+    "jqueryui": "jQuery UI", "jquery ui dist": "jQuery UI", "jquery validate": "jQuery Validate",
+    "jquery validation": "jQuery Validate", "jquery validation plugin": "jQuery Validate",
+    "jquery javascript library": "jQuery", "jquery mobile": "jQuery Mobile",
+    # in a page Socket.IO is always the client; "socket.io" on npm is the server
+    "socket.io": "Socket.IO client", "socket.io-client": "Socket.IO client",
+    "datatable": "DataTables", "datatables.net": "DataTables", "jquery.datatables": "DataTables",
+    "highlight": "highlight.js", "highlightjs": "highlight.js", "lo-dash": "Lodash",
+    "highcharts js": "Highcharts", "quill editor": "Quill", "uaparser": "ua-parser-js",
+    "vuerouter": "vue-router", "vuei18n": "vue-i18n", "font awesome free": "Font Awesome",
+    "font awesome pro": "Font Awesome", "knockout javascript library": "Knockout",
+    "bluebird build": "bluebird", "backbone.marionette": "Marionette", "marionettejs": "Marionette",
+    "nextjs": "Next.js", "next": "Next.js", "threejs": "three.js", "alpinejs": "Alpine.js",
+    "reactdom": "React DOM", "react-dom-server": "React DOM", "react-dom-server-legacy": "React DOM",
+    "react-dom-test-utils": "React DOM", "react-jsx-runtime": "React", "react-jsx-dev-runtime": "React",
+    "slick carousel": "Slick Carousel", "echarts": "ECharts", "sweetalert2": "sweetalert2",
+    "firebase": "Firebase", "axios": "Axios", "quill": "Quill", "videojs": "Video.js",
+    "chart.js": "Chart.js", "pdf": "PDF.js", "pdfjs dist": "PDF.js", "hugerte": "HugeRTE",
+    "highstock js": "Highcharts", "highmaps js": "Highcharts", "highcharts gantt js": "Highcharts",
+    "d3js.org": "D3.js", "cryptojs": "crypto-js", "cropper.js": "cropperjs", "bootstrapvue": "bootstrap-vue",
+    "selectpicker": "bootstrap-select", "froala_editor": "froala", "fullcalendar standard bundle": "FullCalendar",
+    "masonry packaged": "Masonry", "isotope packaged": "Isotope", "flickity packaged": "Flickity",
+    "quasar framework": "quasar", "jquery cookie plugin": "jquery.cookie",
+    # window names seen by the live-page sweep
+    "tweenlite": "gsap", "tweenmax": "gsap", "timelinelite": "gsap", "timelinemax": "gsap",
+    "mapboxgl": "mapbox-gl", "nv": "nvd3", "signalr": "@microsoft/signalr", "plotly": "plotly.js",
+    "foundation": "foundation-sites",
 }
+# Each Bootstrap plugin file has a banner of its own: "Bootstrap tab.js v5.3.3".
+CANONICAL.update(("bootstrap " + p, "Bootstrap") for p in (
+    "alert button carousel collapse dropdown modal offcanvas popover scrollspy tab toast "
+    "tooltip util index base component").split())
 
 REGISTRY_NAMES = {
     "litHtml": "lit-html", "litElement": "lit-element",
@@ -264,14 +412,26 @@ RE_PKG_JSON = re.compile(
     r'\{[^{}]{0,200}?"name"\s*:\s*"(@?[\w.\-/]{1,80})"[^{}]{0,400}?"version"\s*:\s*"([0-9][\w.\-+]{0,40})"', re.S)
 RE_PKG_JSON_REV = re.compile(
     r'\{[^{}]{0,200}?"version"\s*:\s*"([0-9][\w.\-+]{0,40})"[^{}]{0,400}?"name"\s*:\s*"(@?[\w.\-/]{1,80})"', re.S)
+# Bundlers inline package.json without quotes on the keys, and minifiers put a scoped name
+# next to its version: name:"@aws-sdk/client-s3",version:"3.670.0" / a="@azure/msal-browser",b="3.26.1".
+# Scoped names only: name:"menu",version:"1.2.0" is ordinary application data.
+RE_PKG_PAIR = re.compile(
+    r'["\'`](@[a-z0-9][\w.\-]{0,40}/[\w.\-]{1,60})["\'`]\s*,\s*'
+    r'(?:[^{}]{0,300}?\bversion\s*:\s*|[\w$]{1,40}\s*=\s*)?["\'`]([0-9]+\.[0-9]+\.[0-9]+[\w.\-]*)["\'`]')
+# webpack module federation: register("react","18.2.0",()=>...)
+RE_PKG_SHARE = re.compile(
+    r'\(\s*["\']((?:@[\w.\-]+/)?[\w.\-]{2,60})["\']\s*,\s*["\']([0-9]+\.[0-9]+\.[0-9]+[\w.\-]*)["\']\s*,'
+    r'\s*[(]?(?:\(\s*\)\s*=>|function\s*\(\s*\))')
+# "@license React v16.13.1" heads react-dom, react-is and scheduler too; the next line says which.
+RE_BANNER_FILE = re.compile(r'^[\s*]*([a-z][a-z\-]{1,40})\.[\w.\-]*js\b')
 RE_BANNER = re.compile(
     r'(?:/\*!?\**|\*|//|@license|@preserve)\s*(?:@license\s+)?'
-    r'([A-Za-z][A-Za-z0-9 ._\-]{1,40}?)(?:\.js)?\s+[-@ ]?\s*v(?:ersion)?[\s.:]*'
-    r'([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][\w.]{1,20})?)', re.I)
+    r'([A-Za-z][A-Za-z0-9 ._\-]{1,40}?)\s+[-@ ]?\s*v(?:ersion)?[\s.:]*'
+    r'([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+]\w[\w.\-]{0,30})?)' + _FILE_VERSION, re.I)
 RE_BANNER_BARE = re.compile(
     r'(?:/\*[!*]|^[ \t]*\*|//!?)[ \t]*'
     r'([A-Z][A-Za-z0-9._\-]{1,30}(?:[ \t][A-Z][A-Za-z0-9._\-]{1,20}){0,3})'
-    r'[ \t]+v?([0-9]{1,3}\.[0-9]+\.[0-9]+(?:[-+][\w.]{1,20})?)\b', re.M)
+    r'[ \t]+v?([0-9]{1,3}\.[0-9]+\.[0-9]+(?:[-+]\w[\w.\-]{0,30})?)' + _FILE_VERSION, re.M)
 # Runtime version registries, e.g. (globalThis.litHtmlVersions ??= []).push("2.8.0").
 # Must not span statements: an earlier version reached across `apiVersions ...` into
 # an unrelated `cacheVersions.push("20240101")` and invented a component.
@@ -284,6 +444,11 @@ RE_NPM_AT = re.compile(
     r'(?:^|[\s"\'/(])((?:@[\w.\-]+/)?[\w.\-]{2,40})@([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][\w.]{1,20})?)\b')
 RE_NODE_MODULES = re.compile(r'node_modules[\\/]+((?:@[\w.\-]+[\\/]+)?[\w.\-]+)')
 RE_CDNJS = re.compile(r'/ajax/libs/([\w.\-]+)/([0-9][\w.\-]*)/', re.I)
+# /bootstrap/4.3.1/js/bootstrap.min.js: the folder and the file carry the same name.
+RE_DIR_VER = re.compile(
+    r'/([a-z][\w\-]{1,40}?)(?:\.?js)?/v?([0-9]+\.[0-9]+(?:\.[0-9]+)?[\w.\-]*)/(?:[\w\-]+/){0,3}'
+    r'\1(?:\.js)?(?:[.\-](?:min|slim|bundle|all|pkgd|umd|esm|global|prod|production|runtime|common|full|browser))*'
+    r'\.(?:m?js|css)(?:$|\?)', re.I)
 RE_FILENAME_VER = re.compile(
     r'/([A-Za-z][\w.\-]{1,40}?)[-._]v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:\.min)?(?:\.m?js|\.css)(?:$|\?)', re.I)
 RE_QS_VER = re.compile(r'[?&](?:ver|version|v)=([0-9][\w.\-]{1,30})')
@@ -294,13 +459,13 @@ RE_NG_VERSION = re.compile(r'\bng-version\s*=\s*["\']([0-9][^"\']*)', re.I)
 VER_SUFFIX_JUNK = re.compile(
     r'[.\-_](?:min|slim|dev|prod|esm|umd|cjs|js|css|map|pack|bundle|module)$', re.I)
 
-def resolve_ref(text, ref, before):
+def resolve_ref(text, ref, before, number=r'[0-9]+\.[0-9]+[\w.\-]*'):
     """Version held in a minified variable: the nearest earlier 'ref = "x.y"'.
     shortcut: nearest assignment, not scope-aware; a reused short name in another
     scope can point at the wrong string, so the value must still look like a version."""
     if not ref:
         return ""
-    rx = re.compile(r'(?:^|[^\w$.])' + re.escape(ref) + r'\s*=\s*["\']([0-9]+\.[0-9]+[\w.\-]*)["\']')
+    rx = re.compile(r'(?:^|[^\w$.])' + re.escape(ref) + r'\s*=\s*["\'`](' + number + r')["\'`]')
     last = None
     for m in rx.finditer(text, 0, before):
         last = m
@@ -370,9 +535,13 @@ def clean_version(v):
 
 def ver_key(v):
     out = []
-    for p in re.split(r'[.\-+_]', str(v or "")):
+    v = str(v or "").split("+")[0]           # "+..." is build metadata, not order: 1.8.3+sha.5 == 1.8.3
+    base, dash, pre = v.partition("-")
+    pre_at = len([p for p in re.split(r'[._]', base) if p]) if dash and base.replace(".", "").isdigit() else -1
+    for p in re.split(r'[.\-_]', v):
         if p.isdigit():
-            out.append((0, int(p), ""))
+            # a number right after the first dash is a pre-release too: 1.8.3-1 < 1.8.3
+            out.append((-2 if len(out) == pre_at else 0, int(p), ""))
         elif p:
             out.append((-1, 0, p.lower()))   # text below a missing part: 3.0.0-rc1 < 3.0.0
     return out
@@ -412,8 +581,25 @@ def snippet(text, pos, width=110):
     return re.sub(r'\s{2,}', ' ', s).strip()[:180]
 
 
+def settle(component, version):
+    """Canonical name and version, for the libraries whose name or number needs both.
+
+    npm's "angular" is AngularJS 1.x; Angular 2+ is @angular/core.
+    three.js calls release 0.124.0 "124", which sorted above every fix."""
+    name = canon(component)
+    if name == "Angular" and (re.match(r'[01]\.', version) or
+                              (not version and (component or "").strip() == "angular")):
+        name = "AngularJS"
+    if name == "three.js" and re.match(r'[0-9]{2,3}(?:dev)?$', version):
+        version = "0.%s.0" % re.sub(r'\D', '', version)
+    if name == "React DOM":                  # the released 18.3.1 calls itself "18.3.1-next-f1338f8080-20240426"
+        version = re.sub(r'-next-[0-9a-f]+-[0-9]+$', '', version)
+    return name, version
+
+
 def finding(component, version, path, line, col, evidence, method, confidence):
-    return {"component": canon(component), "version": clean_version(version),
+    name, version = settle(component, clean_version(version))
+    return {"component": name, "version": version,
             "file": path, "line": line, "col": col, "evidence": evidence,
             "method": method, "confidence": confidence, "vulns": []}
 
@@ -447,7 +633,9 @@ def detect(text, path, do_presence=True, scan_limit=None):
         named = "v" in rx.groupindex
         for m in rx.finditer(text):
             if named:
-                ver = m.group("v") or resolve_ref(text, m.group("ref"), m.start())
+                ref = m.group("ref") if "ref" in rx.groupindex else ""
+                ver = m.group("v") or (resolve_ref(text, ref, m.start(), "[0-9]{2,3}")
+                                       if name == "three.js" else resolve_ref(text, ref, m.start()))
                 if not ver:
                     continue
             else:
@@ -466,6 +654,10 @@ def detect(text, path, do_presence=True, scan_limit=None):
     for m in RE_PKG_JSON_REV.finditer(text):
         add(m.group(2), m.group(1), m.start(), "package.json", "high")
 
+    for rx in (RE_PKG_PAIR, RE_PKG_SHARE):
+        for m in rx.finditer(text):
+            add(m.group(1), m.group(2), m.start(), "package.json", "high")
+
     # 3. runtime version registries (Lit and anything using the same idiom)
     for m in RE_REGISTRY.finditer(text):
         add(registry_name(m.group(1)), m.group(2), m.start(), "global-registry", "high")
@@ -475,12 +667,18 @@ def detect(text, path, do_presence=True, scan_limit=None):
         name = m.group(1)
         if name.lower() in GENERIC_NAME_BLOCKLIST or (name.isupper() and len(name) > 12):
             continue
+        # Bootstrap 3 versions each of its parts (Affix.VERSION, Alert.VERSION); 'bs.affix' marks them
+        if "bs." + name.lower() in text:
+            name = "Bootstrap"
         add(name, m.group(2), m.start(), "global-version", "high")
 
     # 5. license banners, "Name v1.2.3"
     for m in RE_BANNER.finditer(text):
         name = m.group(1).strip(" -*/:")
         first = name.split()[0].lower() if name.split() else ""
+        if name.lower() == "react":
+            f = RE_BANNER_FILE.search(text[m.end():m.end() + 80])
+            name = f.group(1) if f else name
         if len(name) >= 2 and first not in GENERIC_NAME_BLOCKLIST and re.match(r'^[A-Za-z]', name):
             add(name, m.group(2), m.start(), "banner", "medium")
 
@@ -528,6 +726,10 @@ def detect_path(url):
     m = RE_CDNJS.search(url)
     if m:
         out.append(finding(m.group(1), m.group(2), url, 1, 1, url[:160], "cdn-path", "high"))
+    else:
+        m = RE_DIR_VER.search(url)
+        if m:
+            out.append(finding(m.group(1), m.group(2), url, 1, 1, url[:160], "cdn-path", "medium"))
     m = RE_FILENAME_VER.search(url)
     if m:
         out.append(finding(m.group(1), m.group(2), url, 1, 1, url[:160], "filename", "medium"))
@@ -874,8 +1076,16 @@ NPM_NAMES = {
     # retire.js component names that differ from the npm package OSV files them under
     "nextjs": "next", "threejs": "three", "highlightjs": "highlight.js",
     "jquery.datatables": "datatables.net", "jquery-ui-dialog": "jquery-ui",
+    "jquery ui dialog": "jquery-ui", "jquery ui tooltip": "jquery-ui", "jquery ui autocomplete": "jquery-ui",
     "jquery-ui-tooltip": "jquery-ui", "jquery-ui-autocomplete": "jquery-ui",
     "froala": "froala-editor", "mustache.js": "mustache",
+    "marionette": "backbone.marionette", "jquery mobile": "jquery-mobile", "hugerte": "hugerte",
+    "firebase": "firebase", "echarts": "echarts", "element ui": "element-ui", "fabric.js": "fabric",
+    "vuetify": "vuetify", "codemirror": "codemirror", "materialize": "materialize-css",
+    "fullcalendar": "fullcalendar", "dropzone": "dropzone", "dojo": "dojo", "chosen": "chosen-js", "masonry": "masonry-layout",
+    "isotope": "isotope-layout", "adminlte": "admin-lte", "lightbox": "lightbox2", "intro.js": "intro.js",
+    "tippy.js": "tippy.js", "pixi.js": "pixi.js", "wow": "wow.js", "clipboard.js": "clipboard",
+    "selectize.js": "selectize",
 }
 
 
@@ -891,6 +1101,10 @@ def npm_name(component):
     if re.match(r'^[a-z0-9][\w.\-]*$', c):
         return c
     return low.replace(" ", "-").replace(".js", "")
+
+
+# jquery-3f4a5b6c.js carries a build hash, not a version (retire.js has the same guard).
+RE_HASHISH = re.compile(r'^[0-9a-f]{7,}$')
 
 
 class RetireDB(object):
@@ -909,22 +1123,24 @@ class RetireDB(object):
         self.path = path
         self.data = dict((k, v) for k, v in raw.items() if not k.startswith("-"))
         self.filecontent, self.filename, self.uri, self.replace = [], [], [], []
-        self.hashes, self.index = {}, {}
+        self.hashes, self.index, self.npm = {}, {}, {}
         for name in self.data:
             entry = self.data[name]
             for v in self._variants(name):
                 self.index.setdefault(v, name)
+            if entry.get("npmname") and entry["npmname"] not in self.data:
+                self.npm.setdefault(entry["npmname"], name)
             ex = entry.get("extractors", {}) or {}
             for pat in ex.get("filecontent", []) or []:
                 c = self._compile(pat)
                 if c:
                     self.filecontent.append((name, c))
             for pat in ex.get("filename", []) or []:
-                c = self._compile(pat)
+                c = self._compile("^(?:%s)$" % pat, re.I)   # whole name, as retire.js does
                 if c:
                     self.filename.append((name, c))
             for pat in ex.get("uri", []) or []:
-                c = self._compile(pat)
+                c = self._compile(pat, re.I)
                 if c:
                     self.uri.append((name, c))
             for spec in ex.get("filecontentreplace", []) or []:
@@ -946,9 +1162,10 @@ class RetireDB(object):
                 out.add(cand)
         return out
 
-    def _compile(self, pat):
+    def _compile(self, pat, flags=0):
+        """File content is matched with case, as retire.js does: its patterns rely on it."""
         try:
-            return re.compile(pat.replace(self.VER_TOKEN, u"([0-9][0-9a-z_.\\-]+)"), re.I)
+            return re.compile(pat.replace(self.VER_TOKEN, u"([0-9][0-9a-z_.\\-]+)"), flags)
         except Exception:
             return None
 
@@ -959,7 +1176,7 @@ class RetireDB(object):
         for v in self._variants(name):
             if v in self.index:
                 return self.index[v]
-        return None
+        return self.npm.get(npm_name(name))
 
     def vulns_for(self, name, version):
         key = self.resolve(name)
@@ -972,6 +1189,8 @@ class RetireDB(object):
             if below and not ver_lt(version, below):
                 continue
             if above and not ver_ge(version, above):
+                continue
+            if version in (v.get("excludes") or []):
                 continue
             ident = v.get("identifiers", {}) or {}
             out.append(make_vuln(v.get("severity"), ", ".join(ident.get("CVE") or []),
@@ -994,30 +1213,32 @@ class RetireDB(object):
             name, ver = self.hashes[sha1.lower()]
             out.append(finding(name, ver, url, 1, 1, "sha1=" + sha1, "retire:hash", "high"))
         if body:
-            for name, rx in self.filecontent:
-                m = rx.search(body)
-                if m:
-                    ver = m.group(1) if m.groups() else ""
+            body = body.replace("\r\n", "\n")          # retire.js patterns expect LF
+            rules = [(n, rx, "$1") for n, rx in self.filecontent] + self.replace
+            for name, rx, tmpl in rules:
+                seen = set()
+                # every copy in the file, not only the first: the second may be the old one
+                for m in rx.finditer(body):
+                    ver = re.sub(r"\$(\d)", lambda g: (m.group(int(g.group(1))) or "")
+                                 if int(g.group(1)) <= rx.groups else "", tmpl)
+                    if ver in seen:
+                        continue
+                    seen.add(ver)
                     ln, col = line_col(body, m.start())
                     out.append(finding(name, ver, url, ln, col, snippet(body, m.start()),
                                        "retire:content", "high" if ver else "medium"))
-            for name, rx, tmpl in self.replace:
-                m = rx.search(body)
-                if m:
-                    ver = re.sub(r"\$(\d)", lambda g: m.group(int(g.group(1))) or "", tmpl)
-                    ln, col = line_col(body, m.start())
-                    out.append(finding(name, ver, url, ln, col, snippet(body, m.start()),
-                                       "retire:content", "high"))
+                    if len(seen) >= MAX_SIG_VERSIONS:
+                        break
         base = (url or "").split("?")[0].rsplit("/", 1)[-1]
         for name, rx in self.filename:
             m = rx.search(base)
-            if m:
+            if m and not RE_HASHISH.match(m.group(1) if m.groups() else ""):
                 ver = m.group(1) if m.groups() else ""
                 out.append(finding(name, ver, url, 1, 1, base, "retire:filename",
                                    "high" if ver else "low"))
         for name, rx in self.uri:
             m = rx.search(url or "")
-            if m:
+            if m and not RE_HASHISH.match(m.group(1) if m.groups() else ""):
                 ver = m.group(1) if m.groups() else ""
                 out.append(finding(name, ver, url, 1, 1, (url or "")[:160], "retire:uri",
                                    "high" if ver else "low"))
@@ -1112,6 +1333,10 @@ class OsvDB(object):
         230,000 records; kept whole they cost hundreds of MB."""
         if not isinstance(rec, dict) or not rec.get("id"):
             return None
+        # MAL- records are malicious packages squatting a name; a page global called "esri"
+        # is not one of them. A withdrawn advisory is a retraction or a duplicate.
+        if str(rec["id"]).startswith("MAL-") or rec.get("withdrawn"):
+            return None
         affected = []
         for aff in rec.get("affected") or []:
             pkg = aff.get("package") or {}
@@ -1174,19 +1399,17 @@ class OsvDB(object):
         for rng in ranges:
             if (rng.get("type") or "").upper() not in ("SEMVER", "ECOSYSTEM", ""):
                 continue
-            introduced, fixed, last_affected = None, None, None
-            for ev in rng.get("events") or []:
+            # one range can open and close more than once; the npm export lists events in version order
+            events = rng.get("events") or []
+            hit = not any("introduced" in ev for ev in events)
+            for ev in events:
                 if "introduced" in ev:
-                    introduced = ev["introduced"]
-                if "fixed" in ev:
-                    fixed = ev["fixed"]
-                if "last_affected" in ev:
-                    last_affected = ev["last_affected"]
-            if introduced in (None, "0") or ver_ge(version, introduced):
-                if fixed and ver_ge(version, fixed):
-                    continue
-                if last_affected and ver_cmp(version, last_affected) > 0:
-                    continue
+                    hit = hit or ev["introduced"] == "0" or ver_ge(version, ev["introduced"])
+                if "fixed" in ev and ver_ge(version, ev["fixed"]):
+                    hit = False
+                if "last_affected" in ev and ver_cmp(version, ev["last_affected"]) > 0:
+                    hit = False
+            if hit:
                 return True
         return False
 
@@ -1210,10 +1433,11 @@ class OsvDB(object):
         return normalize_severity(sev, score, vector), score, vector
 
     @staticmethod
-    def _fixed_version(aff):
+    def _fixed_version(aff, version):
+        """The first fix above this version: 4.1.0 needs 4.3.1, not the 3.x branch's 3.4.1."""
         for rng in aff.get("ranges") or []:
             for ev in rng.get("events") or []:
-                if "fixed" in ev:
+                if "fixed" in ev and ver_lt(version, ev["fixed"]):
                     return ev["fixed"]
         return ""
 
@@ -1230,7 +1454,7 @@ class OsvDB(object):
             cves = [a for a in (rec.get("aliases") or []) if str(a).startswith("CVE-")]
             out.append(make_vuln(sev, ", ".join(cves) or "",
                                  rec.get("summary") or rec.get("details") or "",
-                                 below=self._fixed_version(aff), info="",
+                                 below=self._fixed_version(aff, version), info="",
                                  source="osv", vuln_id=rec["id"],
                                  cvss_score=score, cvss_vector=vector))
         return out
@@ -1936,6 +2160,62 @@ SELFTEST = [
     ("two banners, one file",
      '/*! jQuery v1.7.2 */\nvar a=1;\n/*! jQuery v3.7.1 */', "text",
      [("jQuery", "1.7.2"), ("jQuery", "3.7.1")], []),
+    # detection audit 2026-12-24. The "min" cases are cut from the real releases, minified with
+    # their comments removed.
+    ("angular 1.x is AngularJS", "https://cdn.jsdelivr.net/npm/angular@1.7.9/angular.min.js", "url",
+     [("AngularJS", "1.7.9")], [("Angular", "1.7.9")]),
+    ("angular 1.x package.json", '{"name":"angular","version":"1.8.3"}', "text",
+     [("AngularJS", "1.8.3")], [("Angular", "1.8.3")]),
+    ("version directory", "https://t.tld/bootstrap/4.3.1/js/bootstrap.min.js", "url",
+     [("Bootstrap", "4.3.1")], []),
+    ("plugin banner is not the library",
+     '/*!\n * Datepicker for Bootstrap v1.10.0 (https://github.com/uxsolutions/bootstrap-datepicker)\n */', "text",
+     [], [("Bootstrap", "1.10.0")]),
+    ("requires DataTables", '/*! Responsive 2.2.3\n * requires DataTables 1.10.3 or newer */', "text",
+     [], [("DataTables", "1.10.3")]),
+    ("oasVersion is not DataTables", 'const n={oasVersion:"3.1.0"};x.oasVersion="3.0.3"', "text",
+     [], [("DataTables", "3.1.0"), ("DataTables", "3.0.3")]),
+    ("HugeRTE is not TinyMCE", 'majorVersion:"1",minorVersion:"0.4",releaseDate:"2024"', "text",
+     [("HugeRTE", "1.0.4")], [("TinyMCE", "1.0.4")]),
+    ("TinyMCE", 'majorVersion:"4",minorVersion:"9.11",releaseDate:"2020-07-13"', "text",
+     [("TinyMCE", "4.9.11")], [("HugeRTE", "4.9.11")]),
+    ("Firebase is not Sentry", 'var SDK_VERSION="8.10.1";firebase.SDK_VERSION=SDK_VERSION', "text",
+     [], [("Sentry Browser SDK", "8.10.1"), ("Sentry", "8.10.1")]),
+    ("React prose", '// In React v16.11 and below, refs were strings\n// see React v17.0+', "text",
+     [], [("React", "16.11"), ("React", "17.0")]),
+    ("React banner names the file", '/**\n * @license React v16.13.1\n * react-is.production.min.js\n */', "text",
+     [("react-is", "16.13.1")], [("React", "16.13.1")]),
+    ("min: Bootstrap 3 part", 'var l=\'[data-dismiss="alert"]\',p=function(n){t(n).on("click",l,this.close)};'
+     'p.VERSION="3.4.1",p.TRANSITION_DURATION=150,p.prototype.close=function(n){}', "text",
+     [("Bootstrap", "3.4.1")], []),
+    ("min: Bootstrap 4", 'var Y="alert",ve="bs.alert",Le="."+ve;s(l,null,[{key:"VERSION",get:function(){return"4.3.0"}}]),s})();'
+     't(document).on(je.CLICK_DATA_API,\'[data-dismiss="alert"]\',f)', "text", [("Bootstrap", "4.3.0")], []),
+    ("min: Bootstrap 5", 'static get VERSION(){return"5.0.2"}static get NAME(){throw new Error(\'You have to implement '
+     'the static method "NAME", for each component!\')}static get DATA_KEY(){return"bs."+this.NAME}', "text",
+     [("Bootstrap", "5.0.2")], []),
+    ("min: Vue 2", 'Object.defineProperty(V,"FunctionalRenderContext",{value:sn}),V.version="2.5.17";', "text",
+     [("Vue.js", "2.5.17")], []),
+    ("min: Vue 3 via variable", 'const ca=Symbol(""),Hi="3.0.5",zi="x";T.vShow=Ca,T.version=Hi,T.warn=function(n){}', "text",
+     [("Vue.js", "3.0.5")], []),
+    ("min: React", 'o.useTransition=function(){return p.current.useTransition()},o.version="18.3.1"})})();', "text",
+     [("React", "18.3.1")], []),
+    ("min: React DOM", 'version:"18.3.1",rendererPackageName:"react-dom"};(function(', "text",
+     [("React DOM", "18.3.1")], [("React", "18.3.1")]),
+    ("React DOM 18 internal suffix", '{"name":"react-dom","version":"18.3.1-next-f1338f8080-20240426"}', "text",
+     [("React DOM", "18.3.1")], []),
+    ("min: three.js revision", 'detail:{revision:"124"}})),g.ACESFilmicToneMapping=4,g.AddEquation=100', "text",
+     [("three.js", "0.124.0")], [("three.js", "124")]),
+    ("min: Knockout", 'e.version="3.4.2",e.b("version",e.version),e.options={deferUpdates:!1}', "text",
+     [("Knockout", "3.4.2")], []),
+    ("min: core-js", 'n.push({version:"3.38.1",mode:r?"pure":"global",copyright:"x"})', "text",
+     [("core-js", "3.38.1")], []),
+    ("min: AngularJS", '.info({angularVersion:"1.6.9"})}function dn(t,e){}', "text",
+     [("AngularJS", "1.6.9")], []),
+    ("scoped package pair", 'const n="@azure/msal-browser",i="3.27.0";', "text",
+     [("@azure/msal-browser", "3.27.0")], []),
+    ("module federation share", 'register("react","18.2.0",(()=>()=>r(1)))', "text", [("React", "18.2.0")], []),
+    ("a value read from an object is not its name", 'var o="9.9.9";w.fn=w.prototype={jquery:o.version}', "text",
+     [], [("jQuery", "9.9.9")]),
 ]
 
 # Redirect extraction cases: (label, body, expected targets).

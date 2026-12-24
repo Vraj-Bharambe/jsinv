@@ -4,10 +4,53 @@ Notable changes per release, newest first.
 
 ## [Unreleased]
 
-### All engines
+### All engines: reports
 - **SBOM export.** CycloneDX 1.6 JSON with every component, where it was seen, and its
   known vulnerabilities: `--sbom FILE` in the CLI, **Export › SBOM** in the browser and
   Burp. A component gets an npm package URL only when its npm name is known.
+
+### All engines: names and versions
+- **More libraries are found inside minified code and bundles**, with their version:
+  Bootstrap 3 to 5, Vue 2 and 3, React and React DOM, AngularJS, Knockout, Leaflet,
+  Chart.js, core-js, Underscore, Backbone, Marionette, Alpine.js, htmx, GSAP, Quill,
+  ECharts, Sentry, npm packages that carry their own name, and others. 187 patterns.
+- **Wrong names fixed.** AngularJS 1.x named from a URL, file name or package data was
+  "Angular". "Datepicker for Bootstrap v1.10.0" was Bootstrap 1.10.0, and "requires
+  DataTables 1.10.3" was DataTables. `oasVersion` was DataTables, HugeRTE was TinyMCE,
+  Firebase was Sentry, and Hammer.js was sometimes Knockout.
+- **Wrong versions fixed.** three.js revision 124 is 0.124.0, React DOM's internal
+  `18.3.1-next-…` is 18.3.1, build metadata (`1.8.3+sha.5`) no longer changes the order,
+  and prose such as "React v16.11 and below" is not a version.
+- **A version in a directory is read** (`/bootstrap/4.3.1/js/bootstrap.min.js`).
+- **A file that took 14 seconds to scan** (`html2canvas.min.js`) no longer does.
+
+### All engines: vulnerability matching
+- **Malware records and withdrawn advisories are ignored.** A page variable named `esri`
+  was reported as "Malicious code in esri (npm)", and 449 withdrawn npm advisories were
+  still flagged. Extension users: press **Update now** once, because data saved by an older
+  version does not say which advisories were withdrawn.
+- **"Fixed in" is the fix for the version found**, not another branch's, and an advisory
+  with two vulnerable spans no longer covers the safe versions between them.
+- **retire.js data:** every copy in a file is reported, not only the first; Windows line
+  ends match; a hash in a file name is not a version; `excludes` and `npmname` are used.
+- **jQuery UI Dialog, Tooltip and Autocomplete get their OSV advisories.** Their display
+  names did not map to the `jquery-ui` package.
+
+### Browser extension and console script
+- **Underscore is no longer reported as Lodash.** Both libraries live at `window._`, and the
+  runtime read called either one Lodash, so Underscore 1.13.6 showed as "Lodash 1.13.6" and
+  was checked against Lodash's advisories. The evidence now names the real read,
+  `window._.VERSION`.
+- **One library is one row.** `Swal`, `swal` and `Sweetalert2` are one object, a page's own
+  `var VERSION` is not a component, CKEditor 5 is not also CKEditor 4, and Preact's React
+  stand-in is reported as Preact.
+- **New reads from the live page:** Vue inside a bundle, single Bootstrap 3 and 4 plugins,
+  core-js, Next.js, jQuery Mobile, jsPDF and Materialize; Chart.js 2, Popper, jQuery
+  Validate and Slick without a version.
+
+### CLI and Burp Suite
+- **Script and link tags without quotes are followed** (`<script src=/app.js>`), which is
+  what HTML minifiers write. The crawler skipped those files.
 
 ## [3.0.5]
 

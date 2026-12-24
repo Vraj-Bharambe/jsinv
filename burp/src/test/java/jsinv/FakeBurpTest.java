@@ -155,7 +155,7 @@ public final class FakeBurpTest {
 
         // active scan: follows a script, never a logout link or a redirect into logout
         burp.page("https://shop.test/", 200, "html",
-                "<html><script src=\"/static/app.js\"></script><a href=\"/account/logout\">Sign out</a>"
+                "<html><script src=/static/app.js></script><a href=\"/account/logout\">Sign out</a>"
                         + "<a href=\"/go\">Go</a></html>", null);
         burp.page("https://shop.test/static/app.js", 200, "script", "/*! lodash 4.17.15 */ var _={};_.VERSION=\"4.17.15\";", null);
         burp.page("https://shop.test/go", 302, "html", "", "https://shop.test/users/sign_out.json");
