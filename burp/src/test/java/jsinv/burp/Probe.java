@@ -104,6 +104,10 @@ public final class Probe {
         return x.markdown(x.sortedRows());
     }
 
+    public String sbom() {
+        return jsinv.engine.Json.write(Report.cyclonedx(x.sortedRows(), x.mainHost()));
+    }
+
     public void clear() {
         x.clear();
     }

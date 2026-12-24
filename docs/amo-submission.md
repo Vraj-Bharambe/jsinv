@@ -59,7 +59,7 @@ Permissions:
 - `webNavigation`: resets a tab's inventory when it navigates.
 - `tabs`: the panel shows the current tab's URL and finds its inventory.
 - `storage`, `unlimitedStorage`: the OSV database is tens of MB.
-- `downloads`: CSV and Markdown report export.
+- `downloads`: CSV, Markdown, JSON and SBOM export.
 - `alarms`: the optional Burp sync, once a minute.
 
 Content security policy: the manifest sets `extension_pages` to
@@ -92,7 +92,7 @@ known vulnerabilities, for penetration testers and security reviewers.
   not only in license banners, and reads versions from the live page.
 - Matches them against retire.js and OSV (GitHub advisories), with severity,
   CVE, fixed version and the exact file and line as evidence.
-- Exports CSV and Markdown for reports.
+- Exports CSV and Markdown for reports, and a CycloneDX SBOM.
 - In-scope only: scans only the hosts in your engagement scope.
 - Optional Burp Suite sync, with the jsinv Burp extension.
 

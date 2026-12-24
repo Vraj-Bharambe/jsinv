@@ -94,6 +94,7 @@ guessing. Re-run it after exercising more of the app; results merge.
 ```bash
 python3 jsinv.py --har capture.har --md inv.md       # Burp/Chrome HAR, uses cached bodies
 python3 jsinv.py -d ./webroot --csv inv.csv          # local files, unpacked bundle, APK assets
+python3 jsinv.py -u https://app/ --sbom inv.cdx.json # CycloneDX SBOM
 ```
 
 **Burp extension** - passive over all traffic, plus an active pass that re-walks a
@@ -145,7 +146,7 @@ The popup is four numbered steps in the order the work is done, then the results
    the panel closes. Offline hosts can still load the files by hand in Settings.
 2. **Scan** rescans the page; its menu holds **Deep scan**.
 3. **Burp** pulls findings from the Burp extension (below).
-4. **Export** offers the Markdown report, CSV, JSON, and the CLI hand-off.
+4. **Export** offers the Markdown report, CSV, JSON, SBOM, and the CLI hand-off.
 
 The severity tiles under the steps are also filters: click **High** to see only
 High, click it again to see everything.
@@ -201,7 +202,7 @@ session, so authenticated chunks are reachable.
 The panel is a triage view: a proportional severity bar answers "is this page bad"
 before any reading, rows are **sorted and led by severity** (alphabetical is what a
 generic inventory does), and clicking a row expands the CVEs, fixed-in versions and
-every evidence location in place. Exports: JSON, CSV, Markdown, and **For CLI**,
+every evidence location in place. Exports: JSON, CSV, Markdown, SBOM, and **For CLI**,
 which writes the exact shape `jsinv.py --browser-json` consumes so a browser session
 can hand off to a full crawl.
 
@@ -431,6 +432,14 @@ and a generator tag of `=HYPERLINK(...)` must not become a live formula in the
 report reader's spreadsheet. **Markdown** escapes the same text so it cannot
 render as links, emphasis or HTML.
 
+**SBOM** is CycloneDX 1.6 JSON: `--sbom inv.cdx.json` in the CLI, **Export › SBOM** in
+the browser and Burp. It lists every component with the files it was seen in, and its
+known vulnerabilities. A component gets a package URL (`pkg:npm/jquery@1.12.4`) only
+when its npm name is known: from jsinv's own name table, a `package.json`, an npm CDN
+URL or a `node_modules` path. Other names are listed without one, because a tool that
+imports the SBOM would look up advisories for whatever package a guess hit. It covers
+what the scan could see, not the application's full dependency tree.
+
 **CLI exit codes:** `0` the scan ran; `2` it could not start (a bad argument, an
 output folder that does not exist, a database named with `--retire-db`, `--osv`
 or `--snyk` that does not load, a `-d` path that is not a folder); `3` the target
@@ -453,7 +462,7 @@ the CLI found by itself and cannot read is only a warning.
   the host box showed before.
 - **Clear results** also stops a running active scan and drops responses still
   waiting to be analysed; nothing from before the clear reappears.
-- **Export › CSV / Markdown** suggests `jsinv-<host>-<date>.csv`, adds the
+- **Export › CSV / Markdown / SBOM** suggests `jsinv-<host>-<date>.csv`, adds the
   extension if you leave it off, and asks before replacing a file. A failed write
   is shown in a dialog, not only in the Log tab.
 - A URL counts as analysed only once a real body arrived: a `304 Not Modified`,

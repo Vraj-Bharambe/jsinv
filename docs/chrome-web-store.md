@@ -19,7 +19,7 @@ readable as shipped.
     not only in license banners, and reads versions from the live page.
   • Matches them against retire.js and OSV (GitHub advisories), with severity, CVE,
     fixed version and the exact file and line as evidence.
-  • Exports CSV, Markdown and JSON for reports.
+  • Exports CSV, Markdown and JSON for reports, and a CycloneDX SBOM.
   • In-scope only: scans only the hosts in your engagement scope.
   • Optional Burp Suite sync, with the jsinv Burp extension.
 
@@ -57,7 +57,7 @@ the known vulnerabilities for them, for authorised security testing.
 - **webNavigation:** Resets a tab's findings when the tab navigates to a new page.
 - **tabs:** Reads the current tab's URL so the panel can show that page's findings
   and apply the user's in-scope host list.
-- **downloads:** Saves the CSV, Markdown and JSON reports when the user presses
+- **downloads:** Saves the CSV, Markdown, JSON and SBOM reports when the user presses
   Export.
 - **alarms:** Runs the optional Burp Suite sync once a minute while it is turned on.
 - **Host permission (`<all_urls>`):** The extension is used on whichever site the
