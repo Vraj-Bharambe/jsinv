@@ -93,6 +93,37 @@ for (const file of ["../jsinv-ext/collector.js", "../jsinv-collect.js"]) {
     check(`${file.split("/").pop()}: ${what} is ${name}`, names.length === 1 && names[0] === name);
   }
 }
+// Pages that used to add a wrong or repeated row; each must give exactly these.
+const ctor = (version) => Object.assign(function () {}, { VERSION: version });
+const swal = { version: "11.14.2" };
+const el = (o) => ({ tagName: "DIV", ...o });
+for (const file of ["../jsinv-ext/collector.js", "../jsinv-collect.js"]) {
+  for (const [what, globals, want, elements] of [
+    ["a page's own \"var VERSION\" is no component", { VERSION: "1.4.2" }, []],
+    ["three names for one object are one row", { swal, Swal: swal, Sweetalert2: swal }, ["Sweetalert2 11.14.2"]],
+    ["two libraries on one version are two rows", { moment: { version: "2.0.0" }, Other: { version: "2.0.0" } }, ["Moment.js 2.0.0", "Other 2.0.0"]],
+    ["CKEditor 5 is not also CKEditor 4", { CKEDITOR: { version: "43.2.0" }, CKEDITOR_VERSION: "43.2.0" }, ["CKEditor 5 43.2.0"]],
+    ["CKEditor 4", { CKEDITOR: { version: "4.22.1" } }, ["CKEditor 4.22.1"]],
+    ["Preact compat is not React", { React: { version: "18.3.1", unmountComponentAtNode: fn } }, ["Preact "]],
+    ["React 18 and its odd ReactDOM version", { React: { version: "18.3.1" }, ReactDOM: { version: "18.3.1-next-f1338f8080-20240426" } },
+      ["React 18.3.1", "React DOM 18.3.1-next-f1338f8080-20240426"]],
+    ["Bootstrap 3 with only its modal", { jQuery: { fn: { jquery: "3.7.1", modal: { Constructor: ctor("3.4.1") } } } }, ["Bootstrap 3.4.1", "jQuery 3.7.1"]],
+    ["a bundled Vue 3 app", {}, ["Vue.js 3.5.12"], [el({ __vue_app__: { version: "3.5.12" } })]],
+    ["a bundled Vue 2 app", {}, ["Vue.js 2.7.16"], [el({ __vue__: { $options: { _base: { version: "2.7.16" } } } }), el({})]],
+  ]) {
+    const sent = [];
+    const w = { ...globals, location: page.location, performance: page.performance,
+      document: { title: "t", querySelector: () => null, querySelectorAll: (s) => (s === "*" && elements) || [] },
+      setTimeout() {}, setInterval() {}, addEventListener() {}, postMessage: (m) => sent.push(m),
+      copy() {}, console: { log() {}, table() {} } };
+    w.window = w.self = w.top = w.parent = w;
+    vm.createContext(w);
+    vm.runInContext(fs.readFileSync(new URL(file, import.meta.url), "utf8"), w);
+    const got = (w.__jsinv || sent[0].data).components.map((c) => `${c.name} ${c.version}`).sort();
+    check(`${file.split("/").pop()}: ${what}`, JSON.stringify(got) === JSON.stringify([...want].sort()));
+    if (JSON.stringify(got) !== JSON.stringify([...want].sort())) console.log("        got", got);
+  }
+}
 check("jQuery is reported once", all.filter((c) => norm(c.name) === "jquery").length === 1);
 check("nothing from the database runs: no calls, no new, no require", called === 0 && !fromDb("evil") && !fromDb("react") && !fromDb("jPlayer"));
 check("a library absent from the page reports nothing", !all.some((c) => norm(c.name) === "axios"));

@@ -36,7 +36,7 @@ public final class OsvSnapshot {
                 if (!name.toLowerCase().endsWith(".json") || name.startsWith("MAL-")) continue;
                 try {
                     Map<String, Object> rec = OsvDB.compact(Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8)));
-                    if (rec != null && !Json.str(rec.get("id")).startsWith("MAL-")) out.add(rec);
+                    if (rec != null) out.add(rec);
                 } catch (RuntimeException bad) {
                     // one unreadable advisory must not stop the rest
                 }
