@@ -117,7 +117,7 @@ async function analyzeDiscovered(tabId, url, depth = 0, hops = 0) {
 }
 
 // Where the extension's own 3xx responses point. A "manual" fetch hides the
-// Location header, but webRequest still reports the hop (tabId -1).
+// Location header, but webRequest still sees it (tabId -1).
 const ownRedirects = new Map();
 function noteOwnRedirect(from, to) {
   ownRedirects.set(from.split("#")[0], to);
@@ -930,6 +930,21 @@ api.webRequest.onBeforeRedirect.addListener(
     }
   },
   { urls: ["http://*/*", "https://*/*"] }
+);
+
+// Firefox reports no onBeforeRedirect for a fetch that will not follow the hop
+// itself, so read where it points from the response headers.
+api.webRequest.onHeadersReceived.addListener(
+  (details) => {
+    if (details.tabId >= 0 || details.statusCode < 300 || details.statusCode > 399) return;
+    const loc = (details.responseHeaders || []).find((h) => h.name.toLowerCase() === "location");
+    if (!loc || !loc.value) return;
+    try {
+      noteOwnRedirect(details.url, new URL(loc.value, details.url).href);
+    } catch { /* malformed Location: not followed */ }
+  },
+  { urls: ["http://*/*", "https://*/*"] },
+  ["responseHeaders"]
 );
 
 // Committed navigations, with their redirect provenance. More reliable than

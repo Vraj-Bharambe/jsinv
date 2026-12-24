@@ -2,6 +2,13 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Browser extension
+- **Firefox scans moved files again.** With "same origin only" on, a file from a manifest
+  or service worker that redirected to another path on the same site was skipped in
+  Firefox, so its libraries were missing. New in 3.0.5; Chromium was not affected.
+
 ## [3.0.5]
 
 ### All engines

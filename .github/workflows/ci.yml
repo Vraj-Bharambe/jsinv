@@ -99,6 +99,9 @@ jobs:
       - name: Asset-manifest keys are not requested as paths
         run: python3 tests/manifest_test.py
 
+      - name: OSV package names for libraries retire.js names differently
+        run: python3 tests/npm_name_test.py
+
       - name: OSV matching is the same in Python, the browser extension and Burp
         run: node tests/osv-parity.mjs
 
@@ -120,7 +123,7 @@ jobs:
           if-no-files-found: error
 
   browser:
-    name: Browser end-to-end (Chromium)
+    name: Browser end-to-end (Chromium and Firefox)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -141,6 +144,10 @@ jobs:
       - name: Run the extension end to end
         # Extensions only load in headed Chromium, hence xvfb.
         run: xvfb-run -a node tests/e2e.mjs
+
+      - name: Run the Firefox build in Firefox
+        # Firefox and geckodriver come with the runner image.
+        run: node tests/firefox-redirect.mjs
 
       - uses: actions/upload-artifact@v4
         if: always()

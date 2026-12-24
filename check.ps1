@@ -191,6 +191,20 @@ if ($LASTEXITCODE -eq 0) {
     Bad "report output (extension)"
     ShowTail $expOut 20
 }
+$npmOut = & $py tests/npm_name_test.py 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "OSV package names (python): $($npmOut | Select-Object -Last 1)"
+} else {
+    Bad "OSV package names (python)"
+    ShowTail $npmOut 20
+}
+$manOut = & $py tests/manifest_test.py 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "manifest keys are not requested as paths: $($manOut | Select-Object -Last 1)"
+} else {
+    Bad "manifest assets"
+    ShowTail $manOut 20
+}
 $credOut = & $py tests/cred_scope_test.py 2>&1
 if ($LASTEXITCODE -eq 0) {
     Ok "CLI keeps -H/--cookie on the target host: $($credOut | Select-Object -Last 1)"
@@ -255,6 +269,23 @@ if (-not $Quick) {
         }
     } else {
         Skip "playwright not installed (npm i -D playwright, then npx playwright install chromium)"
+    }
+}
+
+if (-not $Quick) {
+    Step "10. Firefox: scanning and redirects"
+    $gecko = if ($env:GECKODRIVER) { $env:GECKODRIVER } else { "geckodriver" }
+    if (Get-Command $gecko -ErrorAction SilentlyContinue) {
+        # geckodriver finds an installed Firefox by itself on Windows.
+        $ffOut = & node "tests\firefox-redirect.mjs" 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Ok "Firefox: $($ffOut | Select-Object -Last 1)"
+        } else {
+            Bad "Firefox"
+            ShowTail $ffOut 30
+        }
+    } else {
+        Skip "geckodriver not on PATH (or set GECKODRIVER)"
     }
 }
 

@@ -56,6 +56,16 @@ public final class Probe {
         x.store.replace(kind, null);
     }
 
+    /** Databases > Update for OSV, from a test server instead of the real 220 MB archive. */
+    public void updateOsvFrom(String url) {
+        Databases.SOURCES[1][2] = url;
+        x.dbs.update(List.of("osv"), false);
+    }
+
+    public boolean updating() {
+        return x.dbs.job != null;
+    }
+
     public void rescore() {
         x.rescoreAll("test");
     }

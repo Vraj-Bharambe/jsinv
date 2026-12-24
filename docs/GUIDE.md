@@ -497,7 +497,7 @@ the CLI found by itself and cannot read is only a warning.
 ```
 
 Same checks, same order, same exit code either way; `check.sh` is what CI runs.
-Add `--quick` (or `-Quick`) to skip the browser test. Run it before every commit.
+Add `--quick` (or `-Quick`) to skip the browser tests. Run it before every commit.
 
 On Windows, use `python` rather than `python3` — that is what the python.org
 installer puts on PATH. If PowerShell blocks the script:
@@ -514,15 +514,15 @@ pwsh -NoProfile -Command "[void][System.Management.Automation.Language.Parser]::
 ```
 
 **Changing detection.** Edit `jsinv_core.py` and nothing else — it is the single
-source of truth. The CLI and the Burp extension import it directly; the browser
-extension's `rules.js` is *generated* from it:
+source of truth. The CLI imports it directly; the browser extension's `rules.js` and
+the Burp extension's `rules.json` are *generated* from it:
 
 ```bash
-python3 gen_js_rules.py        # regenerate rules.js
+python3 gen_js_rules.py        # regenerate rules.js and rules.json
 ./check.sh                     # both engines must report the same number of checks
 ```
 
-CI fails if `rules.js` is stale. That guard exists because the one bug that cost
+CI fails if either is stale. That guard exists because the one bug that cost
 this project most was a hand-copied detector table drifting out of sync: the Burp
 extension silently fell to 49 signatures against the CLI's 79 and under-reported
 on live targets. Generated files are never edited by hand.
