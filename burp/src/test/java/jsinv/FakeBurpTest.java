@@ -1,20 +1,29 @@
 package jsinv;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.swing.SwingUtilities;
+
+import com.sun.net.httpserver.HttpServer;
 
 import burp.api.montoya.core.BurpSuiteEdition;
 import burp.api.montoya.core.ToolType;
 import burp.api.montoya.scanner.ConsolidationAction;
 import burp.api.montoya.http.message.HttpRequestResponse;
+import burp.api.montoya.http.message.responses.HttpResponse;
 
 /**
  * Runs the real extension against FakeBurp: passive capture, filtering, issues,
@@ -37,6 +46,10 @@ public final class FakeBurpTest {
             Thread.sleep(50);
         }
         return cond.getAsBoolean();
+    }
+
+    private static boolean logged(FakeBurp burp, String text) {
+        return new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains(text));
     }
 
     private static boolean has(jsinv.burp.Probe p, String comp, String ver) {
@@ -145,6 +158,32 @@ public final class FakeBurpTest {
         check("import skips images before reading them", !probe.seen("https://app.test/pic.png")
                 && waitFor(() -> new ArrayList<>(burp.log).stream().anyMatch(l -> l.contains(", 1 queued,"))));
 
+        // a full queue drops the oldest response, and a later import still analyses it
+        CountDownLatch busy = new CountDownLatch(2), release = new CountDownLatch(1);
+        for (int i = 0; i < 2; i++) {
+            HttpResponse plain = FakeBurp.response(200, "script", "var x;", Map.of());
+            HttpResponse slow = FakeBurp.proxy(HttpResponse.class, (p, m, a) -> {
+                if (Thread.currentThread().getName().startsWith("jsinv-worker")) {
+                    busy.countDown();
+                    release.await();
+                }
+                return m.invoke(plain, a);
+            });
+            burp.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/slow" + i + ".js", slow, ToolType.PROXY));
+        }
+        boolean stuck = busy.await(5, TimeUnit.SECONDS);
+        HttpResponse backbone = FakeBurp.response(200, "script", "/*! Backbone.js 1.1.0 */", Map.of());
+        for (int i = 0; i < 201; i++) {     // one more than the queue holds
+            burp.handler.handleHttpResponseReceived(FakeBurp.received("https://app.test/q/" + i + ".js",
+                    i == 0 ? backbone : FakeBurp.response(200, "script", "var x;", Map.of()), ToolType.PROXY));
+        }
+        check("a response dropped from the full queue is not marked as seen", stuck
+                && !probe.seen("https://app.test/q/0.js") && probe.seen("https://app.test/q/1.js"));
+        release.countDown();
+        burp.history.add(FakeBurp.rr(FakeBurp.request("https://app.test/q/0.js", List.of()), backbone));
+        probe.importHistory();
+        check("a later import analyses the dropped response", waitFor(() -> has(probe, "Backbone.js", "1.1.0")));
+
         // In-scope only hides rows outside Burp's scope, and they come back
         burp.scope = u -> !u.contains("app.test");
         probe.setScopeOnly(true);
@@ -212,6 +251,46 @@ public final class FakeBurpTest {
         for (String line : burp.log) if (line.contains("[!] worker") || line.contains("Exception")) errors.add(line);
         check("no worker errors in the log", errors.isEmpty());
         for (String e : errors) System.out.println("      " + e);
+
+        // a download that arrives but cannot be read must not cost the OSV data already in use
+        HttpServer files = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        files.setExecutor(Executors.newCachedThreadPool());
+        files.createContext("/broken.zip", e -> {
+            e.sendResponseHeaders(200, 9);
+            e.getResponseBody().write("not a zip".getBytes(StandardCharsets.UTF_8));
+            e.close();
+        });
+        files.createContext("/endless.zip", e -> {
+            e.sendResponseHeaders(200, 0);
+            try (OutputStream out = e.getResponseBody()) {
+                while (true) {
+                    out.write(new byte[65536]);
+                    Thread.sleep(5);
+                }
+            } catch (InterruptedException | IOException stopped) {
+                // the client hung up: what this test waits for
+            }
+        });
+        files.start();
+        String at = "http://127.0.0.1:" + files.getAddress().getPort();
+        FakeBurp db = new FakeBurp();
+        db.prefs.put("auto_db", "0");
+        jsinv.burp.Jsinv dbExt = new jsinv.burp.Jsinv();
+        dbExt.initialize(db.api());
+        jsinv.burp.Probe dbProbe = new jsinv.burp.Probe(dbExt);
+        waitFor(() -> dbProbe.hasDb("osv"));
+        dbProbe.updateOsvFrom(at + "/broken.zip");
+        check("a broken OSV download falls back to the bundled snapshot", waitFor(() -> !dbProbe.updating())
+                && logged(db, "osv load failed") && dbProbe.hasDb("osv"));
+
+        // unloading the extension stops a running download and leaves no partial file
+        File part = new File(home, ".jsinv/osv-npm.download.zip");
+        dbProbe.updateOsvFrom(at + "/endless.zip");
+        boolean running = waitFor(() -> part.length() > 0);
+        db.unloading.run();
+        check("unload stops a running database download", running && waitFor(() -> !dbProbe.updating())
+                && logged(db, "download stopped") && !part.exists());
+        files.stop(0);
 
         // Community: Professional only, so nothing is registered and the output says why
         FakeBurp ce = new FakeBurp();
