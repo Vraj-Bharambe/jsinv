@@ -4,6 +4,11 @@ Notable changes per release, newest first.
 
 ## [Unreleased]
 
+### All engines: reports
+- **SBOM export.** CycloneDX 1.6 JSON with every component, where it was seen, and its
+  known vulnerabilities: `--sbom FILE` in the CLI, **Export › SBOM** in the browser and
+  Burp. A component gets an npm package URL only when its npm name is known.
+
 ### All engines: names and versions
 - **More libraries are found inside minified code and bundles**, with their version:
   Bootstrap 3 to 5, Vue 2 and 3, React and React DOM, AngularJS, Knockout, Leaflet,

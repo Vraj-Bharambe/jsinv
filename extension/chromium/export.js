@@ -1,4 +1,4 @@
-// export.js - the CSV and Markdown reports, built from the panel's state.
+// export.js - the CSV, Markdown and SBOM reports, built from the panel's state.
 //
 // No DOM and no browser API here, so tests/export-test.mjs runs the same code
 // in Node. Everything a report shows about a component (its name, version and
@@ -6,7 +6,8 @@
 // cell is treated as hostile: formulas are neutralised in CSV, markup is escaped
 // in Markdown.
 
-import { severityLabel, severityRank, maxSeverity } from "./detect.js";
+import { severityLabel, severityRank, maxSeverity, npmName } from "./detect.js";
+import { CORE_VERSION, NPM_NAMES } from "./rules.js";
 
 export const sevOf = (row) => (row.vulns && row.vulns.length ? maxSeverity(row.vulns) : "");
 
@@ -145,6 +146,65 @@ export function toMarkdown(state, now = new Date()) {
     out.push("");
   }
   return out.join("\n");
+}
+
+// ---------------------------------------------------------------- CycloneDX
+// Ports of npm_purl and cyclonedx in jsinv_core.py; tests/engine-parity.mjs compares them.
+const NPM_METHODS = ["package.json", "cdn-pkg@ver", "map:source-path", "map:node_modules", "url:node_modules"];
+
+/** Package URL, or "" when the npm name would be a guess. */
+export function npmPurl(row) {
+  const comp = row.component.trim();
+  const version = row.version || "";
+  if (!(Object.hasOwn(NPM_NAMES, comp.toLowerCase()) || comp.startsWith("@")
+    || (row.methods || []).some((m) => NPM_METHODS.includes(m)))) return "";
+  const name = npmName(comp).toLowerCase();
+  if (!/^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/.test(name)
+    || !/^[0-9A-Za-z.+~_-]*$/.test(version)) return "";
+  return `pkg:npm/${name.replace("@", "%40")}${version ? `@${version.replaceAll("+", "%2B")}` : ""}`;
+}
+
+/** The inventory as a CycloneDX 1.6 SBOM, with its known vulnerabilities. */
+export function toCycloneDx(rows, target) {
+  const components = [], vulnerabilities = [];
+  for (const r of rows) {
+    const ref = `${r.component}@${r.version || ""}`;
+    const purl = npmPurl(r);
+    components.push({
+      type: r.component.startsWith("asset:") ? "file" : "library", "bom-ref": ref, name: r.component,
+      ...(r.version && { version: r.version }), ...(purl && { purl }),
+      properties: [{ name: "jsinv:confidence", value: r.confidence }],
+      evidence: { occurrences: (r.locations || []).map((l) => ({
+        location: l.file, ...(l.line && { line: l.line }), additionalContext: l.method })) },
+    });
+    for (const v of r.vulns || []) {
+      // one advisory can name several CVEs; an importer needs one id per entry
+      const cves = (v.cve || "").split(",").map((x) => x.trim()).filter(Boolean);
+      for (const id of cves.length ? cves : [v.id]) {
+        vulnerabilities.push({
+          ...(id && { id }), ...(v.source && { source: { name: v.source } }),
+          ratings: [{ severity: v.severity || "unknown" }],
+          ...(v.summary && { description: v.summary }),
+          ...(v.below && { recommendation: `Upgrade to ${v.below} or later` }),
+          ...(/^https?:\/\//.test(v.info || "") && { advisories: [{ url: v.info }] }),
+          affects: [{ ref }],
+        });
+      }
+    }
+  }
+  return {
+    $schema: "http://cyclonedx.org/schema/bom-1.6.schema.json",
+    bomFormat: "CycloneDX", specVersion: "1.6",
+    serialNumber: `urn:uuid:${crypto.randomUUID()}`, version: 1,
+    metadata: {
+      timestamp: `${new Date().toISOString().slice(0, 19)}Z`,
+      tools: { components: [{ type: "application", name: "jsinv", version: CORE_VERSION }] },
+      component: { type: "application", "bom-ref": "target", name: target },
+    },
+    components,
+    dependencies: [{ ref: "target", dependsOn: components.map((c) => c["bom-ref"]) }],
+    vulnerabilities,
+  };
 }
 
 /** jsinv-<host>-<yyyymmddhhmm> */

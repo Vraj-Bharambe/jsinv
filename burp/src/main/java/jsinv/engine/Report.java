@@ -2,16 +2,20 @@ package jsinv.engine;
 
 import java.io.File;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** CSV, Markdown and JSON output: ports of the core's csv_document, render_markdown and rows_to_json. */
+/** CSV, Markdown, JSON and SBOM output: ports of the core's csv_document, render_markdown, rows_to_json and cyclonedx. */
 public final class Report {
     private static final Pattern CTRL = Pattern.compile("[\\r\\n\\t]+");
     private static final Pattern BREAKS = Pattern.compile("[\\r\\n]+");
@@ -188,6 +192,82 @@ public final class Report {
             out.add(m);
         }
         return out;
+    }
+
+    // Ports of npm_purl and cyclonedx in jsinv_core.py; tests/engine-parity.mjs compares them.
+    private static final Set<String> NPM_METHODS = Set.of(
+            "package.json", "cdn-pkg@ver", "map:source-path", "map:node_modules", "url:node_modules");
+    private static final Pattern NPM_PURL = Pattern.compile("(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*");
+    private static final Pattern PURL_VERSION = Pattern.compile("[0-9A-Za-z.+~_-]*");
+
+    /** Package URL, or "" when the npm name would be a guess. */
+    static String npmPurl(Row r) {
+        String comp = r.component.strip();
+        if (!Rules.NPM_NAMES.containsKey(comp.toLowerCase()) && !comp.startsWith("@")
+                && r.methods.stream().noneMatch(NPM_METHODS::contains)) return "";
+        String name = Core.npmName(comp).toLowerCase();
+        if (!NPM_PURL.matcher(name).matches() || !PURL_VERSION.matcher(r.version).matches()) return "";
+        return "pkg:npm/" + name.replace("@", "%40") + (r.version.isEmpty() ? "" : "@" + r.version.replace("+", "%2B"));
+    }
+
+    /** The inventory as a CycloneDX 1.6 SBOM, with its known vulnerabilities. */
+    public static Map<String, Object> cyclonedx(List<Row> rows, String target) {
+        List<Object> components = new ArrayList<>(), refs = new ArrayList<>(), vulns = new ArrayList<>();
+        for (Row r : rows) {
+            String ref = r.component + "@" + r.version;
+            refs.add(ref);
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("type", r.component.startsWith("asset:") ? "file" : "library");
+            c.put("bom-ref", ref);
+            c.put("name", r.component);
+            if (!r.version.isEmpty()) c.put("version", r.version);
+            String purl = npmPurl(r);
+            if (!purl.isEmpty()) c.put("purl", purl);
+            c.put("properties", List.of(Map.of("name", "jsinv:confidence", "value", r.confidence)));
+            List<Object> seen = new ArrayList<>();
+            for (Map<String, Object> loc : r.locations) {
+                Map<String, Object> o = new LinkedHashMap<>();
+                o.put("location", Json.str(loc.get("file")));
+                if (Json.truthy(loc.get("line"))) o.put("line", loc.get("line"));
+                o.put("additionalContext", Json.str(loc.get("method")));
+                seen.add(o);
+            }
+            c.put("evidence", Map.of("occurrences", seen));
+            components.add(c);
+            for (Map<String, Object> v : r.vulns) {
+                // one advisory can name several CVEs; an importer needs one id per entry
+                List<String> ids = new ArrayList<>();
+                for (String x : Json.str(v.get("cve")).split(",")) if (!x.isBlank()) ids.add(x.strip());
+                if (ids.isEmpty()) ids.add(Json.str(v.get("id")));
+                for (String id : ids) {
+                    Map<String, Object> e = new LinkedHashMap<>();
+                    if (!id.isEmpty()) e.put("id", id);
+                    if (Json.truthy(v.get("source"))) e.put("source", Map.of("name", v.get("source")));
+                    e.put("ratings", List.of(Map.of("severity", Json.truthy(v.get("severity")) ? v.get("severity") : "unknown")));
+                    if (Json.truthy(v.get("summary"))) e.put("description", v.get("summary"));
+                    if (Json.truthy(v.get("below"))) e.put("recommendation", "Upgrade to " + v.get("below") + " or later");
+                    String info = Json.str(v.get("info"));
+                    if (info.startsWith("https://") || info.startsWith("http://")) e.put("advisories", List.of(Map.of("url", info)));
+                    e.put("affects", List.of(Map.of("ref", ref)));
+                    vulns.add(e);
+                }
+            }
+        }
+        Map<String, Object> bom = new LinkedHashMap<>();
+        bom.put("$schema", "http://cyclonedx.org/schema/bom-1.6.schema.json");
+        bom.put("bomFormat", "CycloneDX");
+        bom.put("specVersion", "1.6");
+        bom.put("serialNumber", "urn:uuid:" + UUID.randomUUID());
+        bom.put("version", 1);
+        bom.put("metadata", Map.of(
+                "timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString(),
+                "tools", Map.of("components", List.of(
+                        Map.of("type", "application", "name", "jsinv", "version", Rules.CORE_VERSION))),
+                "component", Map.of("type", "application", "bom-ref", "target", "name", target)));
+        bom.put("components", components);
+        bom.put("dependencies", List.of(Map.of("ref", "target", "dependsOn", refs)));
+        bom.put("vulnerabilities", vulns);
+        return bom;
     }
 
     /** One line per vulnerability source for a report header: name, size and file date. */

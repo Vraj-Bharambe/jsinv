@@ -49,6 +49,7 @@ import burp.api.montoya.ui.editor.EditorOptions;
 import burp.api.montoya.ui.editor.RawEditor;
 
 import jsinv.engine.Core;
+import jsinv.engine.Json;
 import jsinv.engine.Report;
 import jsinv.engine.Row;
 
@@ -205,6 +206,7 @@ final class MainTab {
         ex.add(null);
         ex.add(Look.item("CSV...", e -> exportCsv()));
         ex.add(Look.item("Markdown...", e -> exportMd()));
+        ex.add(Look.item("SBOM (CycloneDX)...", e -> exportSbom()));
         r1.add(Look.menuButton("Export", ex));
         r1.add(Box.createHorizontalStrut(6));
         List<JMenuItem> tools = new ArrayList<>();
@@ -515,15 +517,16 @@ final class MainTab {
 
     /** Save dialog: filters by type, suggests a name, adds the extension, asks before replacing. */
     private String chooseSave(String title, String ext, String kind) {
+        String last = ext.substring(ext.lastIndexOf('.') + 1);   // json of cdx.json: all the filter can match
         JFileChooser chooser = new JFileChooser();
         if (exportDir != null) chooser.setCurrentDirectory(exportDir);
         chooser.setDialogTitle(title);
-        chooser.setFileFilter(new FileNameExtensionFilter(kind + " (*." + ext + ")", ext));
+        chooser.setFileFilter(new FileNameExtensionFilter(kind + " (*." + ext + ")", last));
         chooser.setSelectedFile(new File(chooser.getCurrentDirectory(), x.exportName(ext)));
         while (true) {
             if (chooser.showSaveDialog(parent()) != JFileChooser.APPROVE_OPTION) return null;
             String path = chooser.getSelectedFile().getAbsolutePath();
-            if (!path.toLowerCase().endsWith("." + ext)) path += "." + ext;
+            if (!path.toLowerCase().endsWith("." + last)) path += "." + ext;
             File f = new File(path);
             if (f.exists() && JOptionPane.showConfirmDialog(parent(), f.getName() + " already exists.\nReplace it?", title,
                     JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
@@ -577,5 +580,16 @@ final class MainTab {
             text = x.markdown(rows);
         }
         write(path, text, false, "Markdown", rows.size());
+    }
+
+    private void exportSbom() {
+        String path = chooseSave("Export SBOM", "cdx.json", "CycloneDX SBOM");
+        if (path == null) return;
+        List<Row> rows = x.sortedRows();
+        String text;
+        synchronized (x.inv.lock) {
+            text = Json.write(Report.cyclonedx(rows, x.mainHost()));
+        }
+        write(path, text, false, "SBOM", rows.size());
     }
 }

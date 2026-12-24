@@ -32,7 +32,7 @@ Everything stays in your browser's storage on your computer:
 - **Findings received from your own Burp Suite**, if you turn on Burp sync: kept
   until you clear them.
 
-Reports (CSV, Markdown, JSON) are saved only when you press Export, to a location
+Reports (CSV, Markdown, JSON, SBOM) are saved only when you press Export, to a location
 you choose.
 
 ## Network requests

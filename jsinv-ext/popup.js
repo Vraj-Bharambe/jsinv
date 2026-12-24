@@ -7,7 +7,7 @@
 
 import { severityLabel, severityRank } from "./detect.js";
 import { api, ENGINE, hasHostAccess } from "./platform.js";
-import { sevOf, shortLocation, toCsv, toMarkdown, exportStamp } from "./export.js";
+import { sevOf, shortLocation, toCsv, toMarkdown, toCycloneDx, exportStamp } from "./export.js";
 
 const $ = (id) => document.getElementById(id);
 const SEV_KEYS = ["critical", "high", "medium", "low"];
@@ -334,6 +334,11 @@ function exportMd() {
   download(`${stamp()}.md`, toMarkdown(state), "text/markdown;charset=utf-8");
 }
 
+function exportSbom() {
+  download(`${stamp()}.cdx.json`, JSON.stringify(toCycloneDx(state.rows, state.origin || "page"), null, 2),
+    "application/json");
+}
+
 /** The shape jsinv.py --browser-json consumes, so the CLI can pick up where this left off. */
 function exportCli() {
   const components = state.rows.map((r) => ({
@@ -548,7 +553,7 @@ $("burpClear").addEventListener("click", async (e) => {
 
 // 4 - export
 for (const [id, fn] of [["exportJson", exportJson], ["exportCsv", exportCsv],
-  ["exportMd", exportMd], ["exportCli", exportCli]]) {
+  ["exportMd", exportMd], ["exportSbom", exportSbom], ["exportCli", exportCli]]) {
   $(id).addEventListener("click", () => {
     closeMenus();
     fn();

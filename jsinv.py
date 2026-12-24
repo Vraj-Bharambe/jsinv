@@ -843,14 +843,18 @@ def write_outputs(rows, sc, args):
         with io.open(args.json, "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(payload, indent=2, default=str))
         print("[*] JSON     -> %s" % args.json)
+    target = ", ".join(args.url) if args.url else (args.dir or args.har or
+                                                   args.browser_json or "-")
+    if args.sbom:
+        with io.open(args.sbom, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(core.cyclonedx(rows, target), indent=2))
+        print("[*] SBOM     -> %s" % args.sbom)
     if args.csv:
         # utf-8-sig: the BOM is what makes Excel read UTF-8; cells are formula-safe
         with io.open(args.csv, "w", newline="", encoding="utf-8-sig") as f:
             f.write(core.csv_document(rows))
         print("[*] CSV      -> %s" % args.csv)
     if args.md:
-        target = ", ".join(args.url) if args.url else (args.dir or args.har or
-                                                       args.browser_json or "-")
         meta = [("Target", target),
                 ("Generated", time.strftime("%Y-%m-%d %H:%M:%S")),
                 ("Files analysed", str(len(sc.assets))),
@@ -905,6 +909,7 @@ def prompt_args(ap):
         argv += ["--browser-json", bj]
     base = ask("Output name [default: inventory]: ") or "inventory"
     argv += ["--md", base + ".md", "--csv", base + ".csv", "--json", base + ".json",
+             "--sbom", base + ".cdx.json",
              "--log", base + "-crawl.log"]
     if ask("Guess lazily loaded webpack chunks? [y/N]: ").lower() == "y":
         argv.append("--guess-chunks")
@@ -989,6 +994,7 @@ def build_parser():
     det.add_argument("--fast", action="store_true",
                      help="speed preset: smaller scan window, medium confidence floor")
     det.add_argument("--json"), det.add_argument("--csv"), det.add_argument("--md")
+    det.add_argument("--sbom", metavar="FILE", help="CycloneDX 1.6 JSON SBOM (name it *.cdx.json)")
     det.add_argument("--log", help="write the -v crawl trace here instead of stderr")
     det.add_argument("-v", "--verbose", action="store_true")
     det.add_argument("--selftest", action="store_true",
@@ -1009,7 +1015,7 @@ def safe_console():
 
 def check_output_paths(ap, args):
     """Fail before the scan, not after it, when a report cannot be written."""
-    for flag in ("json", "csv", "md", "log"):
+    for flag in ("json", "csv", "md", "sbom", "log"):
         path = getattr(args, flag, None)
         if not path:
             continue
