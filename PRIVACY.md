@@ -1,6 +1,6 @@
 # jsinv privacy policy
 
-Applies to the jsinv browser extension for Chrome, Edge and Firefox, and to the
+Applies to the jsinv browser extension, and to the
 jsinv Burp Suite extensions and command-line tool. Last updated 17 December 2026.
 
 **In short:** jsinv analyses the websites you choose to inspect entirely on your
