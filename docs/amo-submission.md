@@ -55,7 +55,7 @@ Permissions:
   version properties such as `window.jQuery.fn.jquery`; `bridge.js` passes them
   to the background.
 - `webRequest`: lists the scripts a page loads and the redirects it follows
-  (observe only: `onCompleted`, `onBeforeRedirect`; no blocking).
+  (observe only: `onCompleted`, `onBeforeRedirect`, `onHeadersReceived`; no blocking).
 - `webNavigation`: resets a tab's inventory when it navigates.
 - `tabs`: the panel shows the current tab's URL and finds its inventory.
 - `storage`, `unlimitedStorage`: the OSV database is tens of MB.
@@ -75,7 +75,7 @@ desktop supports `data_collection_permissions`.
 
 How to test: open any site that loads jQuery, open the jsinv panel. The first
 start downloads the databases (Settings shows progress); the panel then lists
-the libraries with their CVEs. Settings > Run self-test runs 79 detection checks.
+the libraries with their CVEs. Settings > Run self-test runs the detection checks.
 
 ## Listing text
 
