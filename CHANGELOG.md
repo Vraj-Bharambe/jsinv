@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## [Unreleased]
+## [3.1.0]
 
 ### All engines: reports
 - **SBOM export.** CycloneDX 1.6 JSON with every component, where it was seen, and its
