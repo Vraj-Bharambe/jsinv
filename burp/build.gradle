@@ -13,8 +13,13 @@ repositories {
     mavenCentral()
 }
 
+configurations {
+    jython
+}
+
 dependencies {
     compileOnly 'net.portswigger.burp.extensions:montoya-api:2026.7'
+    jython 'org.python:jython-standalone:2.7.4', 'net.portswigger.burp.extender:burp-extender-api:2.3'
 }
 
 java {
@@ -104,5 +109,13 @@ tasks.register('fakeBurpTest', JavaExec) {
     dependsOn testClasses, osvSnapshot
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'jsinv.FakeBurpTest'
+    jvmArgs '-Djava.awt.headless=true'
+}
+
+// The Python build (../jsinv_burp.py) on Jython, against its own simulated Burp.
+tasks.register('pythonBurpTest', JavaExec) {
+    classpath = configurations.jython
+    mainClass = 'org.python.util.jython'
+    args file('../tests/burp_python_test.py').path
     jvmArgs '-Djava.awt.headless=true'
 }

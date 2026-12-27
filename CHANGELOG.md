@@ -2,6 +2,17 @@
 
 Notable changes per release, newest first.
 
+## [Unreleased]
+
+### Burp Suite
+- **The Python (Jython) build is back**, as `jsinv_burp.py` next to `jsinv_core.py`, for
+  those who prefer it to `jsinv-montoya.jar`. It was removed in 3.0.5 and has the fixes
+  made since: page text is never drawn as HTML, only Proxy and Repeater traffic is
+  queued, a full queue no longer holds up the proxy, unquoted `src` and `href` are
+  followed, manifest keys are not requested, and there is an SBOM export.
+- **Python build: Burp's cookie jar is used** when no request to a host was captured. The
+  lookup called a method Burp does not have, so those scans ran without cookies.
+
 ## [3.1.0]
 
 ### All engines: reports

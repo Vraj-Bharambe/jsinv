@@ -156,12 +156,22 @@ if ((Get-Command gradle -ErrorAction SilentlyContinue) -and (Get-Command java -E
         Bad "Montoya extension"
         ShowTail $javaOut 30
     }
+    Push-Location burp
+    $jyOut = & gradle --no-daemon -q pythonBurpTest 2>&1
+    $jyCode = $LASTEXITCODE
+    Pop-Location
+    if ($jyCode -eq 0) {
+        Ok "Python build on Jython, simulated Burp: $($jyOut | Select-Object -Last 1)"
+    } else {
+        Bad "Python Burp extension"
+        ShowTail $jyOut 60
+    }
 } else {
     Write-Host "   skip Java 17+ and Gradle not installed: the parity tests below skip Java" -ForegroundColor Yellow
 }
 
 Step "7. Python syntax"
-$pycOut = & $py -m py_compile jsinv_core.py jsinv.py gen_js_rules.py build_ext.py 2>&1
+$pycOut = & $py -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py 2>&1
 $pycCode = $LASTEXITCODE
 if ($pycCode -eq 0) {
     Ok "all python files compile"

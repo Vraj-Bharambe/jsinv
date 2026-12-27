@@ -89,7 +89,22 @@ Edition it loads nothing and says so in its output. Burp Suite DAST is not suppo
 
 Get `jsinv-montoya.jar` from the [latest release](https://github.com/Vraj-Bharambe/jsinv/releases/latest),
 or run `cd burp && ./gradlew jar` in a clone. In Burp: **Extensions › Installed › Add**,
-*Extension type* **Java**, choose the jar. A **JS Components** tab appears. Then:
+*Extension type* **Java**, choose the jar. A **JS Components** tab appears.
+
+<details><summary>Prefer Python? There is a Jython build too</summary>
+
+It has the same detection, tab, active scan, exports and browser sync. It is slower,
+carries no offline databases, and adds its issues directly instead of through Burp's
+passive scanner. Load one build, not both.
+
+1. Get the [Jython 2.7.4 standalone jar](https://repo1.maven.org/maven2/org/python/jython-standalone/2.7.4/jython-standalone-2.7.4.jar)
+   and select it under **Settings › Extensions › Python environment**.
+2. Keep `jsinv_burp.py` and `jsinv_core.py` from this repository in one folder.
+3. **Extensions › Installed › Add**, *Extension type* **Python**, choose `jsinv_burp.py`.
+
+</details>
+
+Then, in either build:
 
 1. **CVE mapping is automatic.** On first load the extension downloads the retire.js
    and OSV databases into `~/.jsinv` and loads them; the Log tab shows the progress
