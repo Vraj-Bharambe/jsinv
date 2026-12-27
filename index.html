@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css">
+<title>jsinv — find vulnerable JavaScript libraries</title>
+<meta name="description" content="jsinv finds every JavaScript library on a web app, its exact version and the CVEs that apply. For browsers, Burp Suite Professional and the command line.">
+</head><body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap"><a class="brand" href="../index.html">vrajbharambe.in</a><nav><a href="#features">Features</a><a href="#install">Install</a><a href="https://github.com/Vraj-Bharambe/jsinv/blob/main/docs/GUIDE.md">Guide</a><a href="https://github.com/Vraj-Bharambe/jsinv">GitHub</a></nav></div></header>
+<main id="main">
+<section class="hero"><div class="wrap" data-enter>
+<p class="ey"><b>//</b> jsinv · open source · MIT</p>
+<h1 style="max-width:14ch">JS library &amp; CVE scanner</h1>
+<p class="lead" style="max-width:52ch;font-size:clamp(17px,1.9vw,21px);margin-block:22px 30px">Every JavaScript library on a web app, its exact version, and the CVEs that apply — driven by one detection engine across the browser, Burp Suite and the command line.</p>
+<div class="btns"><a class="btn solid" href="https://github.com/Vraj-Bharambe/jsinv/releases">Download</a><a class="btn ghost" href="https://github.com/Vraj-Bharambe/jsinv">GitHub <span class="ar">↗</span></a></div>
+<div class="vis" style="margin-top:clamp(36px,5vw,60px);border:1px solid var(--line);border-radius:12px;overflow:hidden"><img src="img/burp-tab.png" width="1920" height="826" alt="The jsinv tab in Burp Suite: components sorted by severity with their versions, CVEs and evidence"></div>
+</div></section>
+
+<section id="features"><div class="wrap">
+<div class="shead"><span class="n">01</span><h2>What it does</h2></div>
+<div class="rows">
+<div class="r"><div style="max-width:60ch"><h3>Finds what scanners miss</h3><div class="d">Looks in lazily loaded chunks, sourcemaps and service-worker lists, and picks up versions that exist only at runtime.</div></div></div>
+<div class="r"><div style="max-width:60ch"><h3>One inventory across Burp and the browser</h3><div class="d">Findings from Burp appear beside the page you're on, including files that only an active scan reached.</div></div></div>
+<div class="r"><div style="max-width:60ch"><h3>Shows the fix with the finding</h3><div class="d">Each CVE comes with its severity, the version that fixes it and the evidence. Export to Markdown, CSV, JSON or CycloneDX SBOM.</div></div></div>
+<div class="r"><div style="max-width:60ch"><h3>Safe on engagements</h3><div class="d">Respects scope, the active scan sends only GET requests, and there's no telemetry.</div></div></div>
+</div>
+<div class="vis" style="margin-top:28px;border:1px solid var(--line);border-radius:12px;overflow:hidden"><img src="img/browser-panel.png" width="1520" height="1112" loading="lazy" alt="The jsinv browser panel with a severity summary and a list of vulnerable components"></div>
+</div></section>
+
+<section id="install"><div class="wrap">
+<div class="shead"><span class="n">02</span><h2>Install</h2></div>
+<div class="rows">
+<div class="r"><div style="max-width:62ch"><h3>Burp Suite Professional</h3><div class="d">Download <code style="color:var(--accent2)">jsinv-montoya.jar</code>. In Burp: Extensions → Installed → Add → Java → select the file. Community Edition isn't supported.</div></div></div>
+<div class="r"><div style="max-width:62ch"><h3>Chrome, Edge, Brave</h3><div class="d">Unzip <code style="color:var(--accent2)">jsinv-chromium.zip</code>, open <code style="color:var(--accent2)">chrome://extensions</code>, turn on Developer mode and Load unpacked.</div></div></div>
+<div class="r"><div style="max-width:62ch"><h3>Firefox, Zen</h3><div class="d">From a clone, open <code style="color:var(--accent2)">about:debugging</code> → Load Temporary Add-on → <code style="color:var(--accent2)">extension/firefox/manifest.json</code>.</div></div></div>
+</div>
+<pre tabindex="0" style="margin-top:20px"><i># command line — Python 3, no dependencies</i>
+<b>$</b> python3 jsinv.py -u https://app.target.tld/ --md report.md</pre>
+</div></section>
+
+<section id="data"><div class="wrap">
+<div class="shead"><span class="n">03</span><h2>Licence &amp; data</h2></div>
+<p>Free under the <a href="https://github.com/Vraj-Bharambe/jsinv/blob/main/LICENSE" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">MIT licence</a>. Vulnerability data comes from <a href="https://github.com/RetireJS/retire.js" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">retire.js</a> and <a href="https://osv.dev" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">OSV.dev</a>.</p>
+</div></section>
+</main>
+<footer><div class="wrap">
+<div class="names"><a href="../index.html">Vraj Bharambe</a><a href="../jsinv/index.html">jsinv</a><a href="../aix-audit/index.html">AIX_Audit</a><a href="https://github.com/Vraj-Bharambe/Pentest-LLM">Pentest-LLM</a><a href="https://github.com/Vraj-Bharambe">GitHub</a></div>
+<p>Authorized testing only — use these tools on systems you own or are permitted to test.</p>
+</div></footer>
+
+</body></html>
