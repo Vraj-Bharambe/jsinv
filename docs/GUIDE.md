@@ -25,9 +25,10 @@ On Windows substitute `python` for `python3` throughout.
 ---
 
 ```
-jsinv_core.py      detection engine, imported by the CLI; the reference the other ports follow
+jsinv_core.py      detection engine, imported by the CLI and jsinv_burp.py; the reference the ports follow
 jsinv.py           command line scanner (Python 3)
 burp/              Burp Suite extension (Java, Montoya API), a port of jsinv_core.py
+jsinv_burp.py      Burp Suite extension, Python build (Jython 2.7); needs jsinv_core.py beside it
 jsinv-ext/         browser extension source (Manifest V3), one source for both engines
 extension/         ready-to-load builds (chromium/, firefox/), generated - load, don't edit
 build_ext.py       refreshes extension/, emits dist/ and the packages, lints portability
@@ -36,9 +37,9 @@ jsinv-collect.js   browser console collector - runtime versions + real resource 
 build_windows.bat  builds a standalone jsinv.exe
 ```
 
-Three front-ends, one detection engine. The CLI imports `jsinv_core.py` directly;
-the browser extension (JavaScript) and the Burp extension (Java) cannot, so their
-rules are **generated** from the same tables rather than retyped. All three run the
+Three front-ends, one detection engine. The CLI and the Python Burp build import
+`jsinv_core.py` directly; the browser extension (JavaScript) and the Burp extension
+(Java) cannot, so their rules are **generated** from the same tables rather than retyped. All three run the
 identical regression suite, and that is the parity contract.
 
 ## Why it is built this way

@@ -66,7 +66,7 @@ jobs:
 
       - name: Build the Montoya Burp extension
         working-directory: burp
-        run: gradle --no-daemon jar selftest fakeBurpTest
+        run: gradle --no-daemon jar selftest fakeBurpTest pythonBurpTest
 
       - name: Build packages
         run: python3 build_ext.py
@@ -91,6 +91,9 @@ jobs:
              gen_js_rules.py build_windows.bat README.md LICENSE dist/jsinv-cli/
           (cd dist && zip -rq jsinv-cli.zip jsinv-cli)
 
+      - name: Package the Python Burp extension
+        run: zip -j dist/jsinv-burp-python.zip jsinv_burp.py jsinv_core.py LICENSE
+
       - name: Package the Firefox source for addons.mozilla.org review
         run: |
           git archive --format=zip -o "dist/jsinv-firefox-source-${GITHUB_REF_NAME#v}.zip" HEAD \
@@ -113,6 +116,7 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             burp/build/libs/jsinv-montoya.jar
+            dist/jsinv-burp-python.zip
             dist/jsinv-chromium.zip
             dist/jsinv-firefox-signed.xpi
             dist/jsinv-firefox.xpi
@@ -125,6 +129,7 @@ jobs:
             | File | For | How |
             |---|---|---|
             | `jsinv-montoya.jar` | Burp Suite Professional | Extensions → Add → Java → this jar. No Jython needed. |
+            | `jsinv-burp-python.zip` | Burp Suite, Python build | only instead of the jar: unzip, set Jython in Burp's Python environment, then Extensions → Add → Python → `jsinv_burp.py` |
             | `jsinv-chromium.zip` | Chrome, Edge, Brave | unzip, then `chrome://extensions` → Developer mode → Load unpacked |
             | `jsinv-firefox-signed.xpi` | Firefox, Zen, LibreWolf | open it in Firefox (or drag it onto the window) → Add. Permanent. Present when the release was signed. |
             | `jsinv-firefox.xpi` | Firefox, Zen, LibreWolf | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on (gone after a restart) |

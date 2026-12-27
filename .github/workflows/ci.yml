@@ -69,6 +69,10 @@ jobs:
         working-directory: burp
         run: gradle --no-daemon jar selftest fakeBurpTest
 
+      - name: Python Burp extension runs on Jython against a simulated Burp
+        working-directory: burp
+        run: gradle --no-daemon pythonBurpTest
+
       - name: Extension portability lint and build
         # --check also fails if the committed extension/ folders are stale.
         run: python3 build_ext.py --check
@@ -82,7 +86,7 @@ jobs:
         run: python3 tests/ps_lint.py
 
       - name: Python compiles
-        run: python3 -m py_compile jsinv_core.py jsinv.py gen_js_rules.py build_ext.py
+        run: python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py
 
       - name: Burp sync endpoint refuses what it must
         # Any web page can reach 127.0.0.1; token, Host and read-only checks are the boundary.

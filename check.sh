@@ -88,12 +88,17 @@ if command -v gradle > /dev/null && command -v java > /dev/null; then
   else
     bad "Montoya extension"; grep -v "Picked up" /tmp/jsinv-java.log | tail -30
   fi
+  if (cd burp && gradle --no-daemon -q pythonBurpTest) > /tmp/jsinv-jython.log 2>&1; then
+    ok "Python build on Jython, simulated Burp: $(grep -E '^[0-9]+ passed' /tmp/jsinv-jython.log | tail -1)"
+  else
+    bad "Python Burp extension"; grep -v "Picked up" /tmp/jsinv-jython.log | tail -60
+  fi
 else
   printf '   \033[33mskip\033[0m Java 17+ and Gradle not installed: the parity tests below skip Java\n'
 fi
 
 step "7. Python syntax"
-if python3 -m py_compile jsinv_core.py jsinv.py gen_js_rules.py build_ext.py 2>/tmp/jsinv-pyc.log; then
+if python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py 2>/tmp/jsinv-pyc.log; then
   ok "all python files compile"
 else
   bad "python compile"; cat /tmp/jsinv-pyc.log

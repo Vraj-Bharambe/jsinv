@@ -4,9 +4,11 @@ jsinv_core.py - shared detection engine for the JS component inventory tooling.
 
 THIS FILE IS THE SINGLE SOURCE OF TRUTH.
 
-It is imported by jsinv.py (the CLI). The browser extension (jsinv-ext/) and
-the Burp extension (burp/, Java) are ports of it, held to it by the generated
-rules and tests/engine-parity.mjs.
+It is imported by jsinv.py (the CLI) and jsinv_burp.py (the Python Burp
+extension, Jython 2.7), so it must stay Python 2.7 AND 3.x compatible: no
+f-strings, type hints, keyword-only args or nonlocal, and io.open() for open().
+The browser extension (jsinv-ext/) and the Java Burp extension (burp/) are ports
+of it, held to it by the generated rules and tests/engine-parity.mjs.
 
 Why this file exists: in the previous design the detector tables were copied
 into the extension by hand and silently drifted (49 signatures vs 65), so the
