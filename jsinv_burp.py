@@ -57,7 +57,7 @@ try:
                              JTextField, JSplitPane, JTextArea, JFileChooser, JMenuItem,
                              JComboBox, JTabbedPane, BoxLayout, BorderFactory,
                              SwingUtilities, JPopupMenu, JCheckBoxMenuItem, JSeparator,
-                             SwingConstants, UIManager, Box, Icon, RowSorter, SortOrder)
+                             SwingConstants, UIManager, Box, RowSorter, SortOrder)
     from javax.swing.table import (AbstractTableModel, TableRowSorter,
                                    DefaultTableCellRenderer)
     from javax.swing.event import DocumentListener
@@ -984,16 +984,8 @@ if BURP:
             record count, or 0 (logged) if it is unreadable or empty."""
             try:
                 start = time.time()
-                if kind == "retire":
-                    db = core.RetireDB(path)
-                    count = len(db.data)
-                elif kind == "osv":
-                    db = OsvDB(path)
-                    count = db.count
-                else:
-                    db = core.SnykDB(path)
-                    count = db.count
-                if not count:
+                db = {"retire": core.RetireDB, "osv": OsvDB, "snyk": core.SnykDB}[kind](path)
+                if not db.count:
                     self.log("[!] %s: no usable records in %s" % (kind, path))
                     return 0
                 if kind == "retire":
@@ -1001,8 +993,8 @@ if BURP:
                 self.vulndb.replace(kind, db)
                 self.log("[*] %s %s: %s (%d records, %.1fs)" % (
                     {"retire": "retire.js DB", "osv": "OSV data", "snyk": "Snyk data"}[kind],
-                    how, path, count, time.time() - start))
-                return count
+                    how, path, db.count, time.time() - start))
+                return db.count
             except (Exception, Throwable) as exc:
                 # Throwable: Java's OutOfMemoryError is not a Python Exception
                 self.log("[!] %s load failed (%s): %s" % (kind, path, exc))

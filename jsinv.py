@@ -246,7 +246,6 @@ class Scanner:
         self.findings = {}
         self.assets = []
         self.seen = set()
-        self.specifiers = set()
         self.grep_hits = []
         self.redirects = []
         self.truncated = False
@@ -322,13 +321,8 @@ class Scanner:
             if not path:
                 continue
             try:
-                if kind == "retire":
-                    db = core.RetireDB(path)
-                    count = len(db.data)
-                else:
-                    db = core.OsvDB(path) if kind == "osv" else core.SnykDB(path)
-                    count = db.count
-                if not count:
+                db = {"retire": core.RetireDB, "osv": core.OsvDB, "snyk": core.SnykDB}[kind](path)
+                if not db.count:
                     raise ValueError("no usable records in it")
             except Exception as exc:
                 msg = "could not load %s %s: %s" % (label, path, exc)
@@ -340,7 +334,7 @@ class Scanner:
             if kind == "retire":
                 self.retire = db
             self.vulndb.add(kind, db)
-            print("[*] %s: %s (%d records)" % (label, path, count))
+            print("[*] %s: %s (%d records)" % (label, path, db.count))
         return True
 
     def run(self):
@@ -570,13 +564,10 @@ class Scanner:
                 self.add(self.retire.scan(url, body, sha1))
             if kind == "html":
                 self.add(core.detect_html_extras(body, url))
-                idx_done = False
                 for i, m in enumerate(RE_SCRIPT_BLOCK.finditer(body)):
                     inline = m.group(2)
                     if len(inline.strip()) <= 40:
                         continue
-                    if not idx_done:
-                        idx_done = True
                     base_line = core.line_col(body, m.start(2))[0]
                     for f in core.detect(inline, "%s [inline script #%d]" % (url, i + 1)):
                         f["line"] += base_line - 1

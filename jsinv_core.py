@@ -34,6 +34,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -57,6 +58,11 @@ def _u(s):
         except Exception:
             return s.decode("latin-1", "replace")
     return s
+
+
+def read_json(path):
+    with io.open(path, "r", encoding="utf-8", errors="replace") as f:
+        return json.load(f)
 
 
 # =========================================================================== tables
@@ -486,11 +492,7 @@ def load_extra_signatures(path):
              "markers":    [["Name", "regex"], ...]}
     """
     try:
-        f = io.open(path, "r", encoding="utf-8", errors="replace")
-        try:
-            data = json.load(f)
-        finally:
-            f.close()
+        data = read_json(path)
     except Exception as exc:
         return 0, str(exc)
     added = 0
@@ -898,7 +900,6 @@ def detect_browser_json(data, label=None):
 # the GitHub Advisory Database (via OSV) uses LOW/MODERATE/HIGH/CRITICAL, Snyk uses
 # low/medium/high/critical, and some records carry only a CVSS vector or score.
 # Everything is normalised to one scale so a row can be sorted and reported.
-SEVERITY_ORDER = ["critical", "high", "medium", "low", "info", ""]
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5}
 SEVERITY_LABEL = {"critical": "Critical", "high": "High", "medium": "Medium",
                   "low": "Low", "info": "Info", "": "-"}
@@ -1125,13 +1126,9 @@ class RetireDB(object):
     RE_REPLACE = re.compile(r'^/(.*[^\\])/([^/]+)/$', re.S)
 
     def __init__(self, path):
-        f = io.open(path, "r", encoding="utf-8", errors="replace")
-        try:
-            raw = json.load(f)
-        finally:
-            f.close()
         self.path = path
-        self.data = dict((k, v) for k, v in raw.items() if not k.startswith("-"))
+        self.data = dict((k, v) for k, v in read_json(path).items() if not k.startswith("-"))
+        self.count = len(self.data)
         self.filecontent, self.filename, self.uri, self.replace = [], [], [], []
         self.hashes, self.index, self.npm = {}, {}, {}
         for name in self.data:
@@ -1255,15 +1252,6 @@ class RetireDB(object):
         return out
 
 
-def attach_vulns(findings, retire):
-    if not retire:
-        return findings
-    for f in findings:
-        if f["version"] and not f["vulns"]:
-            f["vulns"] = retire.vulns_for(f["component"], f["version"])
-    return findings
-
-
 # ================================================================== OSV / Snyk
 class OsvDB(object):
     """OSV.dev data (Google Open Source Vulnerabilities; aggregates GHSA).
@@ -1289,7 +1277,7 @@ class OsvDB(object):
 
     # -- loading ---------------------------------------------------------
     def load(self, path):
-        if os_path_isdir(path):
+        if os.path.isdir(path):
             self._load_dir(path)
         elif str(path).lower().endswith(".zip"):
             self._load_zip(path)
@@ -1298,11 +1286,10 @@ class OsvDB(object):
         return self.count
 
     def _load_dir(self, path):
-        import os as _os
-        for root, _dirs, files in _os.walk(path):
+        for root, _dirs, files in os.walk(path):
             for fn in files:
                 if fn.lower().endswith(".json"):
-                    self._load_file(_os.path.join(root, fn))
+                    self._load_file(os.path.join(root, fn))
 
     def _load_zip(self, path):
         import zipfile
@@ -1320,11 +1307,7 @@ class OsvDB(object):
 
     def _load_file(self, path):
         try:
-            f = io.open(path, "r", encoding="utf-8", errors="replace")
-            try:
-                data = json.load(f)
-            finally:
-                f.close()
+            data = read_json(path)
         except Exception:
             return
         # a single record, a list of records, or {"vulns": [...]} from the API
@@ -1494,12 +1477,7 @@ class SnykDB(object):
             self.load(path)
 
     def load(self, path):
-        f = io.open(path, "r", encoding="utf-8", errors="replace")
-        try:
-            data = json.load(f)
-        finally:
-            f.close()
-        self.ingest(data)
+        self.ingest(read_json(path))
         return self.count
 
     def ingest(self, data):
@@ -1587,14 +1565,6 @@ class SnykDB(object):
                                  vuln_id=v.get("id") or "",
                                  cvss_score=v.get("cvssScore")))
         return out
-
-
-def os_path_isdir(path):
-    try:
-        import os as _os
-        return _os.path.isdir(path)
-    except Exception:
-        return False
 
 
 class VulnStore(object):
@@ -1949,25 +1919,19 @@ def is_unsafe_url(url):
 def describe_databases(store):
     """One line per vulnerability source for a report header: name, size and the
     date of the file it came from, so "0 vulnerable" says what it was checked against."""
-    import os as _os
     names = {"retire": "retire.js", "osv": "OSV", "snyk": "Snyk"}
     out = []
     for label, db in getattr(store, "sources", []):
-        count = len(db.data) if hasattr(db, "data") else getattr(db, "count", 0)
-        line = u"%s (%d records" % (names.get(label, label), count)
+        line = u"%s (%d records" % (names.get(label, label), getattr(db, "count", 0))
         path = getattr(db, "path", None)
         try:
-            if path and _os.path.exists(path):
-                line += u", file dated %s" % time_fmt(_os.path.getmtime(path))
+            if path and os.path.exists(path):
+                line += u", file dated %s" % time.strftime(
+                    "%Y-%m-%d", time.localtime(os.path.getmtime(path)))
         except Exception:
             pass
         out.append(line + u")")
     return u"; ".join(out) or u"none loaded - severities are not shown"
-
-
-def time_fmt(ts):
-    import time as _time
-    return _time.strftime("%Y-%m-%d", _time.localtime(ts))
 
 
 def short_location(loc, full=False):
@@ -2476,7 +2440,6 @@ def run_selftest():
     for label, body, expected in REDIRECT_SELFTEST:
         got = extract_redirects(body)
         missing = [e for e in expected if e not in got]
-        unexpected = [g for g in got if expected and g not in expected]
         if missing or (not expected and got):
             failed += 1
             lines.append("FAIL  %-26s missing=%s got=%s" % (label, missing, sorted(got)))
@@ -2555,7 +2518,6 @@ def run_selftest():
 
 
 if __name__ == "__main__":
-    import sys
     ok, bad, report = run_selftest()
     print("\n".join(report))
     sys.exit(1 if bad else 0)
