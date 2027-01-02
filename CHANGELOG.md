@@ -13,6 +13,11 @@ Notable changes per release, newest first.
 - **Python build: Burp's cookie jar is used** when no request to a host was captured. The
   lookup called a method Burp does not have, so those scans ran without cookies.
 
+### Internal
+- No change in behaviour. Link discovery lives once in `jsinv_core.py`, for the CLI and
+  the Python Burp build; the extension's pages share `common.js`. New tests pin what the
+  crawl, the extension's background and the Burp tools request and report.
+
 ## [3.1.0]
 
 ### All engines: reports
