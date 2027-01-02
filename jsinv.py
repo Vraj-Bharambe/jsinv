@@ -130,6 +130,16 @@ def host_of(url):
         return ""
 
 
+def scope_host(url):
+    """The host the crawl scope is kept in: no port, no credentials."""
+    return urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+
+
+def origin_of(url):
+    p = urlparse(url)
+    return "%s://%s" % (p.scheme, p.netloc)
+
+
 class _CredRedirect(urllib.request.HTTPRedirectHandler):
     """urllib copies every header onto the redirected request, to any host. Drop
     the user's credentials when a redirect leaves the host they were sent to."""
@@ -273,7 +283,7 @@ class Scanner:
         if self.args.all_domains:
             return True
         try:
-            host = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+            host = scope_host(url)
         except Exception:
             return False
         if not host:
@@ -281,6 +291,9 @@ class Scanner:
         for pat in self.args.allow_domain or []:
             if re.search(pat, host):
                 return True
+        return self.host_covered(host)
+
+    def host_covered(self, host):
         # Exact host, or a subdomain of one already in scope. The old code took
         # the last two labels as the "registrable domain", which is wrong for
         # every multi-part suffix: a target on target.co.in put the whole of
@@ -373,8 +386,7 @@ class Scanner:
                 self.fetcher.cred_hosts.add(host_of(u))
 
         if self.args.manifests and seeds:
-            base = seeds[0]
-            root = "%s://%s" % (urlparse(base).scheme, urlparse(base).netloc)
+            root = origin_of(seeds[0])
             for p in MANIFEST_PATHS:
                 seeds.append(root + p)
 
@@ -466,11 +478,11 @@ class Scanner:
     def note_scope(self, url):
         """Add a URL's host to the crawl scope. Subdomains of it are in scope."""
         try:
-            host = urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+            host = scope_host(url)
             if not host:
                 return None
             with self.lock:
-                new = not any(host == s or host.endswith("." + s) for s in self.scopes)
+                new = not self.host_covered(host)
                 if new:
                     self.scopes.add(host)
             return host if new else None
@@ -547,6 +559,26 @@ class Scanner:
                 with self.lock:
                     self.grep_hits.append((url, ln, col, core.snippet(body, gm.start())))
 
+        self._fingerprint(url, kind, body, sha1)
+        if self.args.dir:
+            return []
+
+        links = extract_links(body, kind, self.args.crawl_pages)
+        if kind in ("html", "js") and self.args.follow_client_redirects:
+            links |= self._client_redirects(url, body)
+        if kind == "json" or url.split("?")[0].endswith(("manifest.json", "sw.js",
+                                                         "service-worker.js")):
+            links |= extract_manifest_assets(body)
+        if self.args.guess_chunks and kind == "js":
+            links |= guess_webpack_chunks(body, url)
+        m = RE_NEXT_BUILDID.search(body)
+        if m:
+            for suffix in ("_buildManifest.js", "_ssgManifest.js"):
+                links.add("%s/_next/static/%s/%s" % (origin_of(url), m.group(1), suffix))
+        return self._next_urls(url, kind, links, depth)
+
+    def _fingerprint(self, url, kind, body, sha1):
+        """Every detector that applies to one response."""
         self.add(core.detect_path(url))
         is_map = kind == "map" or body.lstrip()[:14].startswith('{"version":3')
         if is_map:
@@ -573,57 +605,45 @@ class Scanner:
                         f["line"] += base_line - 1
                         self.add([f])
 
-        if self.args.dir:
-            return []
+    def _client_redirects(self, url, body):
+        """Absolute targets of meta refresh and JS location assignments. No HTTP
+        client follows these, so without this the crawl stops at a one-line
+        "redirecting..." page and never reaches the real application."""
+        out = set()
+        for raw in core.extract_redirects(body):
+            try:
+                target = urldefrag(urljoin(url, raw))[0]
+            except Exception:
+                continue
+            if not target.startswith("http") or target == url:
+                continue
+            with self.lock:
+                self.redirects.append((url, "client", target))
+            # A client-side redirect is a string in a response body, not the
+            # server authoritatively redirecting you, so it is far weaker
+            # evidence than a 3xx and trivially attacker-controlled.
+            # --no-redirect-scope now covers it too: it used to widen scope
+            # unconditionally, so a page saying location="https://evil.tld/"
+            # pulled that host into the crawl whatever the flag said.
+            if self.args.follow_redirect_scope:
+                moved = self.note_scope(target)
+                if moved:
+                    log("[*] client-side redirect widened scope to %s (%s -> %s)"
+                        % (moved, url, target))
+            elif self.args.verbose:
+                log("[*] client redirect to %s: scope not widened "
+                    "(--no-redirect-scope)" % target)
+            # Always queued either way; should_fetch() applies the scope test,
+            # so a same-host hop still gets crawled and an off-host one does
+            # not unless scope was deliberately widened above.
+            if self.args.verbose:
+                log("[>] client redirect  %s -> %s" % (url, target))
+            out.add(target)
+        return out
 
+    def _next_urls(self, url, kind, links, depth):
+        """Resolve raw links and keep the ones the crawl may request."""
         out = []
-        links = extract_links(body, kind, self.args.crawl_pages)
-
-        # Client-side redirects: meta refresh and JS location assignments. No HTTP
-        # client follows these, so without this the crawl stops at a one-line
-        # "redirecting..." page and never reaches the real application.
-        if kind in ("html", "js") and self.args.follow_client_redirects:
-            for raw in core.extract_redirects(body):
-                try:
-                    target = urldefrag(urljoin(url, raw))[0]
-                except Exception:
-                    continue
-                if not target.startswith("http") or target == url:
-                    continue
-                with self.lock:
-                    self.redirects.append((url, "client", target))
-                # A client-side redirect is a string in a response body, not the
-                # server authoritatively redirecting you, so it is far weaker
-                # evidence than a 3xx and trivially attacker-controlled.
-                # --no-redirect-scope now covers it too: it used to widen scope
-                # unconditionally, so a page saying location="https://evil.tld/"
-                # pulled that host into the crawl whatever the flag said.
-                if self.args.follow_redirect_scope:
-                    moved = self.note_scope(target)
-                    if moved:
-                        log("[*] client-side redirect widened scope to %s (%s -> %s)"
-                            % (moved, url, target))
-                elif self.args.verbose:
-                    log("[*] client redirect to %s: scope not widened "
-                        "(--no-redirect-scope)" % target)
-                # Always queued either way; should_fetch() applies the scope test,
-                # so a same-host hop still gets crawled and an off-host one does
-                # not unless scope was deliberately widened above.
-                if self.args.verbose:
-                    log("[>] client redirect  %s -> %s" % (url, target))
-                links.add(target)
-
-        if kind == "json" or url.split("?")[0].endswith(("manifest.json", "sw.js",
-                                                         "service-worker.js")):
-            links |= extract_manifest_assets(body)
-        if self.args.guess_chunks and kind == "js":
-            links |= guess_webpack_chunks(body, url)
-        m = RE_NEXT_BUILDID.search(body)
-        if m:
-            root = "%s://%s" % (urlparse(url).scheme, urlparse(url).netloc)
-            for suffix in ("_buildManifest.js", "_ssgManifest.js"):
-                links.add("%s/_next/static/%s/%s" % (root, m.group(1), suffix))
-
         for raw in links:
             raw = (raw or "").strip()
             if not raw or raw.startswith(("data:", "javascript:", "mailto:", "#", "blob:")):
@@ -690,6 +710,71 @@ def term_width(default=120):
         return max(96, min(shutil.get_terminal_size((default, 24)).columns, 170))
     except Exception:
         return default
+
+
+def print_grep(sc, args):
+    if sc.grep_hits:
+        w = term_width()
+        print("\n" + "=" * w)
+        print(" --grep MATCHES - %d" % len(sc.grep_hits))
+        print("=" * w)
+        for url, ln, col, ev in sc.grep_hits[:200]:
+            print(" %s:%d:%d" % (core.clean_cell(url, w - 20), ln, col))
+            print("     %s" % core.clean_cell(ev, w - 8))
+    elif args.grep:
+        print("\n[*] --grep: no matches for %r in %d files" % (args.grep, len(sc.assets)))
+
+
+def print_redirects(sc):
+    if sc.redirects:
+        w = term_width()
+        print("\n" + "=" * w)
+        print(" REDIRECT CHAINS - %d hop(s) observed and scanned" % len(sc.redirects))
+        print("=" * w)
+        shown = []
+        for src, status, dst in sc.redirects:
+            key = (src, dst)
+            if key in shown:
+                continue
+            shown.append(key)
+            print(" %-6s %s" % (status, core.clean_cell(src, w - 50)))
+            print("        -> %s" % core.clean_cell(dst, w - 12))
+            if len(shown) >= 40:
+                print("        ... %d more" % (len(sc.redirects) - 40))
+                break
+
+
+def print_warnings(sc, args, rows):
+    """Everything that makes the inventory smaller than the target (R4)."""
+    if sc.truncated:
+        print("\n[!] --max-files (%d) reached: inventory is INCOMPLETE. Raise it."
+              % args.max_files)
+    if sc.oversized:
+        print("\n[!] %d file(s) larger than --scan-bytes (%d): only the first %d bytes "
+              "were scanned. Raise --scan-bytes to cover them."
+              % (len(sc.oversized), args.scan_bytes, args.scan_bytes))
+        for u, n in sc.oversized[:5]:
+            print("      %9d B  %s" % (n, core.clean_cell(u, 90)))
+        if len(sc.oversized) > 5:
+            print("      ... %d more" % (len(sc.oversized) - 5))
+    if not rows and sc.assets:
+        print("\n[!] %d files analysed but no components identified. Try --min-confidence "
+              "low, and --grep <library> to check what the files actually contain."
+              % len(sc.assets))
+
+    if sc.unsafe_skipped:
+        sample = sorted(sc.unsafe_skipped)
+        print("\n[*] %d logout/destructive-looking link(s) not requested "
+              "(--allow-unsafe-links to include them):" % len(sample))
+        for u in sample[:5]:
+            print("      %s" % core.clean_cell(u, 110))
+        if len(sample) > 5:
+            print("      ... %d more" % (len(sample) - 5))
+
+    failures = sc.fetcher.failures if sc.fetcher else []
+    if failures:
+        print("\n[!] %d request(s) got no response, e.g. %s (%s)"
+              % (len(failures), core.clean_cell(failures[0][0], 80), failures[0][1]))
 
 
 def write_outputs(rows, sc, args):
@@ -938,64 +1023,9 @@ def main():
     rows = core.filter_rows(rows, args.min_confidence, args.only_versioned)
     print(core.render_table(rows, term_width(), args.full_paths))
 
-    if sc.grep_hits:
-        w = term_width()
-        print("\n" + "=" * w)
-        print(" --grep MATCHES - %d" % len(sc.grep_hits))
-        print("=" * w)
-        for url, ln, col, ev in sc.grep_hits[:200]:
-            print(" %s:%d:%d" % (core.clean_cell(url, w - 20), ln, col))
-            print("     %s" % core.clean_cell(ev, w - 8))
-    elif args.grep:
-        print("\n[*] --grep: no matches for %r in %d files" % (args.grep, len(sc.assets)))
-
-    if sc.redirects:
-        w = term_width()
-        print("\n" + "=" * w)
-        print(" REDIRECT CHAINS - %d hop(s) observed and scanned" % len(sc.redirects))
-        print("=" * w)
-        shown = []
-        for src, status, dst in sc.redirects:
-            key = (src, dst)
-            if key in shown:
-                continue
-            shown.append(key)
-            print(" %-6s %s" % (status, core.clean_cell(src, w - 50)))
-            print("        -> %s" % core.clean_cell(dst, w - 12))
-            if len(shown) >= 40:
-                print("        ... %d more" % (len(sc.redirects) - 40))
-                break
-
-    if sc.truncated:
-        print("\n[!] --max-files (%d) reached: inventory is INCOMPLETE. Raise it."
-              % args.max_files)
-    if sc.oversized:
-        print("\n[!] %d file(s) larger than --scan-bytes (%d): only the first %d bytes "
-              "were scanned. Raise --scan-bytes to cover them."
-              % (len(sc.oversized), args.scan_bytes, args.scan_bytes))
-        for u, n in sc.oversized[:5]:
-            print("      %9d B  %s" % (n, core.clean_cell(u, 90)))
-        if len(sc.oversized) > 5:
-            print("      ... %d more" % (len(sc.oversized) - 5))
-    if not rows and sc.assets:
-        print("\n[!] %d files analysed but no components identified. Try --min-confidence "
-              "low, and --grep <library> to check what the files actually contain."
-              % len(sc.assets))
-
-    if sc.unsafe_skipped:
-        sample = sorted(sc.unsafe_skipped)
-        print("\n[*] %d logout/destructive-looking link(s) not requested "
-              "(--allow-unsafe-links to include them):" % len(sample))
-        for u in sample[:5]:
-            print("      %s" % core.clean_cell(u, 110))
-        if len(sample) > 5:
-            print("      ... %d more" % (len(sample) - 5))
-
-    failures = sc.fetcher.failures if sc.fetcher else []
-    if failures:
-        print("\n[!] %d request(s) got no response, e.g. %s (%s)"
-              % (len(failures), core.clean_cell(failures[0][0], 80), failures[0][1]))
-
+    print_grep(sc, args)
+    print_redirects(sc)
+    print_warnings(sc, args, rows)
     print("\n[*] %d files analysed | %d raw findings | %d components | %.1fs"
           % (len(sc.assets), len(sc.findings), len(rows), time.time() - t0))
     print("[*] vulnerability data: %s" % core.describe_databases(sc.vulndb))
@@ -1003,7 +1033,7 @@ def main():
     if LOG_FH:
         LOG_FH.close()
         print("[*] Crawl log -> %s" % args.log)
-    if failures and not sc.assets:
+    if sc.fetcher and sc.fetcher.failures and not sc.assets:
         # Every request failed: an empty inventory here means "could not look",
         # not "nothing there", and must not read as a clean result.
         print("[!] the target never answered: this is NOT a clean result")

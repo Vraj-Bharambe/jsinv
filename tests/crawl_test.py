@@ -114,5 +114,21 @@ hits, data, text, code = crawl("--no-probe-maps", "--no-manifests", "--no-client
 check("switches off: requests", set(hits), {"/", "/app.js", "/app.js.map", "/lazy.js"} | NEXT)
 check("switches off: no redirects followed", data["redirect_chains"], [])
 
+# A target that never answers must not read as a clean result.
+run = subprocess.run([sys.executable, CLI, "-u", "http://127.0.0.1:1/", "--no-manifests"],
+                     capture_output=True, text=True, timeout=120)
+check("dead target: exit code 3, and it says so",
+      (run.returncode, "never answered" in run.stdout, "1 request(s) got no response" in run.stdout),
+      (3, True, True))
+
+with tempfile.TemporaryDirectory() as tmp:
+    with open(os.path.join(tmp, "a.js"), "w") as f:
+        f.write("/*! Vue.js v2.6.14 */ needle")
+    run = subprocess.run([sys.executable, CLI, "-d", tmp, "--grep", "needle", "--scan-bytes", "25"],
+                         cwd=tmp, capture_output=True, text=True, timeout=120)
+check("local folder: finding, --grep hit and cut-file warning",
+      (run.returncode, "Vue.js" in run.stdout, "--grep MATCHES - 1" in run.stdout,
+       "larger than --scan-bytes" in run.stdout), (0, True, True, True))
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
