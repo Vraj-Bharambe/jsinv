@@ -4,6 +4,8 @@ Notable changes per release, newest first.
 
 ## [Unreleased]
 
+## [3.2.0]
+
 ### Burp Suite
 - **The Python (Jython) build is back**, as `jsinv_burp.py` next to `jsinv_core.py`, for
   those who prefer it to `jsinv-montoya.jar`. It was removed in 3.0.5 and has the fixes

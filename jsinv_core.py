@@ -41,7 +41,7 @@ import time
 import uuid
 from functools import cmp_to_key
 
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 
 # --------------------------------------------------------------------------- py2/3
 try:
