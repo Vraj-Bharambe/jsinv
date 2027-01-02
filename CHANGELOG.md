@@ -18,6 +18,9 @@ Notable changes per release, newest first.
 ### Command line
 - **Crawl scope works for IPv6 targets.** A target on `[2001:db8::5]` put every other
   `[2001:...]` address in scope. `--allow-domain` now sees the address without brackets.
+- **Without the optional `requests` package, compressed files are read** and the pages of a
+  redirect chain are scanned. Before, a gzipped bundle looked empty. `--proxy` was ignored
+  there and now works, and a 404 no longer counts as a request with no response.
 
 ### Browser extension
 - **Source maps of scripts that only a manifest lists are read.** A scan therefore sends

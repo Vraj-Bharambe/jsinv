@@ -6,6 +6,7 @@ what an engagement sees.
 
     python3 tests/crawl_test.py
 """
+import gzip
 import json
 import os
 import subprocess
@@ -49,7 +50,7 @@ def check(name, got, want):
         print("FAIL %s\n  got:  %r\n  want: %r" % (name, got, want))
 
 
-def crawl(*extra):
+def crawl(mode, *extra):
     hits = []
 
     class Site(BaseHTTPRequestHandler):
@@ -63,8 +64,12 @@ def crawl(*extra):
             self.send_header("Content-Type", ctype)
             if location:
                 self.send_header("Location", location)
+            body = body.encode()
+            if self.path == "/app.js" and "gzip" in self.headers.get("Accept-Encoding", ""):
+                self.send_header("Content-Encoding", "gzip")
+                body = gzip.compress(body)
             self.end_headers()
-            self.wfile.write(body.encode())
+            self.wfile.write(body)
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -72,7 +77,10 @@ def crawl(*extra):
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "inv.json")
         # cwd=tmp: a retire.js database lying beside the script must not change the result
-        run = subprocess.run([sys.executable, CLI, "-u", base + "/", "--json", out, *extra],
+        block = "sys.modules['requests'] = None; " if mode == "urllib" else ""
+        code = ("import runpy, sys; %ssys.argv = %r; runpy.run_path(%r, run_name='__main__')"
+                % (block, ["jsinv.py", "-u", base + "/", "--json", out, *extra], CLI))
+        run = subprocess.run([sys.executable, "-c", code],
                              cwd=tmp, capture_output=True, text=True, timeout=120)
         with open(out, encoding="utf-8") as f:
             data = json.loads(f.read().replace(base, "BASE"))
@@ -85,8 +93,6 @@ def found(data):
             if not c["component"].startswith("Server:")}
 
 
-hits, data, text, code = crawl("--guess-chunks")
-asked = set(hits)
 MANIFESTS = {"/.vite/manifest.json", "/asset-manifest.json", "/assets/manifest.json", "/build-manifest.json",
              "/build/manifest.json", "/dist/.vite/manifest.json", "/manifest.json", "/mix-manifest.json",
              "/precache-manifest.js", "/rev-manifest.json", "/service-worker.js", "/serviceworker.js",
@@ -94,25 +100,49 @@ MANIFESTS = {"/.vite/manifest.json", "/asset-manifest.json", "/assets/manifest.j
 NEXT = {"/_next/static/b1/_buildManifest.js", "/_next/static/b1/_ssgManifest.js"}
 SCRIPTS = {"/app.js", "/lazy.js", "/admin.js", "/js/admin.js", "/report.js", "/js/report.js",
            "/chunk/1.js"} | NEXT
-check("exit code", code, 0)
-# every script gets a blind .map probe; /logout and /i.png are never requested
-check("requests", asked, {"/", "/away", "/sso", "/portal", "/page2"} | MANIFESTS | SCRIPTS
-      | {p + ".map" for p in SCRIPTS})
-check("components", found(data), {
-    "Axios 0.19.0", "Backbone.js 1.1.0", "DOMPurify 2.0.8", "Knockout 3.4.0", "Lodash ", "Moment.js 2.1.0",
-    "Next.js ", "Swiper 5.0.0", "Vue.js 2.6.14", "WordPress 6.4.2", "jQuery 1.12.4"})
-check("redirect chains", {(r["from"], str(r["status"]), r["to"]) for r in data["redirect_chains"]}, {
-    ("BASE/away", "302", "BASE/sso"), ("BASE/away", "200", "BASE/sso"),
-    ("BASE/sso", "client", "BASE/portal"), ("BASE/page2", "client", "http://localhost:1/off")})
-check("a skipped link is reported", "BASE/logout" in text, True)
-inline = [loc["line"] for c in data["components"] if c["component"] == "jQuery"
-          for loc in c["locations"] if "[inline script #2]" in loc["file"]]
-check("inline script findings carry the page's line", set(inline), {2})
+# The CLI runs on requests, or on plain urllib where that is not installed.
+try:
+    import requests  # noqa: F401
+    MODES = ("urllib", "requests")
+except ImportError:
+    MODES = ("urllib",)
+for mode in MODES:
+    hits, data, text, code = crawl(mode, "--guess-chunks")
+    asked = set(hits)
+    check(mode + ": exit code", code, 0)
+    # every script gets a blind .map probe; /logout and /i.png are never requested
+    check(mode + ": requests", asked, {"/", "/away", "/sso", "/portal", "/page2"} | MANIFESTS | SCRIPTS
+          | {p + ".map" for p in SCRIPTS})
+    check(mode + ": components", found(data), {
+        "Axios 0.19.0", "Backbone.js 1.1.0", "DOMPurify 2.0.8", "Knockout 3.4.0", "Lodash ", "Moment.js 2.1.0",
+        "Next.js ", "Swiper 5.0.0", "Vue.js 2.6.14", "WordPress 6.4.2", "jQuery 1.12.4"})
+    check(mode + ": redirect chains", {(r["from"], str(r["status"]), r["to"]) for r in data["redirect_chains"]}, {
+        ("BASE/away", "302", "BASE/sso"), ("BASE/away", "200", "BASE/sso"),
+        ("BASE/sso", "client", "BASE/portal"), ("BASE/page2", "client", "http://localhost:1/off")})
+    check(mode + ": a 404 is an answer, a refused connection is not", "1 request(s) got no response" in text, True)
+    check(mode + ": a skipped link is reported", "BASE/logout" in text, True)
+    inline = [loc["line"] for c in data["components"] if c["component"] == "jQuery"
+              for loc in c["locations"] if "[inline script #2]" in loc["file"]]
+    check(mode + ": inline script findings carry the page's line", set(inline), {2})
 
-hits, data, text, code = crawl("--no-probe-maps", "--no-manifests", "--no-client-redirects",
-                               "--no-crawl-pages")
-check("switches off: requests", set(hits), {"/", "/app.js", "/app.js.map", "/lazy.js"} | NEXT)
-check("switches off: no redirects followed", data["redirect_chains"], [])
+    hits, data, text, code = crawl(mode, "--no-probe-maps", "--no-manifests",
+                                   "--no-client-redirects", "--no-crawl-pages")
+    check(mode + ": switches off: requests", set(hits), {"/", "/app.js", "/app.js.map", "/lazy.js"} | NEXT)
+    check(mode + ": switches off: no redirects followed", data["redirect_chains"], [])
+
+    # The test site plays the proxy: a proxy is asked for absolute URLs, of any host.
+    hits = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), type("Proxy", (BaseHTTPRequestHandler,), {
+        "log_message": lambda self, *a: None,
+        "do_GET": lambda self: (hits.append(self.path), self.send_error(404))}))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    block = "sys.modules['requests'] = None; " if mode == "urllib" else ""
+    argv = ["jsinv.py", "-u", "http://target.test/", "--no-manifests",
+            "--proxy", "http://127.0.0.1:%d" % srv.server_address[1]]
+    subprocess.run([sys.executable, "-c", "import runpy, sys; %ssys.argv = %r; runpy.run_path(%r, run_name='__main__')"
+                    % (block, argv, CLI)], capture_output=True, timeout=120)
+    srv.shutdown()
+    check(mode + ": --proxy is used", hits, ["http://target.test/"])
 
 # A target that never answers must not read as a clean result.
 run = subprocess.run([sys.executable, CLI, "-u", "http://127.0.0.1:1/", "--no-manifests"],

@@ -58,7 +58,9 @@ try:
 except Exception:
     HAVE_REQUESTS = False
 import ssl              # noqa: E402
+import urllib.error     # noqa: E402
 import urllib.request   # noqa: E402  (_CredRedirect needs it either way)
+import zlib             # noqa: E402
 
 DEFAULT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
@@ -123,6 +125,20 @@ def decode_body(raw, content_type=""):
         return raw.decode("cp1252", "replace")
 
 
+def read_response(resp, limit):
+    """(status, headers, text) of a urllib response. urllib, unlike requests, leaves
+    the body compressed, and a compressed bundle matches no signature."""
+    headers = {k.lower(): v for k, v in resp.headers.items()}
+    raw = resp.read(limit)
+    encoding = headers.get("content-encoding", "").lower()
+    if "gzip" in encoding or "deflate" in encoding:
+        try:
+            raw = zlib.decompressobj(47).decompress(raw, limit)     # 47: gzip or zlib header
+        except zlib.error:
+            raw = zlib.decompressobj(-15).decompress(raw, limit)    # some servers send bare deflate
+    return resp.status, headers, decode_body(raw, headers.get("content-type"))
+
+
 def host_of(url):
     try:
         return (urlparse(url).hostname or "").lower()
@@ -146,7 +162,14 @@ class _CredRedirect(urllib.request.HTTPRedirectHandler):
     the user's credentials when a redirect leaves the host they were sent to."""
     cred_names = ()
 
+    def __init__(self, hops, limit):
+        self.hops, self.limit = hops, limit
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            self.hops.append((req.full_url,) + read_response(fp, self.limit))
+        except Exception:
+            pass        # an unreadable interstitial must not stop the redirect
         new = urllib.request.HTTPRedirectHandler.redirect_request(
             self, req, fp, code, msg, headers, newurl)
         if new is not None and host_of(newurl) != host_of(req.full_url):
@@ -232,13 +255,22 @@ class Fetcher:
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
             req = urllib.request.Request(url, headers=dict(self.headers, **creds))
-            redirect = _CredRedirect()
+            limit = self.args.max_size + 1
+            redirect = _CredRedirect(hops, limit)
             redirect.cred_names = self.cred_names
-            opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), redirect)
-            with opener.open(req, timeout=self.args.timeout) as resp:
-                raw = resp.read(self.args.max_size + 1)
-                return (resp.status, {k.lower(): v for k, v in resp.headers.items()},
-                        decode_body(raw, resp.headers.get("content-type")), resp.geturl(), hops)
+            handlers = [urllib.request.HTTPSHandler(context=ctx), redirect]
+            if self.args.proxy:
+                handlers.append(urllib.request.ProxyHandler(
+                    {"http": self.args.proxy, "https": self.args.proxy}))
+            opener = urllib.request.build_opener(*handlers)
+            try:
+                resp = opener.open(req, timeout=self.args.timeout)
+            except urllib.error.HTTPError as err:
+                if err.code < 400:
+                    raise       # a redirect loop
+                resp = err      # a 404 is an answer, as it is with requests
+            with resp:
+                return read_response(resp, limit) + (resp.geturl(), hops)
         except Exception as exc:
             with self.lock:
                 self.failures.append((url, str(exc)[:200]))
