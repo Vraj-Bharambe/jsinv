@@ -128,6 +128,16 @@ if python3 tests/manifest_test.py > /tmp/jsinv-man.log 2>&1; then
 else
   bad "manifest assets"; cat /tmp/jsinv-man.log
 fi
+if python3 tests/discovery_test.py > /tmp/jsinv-disc.log 2>&1; then
+  ok "link discovery, CLI and Burp: $(tail -1 /tmp/jsinv-disc.log)"
+else
+  bad "link discovery"; cat /tmp/jsinv-disc.log
+fi
+if python3 tests/crawl_test.py > /tmp/jsinv-crawl.log 2>&1; then
+  ok "CLI crawl of a local site: $(tail -1 /tmp/jsinv-crawl.log)"
+else
+  bad "CLI crawl"; cat /tmp/jsinv-crawl.log
+fi
 if python3 tests/cred_scope_test.py > /tmp/jsinv-cred.log 2>&1; then
   ok "CLI keeps -H/--cookie on the target host: $(tail -1 /tmp/jsinv-cred.log)"
 else

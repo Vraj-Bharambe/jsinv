@@ -97,6 +97,11 @@ jobs:
           python3 tests/output_test.py
           node tests/export-test.mjs
 
+      - name: Link discovery, and the CLI's whole crawl of a local site
+        run: |
+          python3 tests/discovery_test.py
+          python3 tests/crawl_test.py
+
       - name: CLI sends -H/--cookie only to the target host
         run: python3 tests/cred_scope_test.py
 

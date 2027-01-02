@@ -215,6 +215,20 @@ if ($LASTEXITCODE -eq 0) {
     Bad "manifest assets"
     ShowTail $manOut 20
 }
+$discOut = & $py tests/discovery_test.py 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "link discovery, CLI and Burp: $($discOut | Select-Object -Last 1)"
+} else {
+    Bad "link discovery"
+    ShowTail $discOut 20
+}
+$crawlOut = & $py tests/crawl_test.py 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "CLI crawl of a local site: $($crawlOut | Select-Object -Last 1)"
+} else {
+    Bad "CLI crawl"
+    ShowTail $crawlOut 20
+}
 $credOut = & $py tests/cred_scope_test.py 2>&1
 if ($LASTEXITCODE -eq 0) {
     Ok "CLI keeps -H/--cookie on the target host: $($credOut | Select-Object -Last 1)"
