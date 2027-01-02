@@ -587,9 +587,3 @@ export function consolidate(findings, { collapse = true } = {}) {
     verCmp(a.version || "0", b.version || "0"));
   return kept;
 }
-
-export function filterRows(rows, { minConfidence = "low", onlyVersioned = false } = {}) {
-  return rows.filter((r) =>
-    CONFIDENCE_ORDER[r.confidence] <= CONFIDENCE_ORDER[minConfidence] &&
-    (!onlyVersioned || r.version));
-}

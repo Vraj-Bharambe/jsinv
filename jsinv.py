@@ -365,21 +365,7 @@ class Scanner:
             self.run_local()
             return
 
-        seeds = []
-        for u in self.args.url or []:
-            if not u.startswith("http"):
-                u = "https://" + u
-            seeds.append(u)
-        if self.args.urls_file:
-            try:
-                with io.open(self.args.urls_file, encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        line = line.strip()
-                        if line and not line.startswith("#"):
-                            seeds.append(line)
-            except Exception as exc:
-                print("[!] --urls-file: %s" % exc)
-        seeds.extend(browser_seeds)
+        seeds = self.user_seeds() + browser_seeds
 
         for u in seeds:
             self.note_scope(u)
@@ -411,6 +397,27 @@ class Scanner:
             return
         print("[*] %d seed URLs" % len(queue))
 
+        self.crawl(queue)
+
+    def user_seeds(self):
+        """-u and --urls-file."""
+        seeds = []
+        for u in self.args.url or []:
+            if not u.startswith("http"):
+                u = "https://" + u
+            seeds.append(u)
+        if self.args.urls_file:
+            try:
+                with io.open(self.args.urls_file, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#"):
+                            seeds.append(line)
+            except Exception as exc:
+                print("[!] --urls-file: %s" % exc)
+        return seeds
+
+    def crawl(self, queue):
         # One continuous work queue, not a level-synchronous BFS. Submitting a
         # whole depth level and waiting for all of it meant the pool idled at
         # every boundary: with --threads 20 and three slow URLs in a level,

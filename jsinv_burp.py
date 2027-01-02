@@ -1842,13 +1842,39 @@ if BURP:
             self.stop_flag.set()
             self.log("[*] stop requested - finishing in-flight requests")
 
-        def _active_run(self, base):
+        def _scan_options(self):
+            """(threads, depth, max requests), or the defaults if one is not a number."""
             try:
-                threads = max(1, min(32, int(self.f_threads.getText() or "8")))
-                depth = max(1, min(10, int(self.f_depth.getText() or "4")))
-                max_req = max(10, int(self.f_max.getText() or "1500"))
+                return (max(1, min(32, int(self.f_threads.getText() or "8"))),
+                        max(1, min(10, int(self.f_depth.getText() or "4"))),
+                        max(10, int(self.f_max.getText() or "1500")))
             except ValueError:
-                threads, depth, max_req = 8, 4, 1500
+                return 8, 4, 1500
+
+        def _scan_seeds(self, base, host, follow_unsafe):
+            """What Burp already saw of this host, plus the usual manifest paths."""
+            seeds = set([base + "/"])
+            for getter in (self._cb.getProxyHistory, lambda: self._cb.getSiteMap(base)):
+                try:
+                    for item in list(getter()):
+                        try:
+                            u = self._helpers.analyzeRequest(item).getUrl()
+                            if u.getHost() == host:
+                                if not follow_unsafe and core.is_unsafe_url(str(u)):
+                                    self.unsafe_skipped.add(str(u))
+                                    continue
+                                seeds.add(str(u))
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
+            if self.cb_manifests.isSelected():
+                for p in MANIFEST_PATHS:
+                    seeds.add(base + p)
+            return seeds
+
+        def _active_run(self, base):
+            threads, depth, max_req = self._scan_options()
             host = URL(base).getHost()
             scan_gen = self.gen
 
@@ -1868,24 +1894,7 @@ if BURP:
                 self.log("[!] no session captured for %s - browse it through Burp first "
                          "or this scan runs UNAUTHENTICATED" % host)
 
-            seeds = set([base + "/"])
-            for getter in (self._cb.getProxyHistory, lambda: self._cb.getSiteMap(base)):
-                try:
-                    for item in list(getter()):
-                        try:
-                            u = self._helpers.analyzeRequest(item).getUrl()
-                            if u.getHost() == host:
-                                if not follow_unsafe and core.is_unsafe_url(str(u)):
-                                    self.unsafe_skipped.add(str(u))
-                                    continue
-                                seeds.add(str(u))
-                        except Exception:
-                            continue
-                except Exception:
-                    pass
-            if self.cb_manifests.isSelected():
-                for p in MANIFEST_PATHS:
-                    seeds.add(base + p)
+            seeds = self._scan_seeds(base, host, follow_unsafe)
             self.log("[*] %d seed URLs" % len(seeds))
 
             q = Queue()
