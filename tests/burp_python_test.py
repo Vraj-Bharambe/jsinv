@@ -18,7 +18,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 sys.dont_write_bytecode = True
 
-from burp import (IBurpExtenderCallbacks, ICookie, IExtensionHelpers, IHttpRequestResponse,  # noqa: E402
+from burp import (IBurpExtenderCallbacks, ICookie, IExtensionHelpers,  # noqa: E402
                   IHttpRequestResponsePersisted, IHttpService, IRequestInfo, IResponseInfo)
 from java.io import ByteArrayOutputStream  # noqa: E402
 from java.lang import String  # noqa: E402

@@ -179,110 +179,16 @@ if ($pycCode -eq 0) {
     Bad "python compile"
     ShowTail $pycOut 20
 }
-$syncOut = & $py tests/sync_server_test.py 2>&1
-$syncCode = $LASTEXITCODE
-if ($syncCode -eq 0) {
-    Ok "Burp sync endpoint: $($syncOut | Select-Object -Last 1)"
-} else {
-    Bad "Burp sync endpoint"
-    ShowTail $syncOut 20
-}
-$outOut = & $py tests/output_test.py 2>&1
+
+Step "8. Every test file in tests/"
+$testOut = & $py tests/run_all.py 2>&1
 if ($LASTEXITCODE -eq 0) {
-    Ok "report output and link safety (python): $($outOut | Select-Object -Last 1)"
+    Ok "$($testOut | Select-Object -Last 1)"
 } else {
-    Bad "report output (python)"
-    ShowTail $outOut 20
-}
-$expOut = & node "tests\export-test.mjs" 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "report output (extension): $($expOut | Select-Object -Last 1)"
-} else {
-    Bad "report output (extension)"
-    ShowTail $expOut 20
-}
-$npmOut = & $py tests/npm_name_test.py 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "OSV package names (python): $($npmOut | Select-Object -Last 1)"
-} else {
-    Bad "OSV package names (python)"
-    ShowTail $npmOut 20
-}
-$manOut = & $py tests/manifest_test.py 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "manifest keys are not requested as paths: $($manOut | Select-Object -Last 1)"
-} else {
-    Bad "manifest assets"
-    ShowTail $manOut 20
-}
-$discOut = & $py tests/discovery_test.py 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "link discovery, CLI and Burp: $($discOut | Select-Object -Last 1)"
-} else {
-    Bad "link discovery"
-    ShowTail $discOut 20
-}
-$crawlOut = & $py tests/crawl_test.py 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "CLI crawl of a local site: $($crawlOut | Select-Object -Last 1)"
-} else {
-    Bad "CLI crawl"
-    ShowTail $crawlOut 20
-}
-$credOut = & $py tests/cred_scope_test.py 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "CLI keeps -H/--cookie on the target host: $($credOut | Select-Object -Last 1)"
-} else {
-    Bad "CLI credential scoping"
-    ShowTail $credOut 20
-}
-$env:JSINV_PY = $py
-$osvOut = & node "tests\osv-parity.mjs" 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "OSV matching, all engines: $($osvOut | Select-Object -Last 1)"
-} else {
-    Bad "OSV parity"
-    ShowTail $osvOut 20
-}
-$funcsOut = & node "tests\collector-funcs.mjs" 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "retire.js in-page reads, without eval: $($funcsOut | Select-Object -Last 1)"
-} else {
-    Bad "retire.js in-page reads"
-    ShowTail $funcsOut 20
-}
-$bgOut = & node "tests\background-test.mjs" 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "browser background, requests made: $($bgOut | Select-Object -Last 1)"
-} else {
-    Bad "browser background"
-    ShowTail $bgOut 20
-}
-$scopeOut = & node "tests\scope-test.mjs" 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "browser In-scope only rules: $($scopeOut | Select-Object -Last 1)"
-} else {
-    Bad "scope rules"
-    ShowTail $scopeOut 20
-}
-$parityOut = & node "tests\engine-parity.mjs" 2>&1
-if ($LASTEXITCODE -eq 0) {
-    Ok "detection parity: $($parityOut | Select-Object -Last 1)"
-} else {
-    Bad "detection parity"
-    ShowTail $parityOut 30
+    Bad "tests"
+    ShowTail $testOut 60
 }
 Remove-Item -Recurse -Force "__pycache__" -ErrorAction SilentlyContinue
-
-Step "8. JavaScript parses"
-$parseOut = & node "tests\parse-check.mjs" 2>&1
-$parseCode = $LASTEXITCODE
-if ($parseCode -eq 0) {
-    Ok "$parseOut"
-} else {
-    Bad "javascript parse"
-    ShowTail $parseOut 20
-}
 
 if (-not $Quick) {
     Step "9. Browser end-to-end (Chromium)"

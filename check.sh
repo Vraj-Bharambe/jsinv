@@ -103,91 +103,18 @@ if python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py bu
 else
   bad "python compile"; cat /tmp/jsinv-pyc.log
 fi
-if python3 tests/sync_server_test.py > /tmp/jsinv-sync.log 2>&1; then
-  ok "Burp sync endpoint: $(tail -1 /tmp/jsinv-sync.log)"
+
+step "8. Every test file in tests/"
+if python3 tests/run_all.py > /tmp/jsinv-tests.log 2>&1; then
+  ok "$(tail -1 /tmp/jsinv-tests.log)"
+  sed '$d; s/^/        /' /tmp/jsinv-tests.log
 else
-  bad "Burp sync endpoint"; cat /tmp/jsinv-sync.log
-fi
-if python3 tests/output_test.py > /tmp/jsinv-out.log 2>&1; then
-  ok "report output and link safety (python): $(tail -1 /tmp/jsinv-out.log)"
-else
-  bad "report output (python)"; cat /tmp/jsinv-out.log
-fi
-if node tests/export-test.mjs > /tmp/jsinv-exp.log 2>&1; then
-  ok "report output (extension): $(tail -1 /tmp/jsinv-exp.log)"
-else
-  bad "report output (extension)"; cat /tmp/jsinv-exp.log
-fi
-if python3 tests/npm_name_test.py > /tmp/jsinv-npm.log 2>&1; then
-  ok "OSV package names (python): $(tail -1 /tmp/jsinv-npm.log)"
-else
-  bad "OSV package names (python)"; cat /tmp/jsinv-npm.log
-fi
-if python3 tests/manifest_test.py > /tmp/jsinv-man.log 2>&1; then
-  ok "manifest keys are not requested as paths: $(tail -1 /tmp/jsinv-man.log)"
-else
-  bad "manifest assets"; cat /tmp/jsinv-man.log
-fi
-if python3 tests/discovery_test.py > /tmp/jsinv-disc.log 2>&1; then
-  ok "link discovery, CLI and Burp: $(tail -1 /tmp/jsinv-disc.log)"
-else
-  bad "link discovery"; cat /tmp/jsinv-disc.log
-fi
-if python3 tests/crawl_test.py > /tmp/jsinv-crawl.log 2>&1; then
-  ok "CLI crawl of a local site: $(tail -1 /tmp/jsinv-crawl.log)"
-else
-  bad "CLI crawl"; cat /tmp/jsinv-crawl.log
-fi
-if python3 tests/cred_scope_test.py > /tmp/jsinv-cred.log 2>&1; then
-  ok "CLI keeps -H/--cookie on the target host: $(tail -1 /tmp/jsinv-cred.log)"
-else
-  bad "CLI credential scoping"; cat /tmp/jsinv-cred.log
-fi
-if JSINV_PY=python3 node tests/osv-parity.mjs > /tmp/jsinv-osv.log 2>&1; then
-  ok "OSV matching, all engines: $(tail -1 /tmp/jsinv-osv.log)"
-else
-  bad "OSV parity"; cat /tmp/jsinv-osv.log
-fi
-if node tests/collector-funcs.mjs > /tmp/jsinv-funcs.log 2>&1; then
-  ok "retire.js in-page reads, without eval: $(tail -1 /tmp/jsinv-funcs.log)"
-else
-  bad "retire.js in-page reads"; cat /tmp/jsinv-funcs.log
-fi
-if node tests/background-test.mjs > /tmp/jsinv-bg.log 2>&1; then
-  ok "browser background, requests made: $(tail -1 /tmp/jsinv-bg.log)"
-else
-  bad "browser background"; cat /tmp/jsinv-bg.log
-fi
-if node tests/scope-test.mjs > /tmp/jsinv-scope.log 2>&1; then
-  ok "browser In-scope only rules: $(tail -1 /tmp/jsinv-scope.log)"
-else
-  bad "scope rules"; cat /tmp/jsinv-scope.log
-fi
-if JSINV_PY=python3 node tests/engine-parity.mjs > /tmp/jsinv-parity.log 2>&1; then
-  ok "detection parity: $(tail -1 /tmp/jsinv-parity.log)"
-else
-  bad "detection parity"; tail -30 /tmp/jsinv-parity.log
+  bad "tests"; cat /tmp/jsinv-tests.log
 fi
 rm -rf __pycache__ 2>/dev/null || true
 
-step "8. JavaScript parses"
-if node tests/parse-check.mjs > /tmp/jsinv-jsparse.log 2>&1; then
-  ok "$(tail -1 /tmp/jsinv-jsparse.log)"
-else
-  bad "javascript parse"; cat /tmp/jsinv-jsparse.log
-fi
-
-step "9. PowerShell runner (check.ps1) has no parse-fatal constructs"
-# check.ps1 cannot be executed here, so it is the one file where a syntax error
-# ships unnoticed. It did once. This is a narrow linter, not a parser.
-if python3 tests/ps_lint.py > /tmp/jsinv-pslint.log 2>&1; then
-  ok "$(head -1 /tmp/jsinv-pslint.log | sed 's/^ *ok *//')"
-else
-  bad "check.ps1"; cat /tmp/jsinv-pslint.log
-fi
-
 if [ "$QUICK" = "0" ]; then
-  step "10. Browser end-to-end (Chromium)"
+  step "9. Browser end-to-end (Chromium)"
   if node -e "require('playwright')" 2>/dev/null || node -e "require('$HOME/.npm-global/lib/node_modules/playwright')" 2>/dev/null; then
     if command -v xvfb-run > /dev/null; then
       if xvfb-run -a node tests/e2e.mjs > /tmp/jsinv-e2e.log 2>&1; then
@@ -204,7 +131,7 @@ if [ "$QUICK" = "0" ]; then
 fi
 
 if [ "$QUICK" = "0" ]; then
-  step "11. Firefox: scanning and redirects"
+  step "10. Firefox: scanning and redirects"
   if command -v "${GECKODRIVER:-geckodriver}" > /dev/null && command -v "${FIREFOX:-firefox}" > /dev/null; then
     if node tests/firefox-redirect.mjs > /tmp/jsinv-ff.log 2>&1; then
       ok "$(head -1 /tmp/jsinv-ff.log): $(tail -1 /tmp/jsinv-ff.log)"

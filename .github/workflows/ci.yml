@@ -77,54 +77,12 @@ jobs:
         # --check also fails if the committed extension/ folders are stale.
         run: python3 build_ext.py --check
 
-      - name: JavaScript parses
-        run: node tests/parse-check.mjs
-
-      - name: PowerShell runner has no parse-fatal constructs
-        # check.ps1 cannot run on the Linux runner, so lint what can be linted.
-        # A syntax error there means the whole script fails to load on Windows.
-        run: python3 tests/ps_lint.py
-
       - name: Python compiles
         run: python3 -m py_compile jsinv_core.py jsinv.py jsinv_burp.py gen_js_rules.py build_ext.py
 
-      - name: Burp sync endpoint refuses what it must
-        # Any web page can reach 127.0.0.1; token, Host and read-only checks are the boundary.
-        run: python3 tests/sync_server_test.py
-
-      - name: Reports are safe with hostile input; crawler skips logout/delete links
-        run: |
-          python3 tests/output_test.py
-          node tests/export-test.mjs
-
-      - name: Link discovery, and the CLI's whole crawl of a local site
-        run: |
-          python3 tests/discovery_test.py
-          python3 tests/crawl_test.py
-
-      - name: CLI sends -H/--cookie only to the target host
-        run: python3 tests/cred_scope_test.py
-
-      - name: Asset-manifest keys are not requested as paths
-        run: python3 tests/manifest_test.py
-
-      - name: OSV package names for libraries retire.js names differently
-        run: python3 tests/npm_name_test.py
-
-      - name: OSV matching is the same in Python, the browser extension and Burp
-        run: node tests/osv-parity.mjs
-
-      - name: retire.js in-page reads, evaluated without eval
-        run: node tests/collector-funcs.mjs
-
-      - name: Browser background, which requests it makes
-        run: node tests/background-test.mjs
-
-      - name: Browser In-scope only rules
-        run: node tests/scope-test.mjs
-
-      - name: Detection is identical in Python, JavaScript and Java
-        run: node tests/engine-parity.mjs
+      - name: Every test file in tests/
+        # Finds the files itself. The Java jar is built above, so the parity tests compare all three engines.
+        run: python3 tests/run_all.py
 
       - uses: actions/upload-artifact@v4
         with:
