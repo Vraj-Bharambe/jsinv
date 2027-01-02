@@ -4,6 +4,7 @@ import { CORE_VERSION, SIGNATURES, MARKERS, PRESENCE } from "./rules.js";
 import { runSelftest } from "./selftest.js";
 import { readZipJson } from "./zip.js";
 import { OsvDB } from "./vulndb.js";
+import { DB_NAMES, ago, parsePairing } from "./common.js";
 import { api, ENGINE, hasHostAccess, requestHostAccess } from "./platform.js";
 
 const $ = (id) => document.getElementById(id);
@@ -11,15 +12,6 @@ const $ = (id) => document.getElementById(id);
 function say(el, text, isError = false) {
   el.textContent = text;
   el.classList.toggle("is-error", isError);
-}
-
-function ago(ms) {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 45) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  const d = Math.round(s / 86400);
-  return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
 function renderDbState(info) {
@@ -270,7 +262,7 @@ for (const btn of document.querySelectorAll("button.update")) {
   btn.addEventListener("click", async () => {
     const kind = btn.dataset.kind;
     let resp = await api.runtime.sendMessage({ type: "updateDbs", kinds: [kind] });
-    say($("dbmsg"), `Downloading ${kind === "osv" ? "OSV" : "retire.js"} from its publisher…`);
+    say($("dbmsg"), `Downloading ${DB_NAMES[kind]} from its publisher…`);
     // The download runs in the background; follow it here until it finishes.
     do {
       renderDbState(resp.dbInfo);
@@ -281,7 +273,7 @@ for (const btn of document.querySelectorAll("button.update")) {
     const err = resp.dbInfo.job && resp.dbInfo.job.errors && resp.dbInfo.job.errors[kind];
     say($("dbmsg"), err
       ? `Update failed: ${err}. Offline? Download the file with the command above and load it by hand.`
-      : `${kind === "osv" ? "OSV" : "retire.js"} is up to date: ${resp.dbInfo.counts[kind] || 0} records. ` +
+      : `${DB_NAMES[kind]} is up to date: ${resp.dbInfo.counts[kind] || 0} records. ` +
         `Everything already collected has been re-scored.`, !!err);
   });
 }
@@ -308,7 +300,7 @@ async function loadBurp() {
 
 async function saveBurp() {
   const code = $("burpPairing").value.trim();
-  const valid = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/?#[0-9a-f]{16,128}$/i.test(code);
+  const valid = !!parsePairing(code);
   if (code && !valid) {
     say($("burpmsg"), "That is not a pairing code. In Burp: Tools › Copy browser pairing code.", true);
     return;

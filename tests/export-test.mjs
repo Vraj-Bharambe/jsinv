@@ -1,4 +1,4 @@
-// tests/export-test.mjs - the browser extension's CSV and Markdown reports.
+// tests/export-test.mjs - the browser extension's CSV and Markdown reports, and common.js.
 //
 // The same hostile-input checks as tests/output_test.py, against jsinv-ext/export.js:
 // formulas neutralised, quotes and line breaks kept inside one CSV cell, a BOM
@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ex = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "export.js")).href);
+const { ago, parsePairing } = await import(pathToFileURL(path.join(REPO, "jsinv-ext", "common.js")).href);
 
 let passed = 0, failed = 0;
 const check = (name, got, want) => {
@@ -71,6 +72,21 @@ check("md advisory id when no CVE", md.includes("| X-1 |"), true);
 check("md no database", ex.toMarkdown({ rows: [], assets: [] }).includes("none loaded"), true);
 check("stamp", ex.exportStamp("https://t.example:8443", new Date(Date.UTC(2026, 11, 6, 8, 5))),
   "jsinv-t.example_8443-202612060805");
+
+// The pairing code decides where the Burp token is sent: loopback over http, nothing else.
+const tok = "a1".repeat(18);
+check("pairing code", JSON.stringify(parsePairing(` http://127.0.0.1:27850#${tok}\n`)),
+  JSON.stringify({ url: "http://127.0.0.1:27850", token: tok }));
+check("pairing code, localhost with a slash", parsePairing(`http://localhost:27850/#${tok}`)?.url, "http://localhost:27850");
+for (const bad of ["", null, `https://127.0.0.1:27850#${tok}`, `http://evil.test:27850#${tok}`,
+  `http://127.0.0.1.evil.test:27850#${tok}`, `http://127.0.0.1:27850/x#${tok}`, `http://127.0.0.1#${tok}`,
+  "http://127.0.0.1:27850#a1b2", "http://127.0.0.1:27850#" + "zz".repeat(18)]) {
+  check(`not a pairing code: ${bad}`, parsePairing(bad), null);
+}
+for (const [secs, want] of [[-5, "just now"], [44, "just now"], [60, "1 min ago"], [3599, "60 min ago"],
+  [7200, "2 h ago"], [86400, "1 day ago"], [259200, "3 days ago"]]) {
+  check(`ago ${secs}s`, ago(Date.now() - secs * 1000), want);
+}
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

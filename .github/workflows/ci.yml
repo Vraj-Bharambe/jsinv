@@ -117,6 +117,9 @@ jobs:
       - name: retire.js in-page reads, evaluated without eval
         run: node tests/collector-funcs.mjs
 
+      - name: Browser background, which requests it makes
+        run: node tests/background-test.mjs
+
       - name: Browser In-scope only rules
         run: node tests/scope-test.mjs
 

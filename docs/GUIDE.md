@@ -25,7 +25,7 @@ On Windows substitute `python` for `python3` throughout.
 ---
 
 ```
-jsinv_core.py      detection engine, imported by the CLI and jsinv_burp.py; the reference the ports follow
+jsinv_core.py      detection engine and link discovery, imported by the CLI and jsinv_burp.py; the reference the ports follow
 jsinv.py           command line scanner (Python 3)
 burp/              Burp Suite extension (Java, Montoya API), a port of jsinv_core.py
 jsinv_burp.py      Burp Suite extension, Python build (Jython 2.7); needs jsinv_core.py beside it

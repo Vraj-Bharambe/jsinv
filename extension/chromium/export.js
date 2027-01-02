@@ -8,6 +8,7 @@
 
 import { severityLabel, severityRank, maxSeverity, npmName } from "./detect.js";
 import { CORE_VERSION, NPM_NAMES } from "./rules.js";
+import { DB_NAMES } from "./common.js";
 
 export const sevOf = (row) => (row.vulns && row.vulns.length ? maxSeverity(row.vulns) : "");
 
@@ -66,8 +67,6 @@ export function mdText(value, limit = 160) {
 /** Text inside a `code span`: nothing renders there, but a backtick would end it. */
 export const mdCode = (value, limit = 200) =>
   oneLine(value, limit).replace(/\|/g, "/").replace(/`/g, "'");
-
-const DB_NAMES = { retire: "retire.js", osv: "OSV", snyk: "Snyk" };
 
 /** "retire.js (78 records, updated 2026-12-06); OSV (...)" - what "0 vulnerable" was checked against. */
 export function describeDatabases(dbInfo) {

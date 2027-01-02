@@ -23,6 +23,7 @@ import { RetireDB, OsvDB, SnykDB, VulnStore } from "./vulndb.js";
 import { readZipJson } from "./zip.js";
 import { api } from "./platform.js";
 import { pageScope } from "./scope.js";
+import { DB_NAMES, parsePairing } from "./common.js";
 
 const SKIP_EXT = /\.(png|jpe?g|gif|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|zip|gz|avif|webp)(\?|$)/i;
 const ASSET_EXT = /\.(m?js|cjs|css|json|map)(\?|$)/i;
@@ -166,13 +167,16 @@ function noteRedirect(tabId, from, status, to) {
   if (st.redirects.length > 50) st.redirects.shift();
 }
 
+/** A fresh inventory; keep: what survives from the page before. */
+const newTabState = (origin = null, keep = {}) => ({
+  origin, findings: [], seen: new Set(), assets: [],
+  runtime: null, redirects: [], scanning: 0, errors: [], ...keep,
+});
+
 function tabState(tabId) {
   let s = tabs.get(tabId);
   if (!s) {
-    s = {
-      origin: null, findings: [], seen: new Set(), assets: [],
-      runtime: null, redirects: [], scanning: 0, errors: [],
-    };
+    s = newTabState();
     tabs.set(tabId, s);
   }
   return s;
@@ -373,7 +377,7 @@ async function updateDatabases(kinds, { onlyMissing = false } = {}) {
       if (!DB_SOURCES[kind]) continue;
       dbJob.kind = kind;
       try {
-        const blob = await downloadBlob(DB_SOURCES[kind], kind === "osv" ? "OSV" : "retire.js");
+        const blob = await downloadBlob(DB_SOURCES[kind], DB_NAMES[kind]);
         let payload;
         if (kind === "retire") {
           payload = JSON.parse(await blob.text());
@@ -392,7 +396,7 @@ async function updateDatabases(kinds, { onlyMissing = false } = {}) {
           if (!payload.length) throw new Error("archive held no npm advisories");
         }
         if (onlyMissing && dbInfo.counts[kind]) continue;
-        jobNote(`${kind === "osv" ? "OSV" : "retire.js"}: saving`);
+        jobNote(`${DB_NAMES[kind]}: saving`);
         await idbPut(kind, payload);
         await stampDb(kind, "download");
       } catch (e) {
@@ -435,13 +439,6 @@ async function loadOrFetchDatabases() {
 const CONF_RANK = { high: 0, medium: 1, low: 2 };
 const MAX_BURP_LOCATIONS = 200;
 let burpState = { lastOk: 0, lastTry: 0, error: "", total: 0 };
-
-/** "http://127.0.0.1:27850#<token>" - the code Burp copies to the clipboard. */
-function parsePairing(code) {
-  const m = String(code || "").trim()
-    .match(/^(http:\/\/(?:127\.0\.0\.1|localhost):\d{2,5})\/?#([0-9a-f]{16,128})$/i);
-  return m ? { url: m[1], token: m[2] } : null;
-}
 
 const locKey = (l) => `${l.file}|${l.line}|${l.col}|${l.method}`;
 
@@ -637,6 +634,60 @@ function addFindings(state, findings, origin) {
   }
 }
 
+// sourcemap: the declared one, or a blind probe when the comment was stripped
+async function followSourcemap(tabId, state, url, kind, body, depth) {
+  if (!settings.fetchMaps || kind !== "js") return;
+  const declared = sourcemapUrl(body);
+  const target = declared
+    ? new URL(declared, url).href
+    : url.split("?")[0] + ".map";
+  if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
+}
+
+// manifests and service workers list assets the user never triggered
+async function followManifest(tabId, state, url, kind, body, depth) {
+  if (kind !== "json" && !/sw\.js|service-worker|precache/i.test(url)) return;
+  const targets = [];
+  for (const asset of manifestAssets(body)) {
+    try {
+      const abs = new URL(asset, url).href;
+      if (ASSET_EXT.test(abs) && !state.seen.has(abs)) targets.push(abs);
+    } catch { /* ignore malformed entries */ }
+  }
+  // A manifest can list hundreds of chunks. One at a time made a scan take
+  // several times longer than the network required.
+  await inBatches(targets, FETCH_CONCURRENCY,
+    (abs) => analyzeDiscovered(tabId, abs, depth + 1));
+}
+
+// Next.js build manifest, from the buildId in __NEXT_DATA__
+async function followNextBuild(tabId, state, url, body, depth) {
+  const nx = RE_NEXT_BUILDID.exec(body);
+  if (!nx) return;
+  const root = new URL(url).origin;
+  for (const suffix of ["_buildManifest.js", "_ssgManifest.js"]) {
+    const u = `${root}/_next/static/${nx[1]}/${suffix}`;
+    if (!state.seen.has(u)) await analyzeDiscovered(tabId, u, depth + 1);
+  }
+}
+
+// client-side redirects: a "redirecting..." page carries its own scripts
+async function followClientRedirects(tabId, state, url, kind, body, depth) {
+  if (kind !== "html") return;
+  for (const raw of extractRedirects(body)) {
+    try {
+      const target = new URL(raw, url).href;
+      if (target === url) continue;
+      noteRedirect(tabId, url, "client", target);
+      // Follow it: no HTTP client does, so without this the scan stops at a
+      // one-line "redirecting..." page and never reaches the real application.
+      if (!state.seen.has(target.split("#")[0])) {
+        await analyzeDiscovered(tabId, target, depth + 1);
+      }
+    } catch { /* ignore */ }
+  }
+}
+
 /** Fingerprint one asset, then follow what it points at. */
 async function analyzeUrl(tabId, url, depth = 0, redirect = "follow", hops = 0) {
   const state = tabState(tabId);
@@ -698,55 +749,11 @@ async function analyzeUrl(tabId, url, depth = 0, redirect = "follow", hops = 0) 
 
     if (depth >= 2) return;
 
-    // sourcemap: the declared one, or a blind probe when the comment was stripped
-    if (settings.fetchMaps && (kind === "js")) {
-      const declared = sourcemapUrl(body);
-      const target = declared
-        ? new URL(declared, url).href
-        : url.split("?")[0] + ".map";
-      if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
-    }
-
-    // manifests and service workers list assets the user never triggered
-    if (kind === "json" || /sw\.js|service-worker|precache/i.test(url)) {
-      const targets = [];
-      for (const asset of manifestAssets(body)) {
-        try {
-          const abs = new URL(asset, url).href;
-          if (ASSET_EXT.test(abs) && !state.seen.has(abs)) targets.push(abs);
-        } catch { /* ignore malformed entries */ }
-      }
-      // A manifest can list hundreds of chunks. One at a time made a scan take
-      // several times longer than the network required.
-      await inBatches(targets, FETCH_CONCURRENCY,
-        (abs) => analyzeDiscovered(tabId, abs, depth + 1));
-    }
-
-    // Next.js build manifest, from the buildId in __NEXT_DATA__
-    const nx = RE_NEXT_BUILDID.exec(body);
-    if (nx) {
-      const root = new URL(url).origin;
-      for (const suffix of ["_buildManifest.js", "_ssgManifest.js"]) {
-        const u = `${root}/_next/static/${nx[1]}/${suffix}`;
-        if (!state.seen.has(u)) await analyzeDiscovered(tabId, u, depth + 1);
-      }
-    }
-
-    // client-side redirects: a "redirecting..." page carries its own scripts
-    if (kind === "html") {
-      for (const raw of extractRedirects(body)) {
-        try {
-          const target = new URL(raw, url).href;
-          if (target === url) continue;
-          noteRedirect(tabId, url, "client", target);
-          // Follow it: no HTTP client does, so without this the scan stops at a
-          // one-line "redirecting..." page and never reaches the real application.
-          if (!state.seen.has(target.split("#")[0])) {
-            await analyzeDiscovered(tabId, target, depth + 1);
-          }
-        } catch { /* ignore */ }
-      }
-    }
+    // One after another, in this order: each marks what it fetched as seen.
+    await followSourcemap(tabId, state, url, kind, body, depth);
+    await followManifest(tabId, state, url, kind, body, depth);
+    await followNextBuild(tabId, state, url, body, depth);
+    await followClientRedirects(tabId, state, url, kind, body, depth);
   } finally {
     state.scanning--;
     void persist(tabId);
@@ -870,21 +877,17 @@ api.webRequest.onCompleted.addListener(
     if (details.tabId < 0 || !settings.autoScan) return;
     const url = details.url;
     if (!/^https?:/.test(url) || SKIP_EXT.test(url)) return;
-    const state = tabState(details.tabId);
+    const prev = tabState(details.tabId);
     if (details.type === "main_frame") {
       let origin = null;
       try {
         origin = new URL(url).origin;
       } catch { /* ignore */ }
-      const prev = tabs.get(details.tabId);
       // Only a different host starts a fresh inventory. Keeping state across
       // same-origin navigations is what preserves a redirect chain's interstitial
       // pages, and it matches how the tool is used: everything seen on this host.
-      if (!prev || (prev.origin && origin && prev.origin !== origin)) {
-        tabs.set(details.tabId, {
-          origin, findings: [], seen: new Set(), assets: [],
-          runtime: null, redirects: prev ? prev.redirects : [], scanning: 0, errors: [],
-        });
+      if (prev.origin && origin && prev.origin !== origin) {
+        tabs.set(details.tabId, newTabState(origin, { redirects: prev.redirects }));
       }
       const st = tabState(details.tabId);
       st.origin = origin || st.origin;
@@ -905,7 +908,6 @@ api.webRequest.onCompleted.addListener(
       await analyzeUrl(details.tabId, url);
       badge(details.tabId);
     })();
-    void state;
   },
   { urls: ["http://*/*", "https://*/*"] }
 );
@@ -1028,11 +1030,8 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
           const origin = new URL(url).origin;
           if (st.origin && st.origin !== origin) {
             // genuinely a different host: start a fresh inventory, keep the chain
-            tabs.set(tabId, {
-              origin, findings: [], seen: new Set(), assets: [], runtime: null,
-              redirects: st.redirects, scanning: 0, errors: [],
-              navigations: st.navigations || [],
-            });
+            tabs.set(tabId, newTabState(origin,
+              { redirects: st.redirects, navigations: st.navigations || [] }));
           }
           tabState(tabId).origin = origin;
         } catch { /* ignore */ }

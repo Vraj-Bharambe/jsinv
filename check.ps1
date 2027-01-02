@@ -251,6 +251,13 @@ if ($LASTEXITCODE -eq 0) {
     Bad "retire.js in-page reads"
     ShowTail $funcsOut 20
 }
+$bgOut = & node "tests\background-test.mjs" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    Ok "browser background, requests made: $($bgOut | Select-Object -Last 1)"
+} else {
+    Bad "browser background"
+    ShowTail $bgOut 20
+}
 $scopeOut = & node "tests\scope-test.mjs" 2>&1
 if ($LASTEXITCODE -eq 0) {
     Ok "browser In-scope only rules: $($scopeOut | Select-Object -Last 1)"

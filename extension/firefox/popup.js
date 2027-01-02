@@ -7,7 +7,8 @@
 
 import { severityLabel, severityRank } from "./detect.js";
 import { api, ENGINE, hasHostAccess } from "./platform.js";
-import { sevOf, shortLocation, toCsv, toMarkdown, toCycloneDx, exportStamp } from "./export.js";
+import { DB_NAMES, ago } from "./common.js";
+import { sevOf, toCsv, toMarkdown, toCycloneDx, exportStamp } from "./export.js";
 
 const $ = (id) => document.getElementById(id);
 const SEV_KEYS = ["critical", "high", "medium", "low"];
@@ -33,14 +34,6 @@ function h(tag, attrs, ...kids) {
 
 /** The grey explanation box shown instead of rows. */
 const stateBox = (title, ...body) => h("div", { class: "state" }, h("strong", {}, title), ...body);
-function ago(ms) {
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 45) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  const d = Math.round(s / 86400);
-  return `${d} day${d === 1 ? "" : "s"} ago`;
-}
 
 function setSub(id, text, tone = "", title = "") {
   const el = $(id);
@@ -237,7 +230,6 @@ function renderStatus() {
   renderSteps();
 }
 
-const DB_NAMES = { retire: "retire.js", osv: "OSV", snyk: "Snyk" };
 const STALE_MS = 7 * 86400 * 1000;
 
 function renderSteps() {
