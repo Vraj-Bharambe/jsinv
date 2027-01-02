@@ -44,6 +44,8 @@ from urllib.parse import urljoin, urlparse, urldefrag
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     import jsinv_core as core
+    from jsinv_core import (MANIFEST_PATHS, RE_NEXT_BUILDID, extract_links,
+                            extract_manifest_assets)
 except ImportError:
     sys.stderr.write("ERROR: jsinv_core.py must sit next to this script.\n")
     raise
@@ -76,39 +78,7 @@ def log(msg):
 
 
 # --------------------------------------------------------------------------- discovery
-# Quotes are optional in HTML, and minifiers drop them: <script src=/app.js>.
-_ATTR = r'\s*=\s*(?:(["\'])(.*?)\1|([^\s"\'>]+))'
-RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc' + _ATTR, re.I | re.S)
 RE_SCRIPT_BLOCK = re.compile(r'<script\b([^>]*)>(.*?)</script\s*>', re.I | re.S)
-RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref' + _ATTR, re.I | re.S)
-RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref' + _ATTR, re.I | re.S)
-RE_ES_IMPORT = re.compile(r'\bimport\s+(?:[\w*{}$,\s]+?\s+from\s+)?["\']([^"\']{1,400})["\']')
-RE_EXPORT_FROM = re.compile(r'\bexport\s+(?:\*|\{[^}]{0,400}\})\s*(?:as\s+[\w$]+\s+)?from\s+["\']([^"\']{1,400})["\']')
-RE_DYN_IMPORT = re.compile(r'\bimport\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
-RE_REQUIRE = re.compile(r'\brequire\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
-RE_IMPORTSCRIPTS = re.compile(r'\bimportScripts\s*\(\s*["\']([^"\']{1,400})["\']')
-RE_WORKER = re.compile(r'\bnew\s+(?:Shared)?Worker\s*\(\s*["\']([^"\']{1,400})["\']')
-RE_STR_ASSET = re.compile(
-    r'["\'`]([^"\'`\s<>()]{2,300}?\.(?:m?js|cjs|css|json|wasm|map)(?:\?[^"\'`\s<>()]{0,120})?)["\'`]', re.I)
-RE_CSS_URL = re.compile(r'url\(\s*["\']?([^"\')]+)["\']?\s*\)', re.I)
-RE_PUBLIC_PATH = re.compile(r'\.p\s*=\s*["\']([^"\']{0,200})["\']')
-RE_MAP_LITERAL = re.compile(
-    r'\{((?:\s*(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
-    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*,){1,}\s*'
-    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
-    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*)\}')
-RE_MAP_PAIR = re.compile(
-    r'(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\'|(\d{1,6}))\s*:\s*(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\')')
-RE_NEXT_BUILDID = re.compile(r'"buildId"\s*:\s*"([\w\-]{1,60})"')
-
-# Files that enumerate everything an app can load, including routes never visited.
-MANIFEST_PATHS = [
-    "/asset-manifest.json", "/build-manifest.json", "/manifest.json",
-    "/static/asset-manifest.json", "/static/js/manifest.json", "/assets/manifest.json",
-    "/precache-manifest.js", "/sw.js", "/service-worker.js", "/serviceworker.js",
-    "/mix-manifest.json", "/rev-manifest.json", "/webpack-assets.json",
-    "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
-]
 
 
 def guess_kind(url, ctype=""):
@@ -127,106 +97,10 @@ def guess_kind(url, ctype=""):
     return "other"
 
 
-def extract_links(body, kind, crawl_pages=True):
-    links = set()
-    if not body:
-        return links
-    if kind == "json":
-        try:
-            json.loads(body)
-            return links  # its values come from extract_manifest_assets; keys are names, not paths
-        except ValueError:
-            pass
-    if kind == "html":
-        for rx in (RE_SCRIPT_SRC, RE_LINK_HREF) + ((RE_A_HREF,) if crawl_pages else ()):
-            for m in rx.finditer(body):
-                links.add(m.group(2) or m.group(3) or "")
-    if kind in ("js", "html", "json", "map"):
-        for rx in (RE_ES_IMPORT, RE_EXPORT_FROM, RE_DYN_IMPORT, RE_REQUIRE,
-                   RE_IMPORTSCRIPTS, RE_WORKER):
-            for m in rx.finditer(body):
-                t = m.group(1)
-                if t.startswith((".", "/", "http:", "https:", "//")) or t.endswith((".js", ".mjs", ".css")):
-                    links.add(t)
-        for m in RE_STR_ASSET.finditer(body):
-            if not m.group(1).startswith("data:"):
-                links.add(m.group(1))
-    if kind == "css":
-        for m in RE_CSS_URL.finditer(body):
-            if m.group(1).lower().endswith((".js", ".css", ".json")):
-                links.add(m.group(1))
-    m = core.RE_SOURCEMAP.search(body)
-    if m and not m.group(1).startswith("data:"):
-        links.add(m.group(1))
-    return links
-
-
-def extract_manifest_assets(body):
-    """Asset paths from an asset-manifest, precache manifest or service worker."""
-    out = set()
-    if not body:
-        return out
-    try:
-        data = json.loads(body)
-        stack = [data]
-        while stack:
-            cur = stack.pop()
-            if isinstance(cur, dict):
-                stack.extend(cur.values())
-            elif isinstance(cur, list):
-                stack.extend(cur)
-            elif isinstance(cur, str) and re.search(r'\.(?:m?js|css|json|map)(?:\?|$)', cur, re.I):
-                out.add(cur)
-        return out  # JSON keys are names ("742.chunk.js"), not paths: skip the sweep
-    except Exception:
-        pass
-    for m in re.finditer(r'["\']([^"\']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"\']{0,80})?)["\']', body):
-        out.add(m.group(1))
-    return out
-
-
 def guess_webpack_chunks(body, base_url, limit=500):
-    """Rebuild lazily loaded chunk URLs from the webpack runtime's id->name/hash maps."""
-    cands = set()
-    if not body or ("webpack" not in body and "__webpack_require__" not in body):
-        return cands
-    pubs = set(m.group(1) for m in RE_PUBLIC_PATH.finditer(body))
-    pubs.add("/")
-    maps = []
-    for m in RE_MAP_LITERAL.finditer(body):
-        pairs = {}
-        for pm in RE_MAP_PAIR.finditer(m.group(1)):
-            k = pm.group(1) or pm.group(2) or pm.group(3)
-            v = pm.group(4) or pm.group(5)
-            if k is not None and v is not None:
-                pairs[k] = v
-        if 2 <= len(pairs) <= 600:
-            maps.append(pairs)
-    for pub in list(pubs)[:4]:
-        for pairs in maps:
-            vals = list(pairs.values())
-            hashish = sum(1 for v in vals if re.fullmatch(r'[0-9a-f]{8,32}', v)) > len(vals) * 0.6
-            for k, v in pairs.items():
-                if hashish:
-                    cands.add(urljoin(base_url, pub + "%s.%s.js" % (k, v)))
-                    cands.add(urljoin(base_url, pub + "static/js/%s.%s.chunk.js" % (k, v)))
-                elif v.lower().endswith((".js", ".mjs")):
-                    cands.add(urljoin(base_url, pub + v))
-                else:
-                    cands.add(urljoin(base_url, pub + v + ".js"))
-                    cands.add(urljoin(base_url, pub + "js/" + v + ".js"))
-        for a in maps:
-            for b in maps:
-                if a is b:
-                    continue
-                shared = set(a) & set(b)
-                if len(shared) < 2:
-                    continue
-                for k in list(shared)[:200]:
-                    if re.fullmatch(r'[0-9a-f]{8,32}', b[k]) and not re.fullmatch(r'[0-9a-f]{8,32}', a[k]):
-                        cands.add(urljoin(base_url, pub + "static/js/%s.%s.chunk.js" % (a[k], b[k])))
-                        cands.add(urljoin(base_url, pub + "%s.%s.js" % (a[k], b[k])))
-    return set(list(cands)[:limit])
+    """Absolute URLs of the chunks the webpack runtime can load lazily."""
+    found = set(urljoin(base_url, path) for path in core.webpack_chunk_paths(body))
+    return set(list(found)[:limit])
 
 
 # --------------------------------------------------------------------------- fetching

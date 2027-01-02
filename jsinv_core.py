@@ -1780,6 +1780,148 @@ def md_text(s, limit=60):
     return s.replace(u"<", u"&lt;").replace(u">", u"&gt;")
 
 
+# =========================================================================== discovery
+# What a page can load next, for the CLI's crawl and the Python Burp extension's
+# active scan. The Java build has its own port (burp/.../Discover.java).
+
+# Quotes are optional in HTML, and minifiers drop them: <script src=/app.js>.
+_ATTR = r'\s*=\s*(?:(["\'])(.*?)\1|([^\s"\'>]+))'
+RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc' + _ATTR, re.I | re.S)
+RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref' + _ATTR, re.I | re.S)
+RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref' + _ATTR, re.I | re.S)
+RE_ES_IMPORT = re.compile(r'\bimport\s+(?:[\w*{}$,\s]+?\s+from\s+)?["\']([^"\']{1,400})["\']')
+RE_EXPORT_FROM = re.compile(r'\bexport\s+(?:\*|\{[^}]{0,400}\})\s*(?:as\s+[\w$]+\s+)?from\s+["\']([^"\']{1,400})["\']')
+RE_DYN_IMPORT = re.compile(r'\bimport\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
+RE_REQUIRE = re.compile(r'\brequire\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
+RE_IMPORTSCRIPTS = re.compile(r'\bimportScripts\s*\(\s*["\']([^"\']{1,400})["\']')
+RE_WORKER = re.compile(r'\bnew\s+(?:Shared)?Worker\s*\(\s*["\']([^"\']{1,400})["\']')
+RE_STR_ASSET = re.compile(
+    r'["\'`]([^"\'`\s<>()]{2,300}?\.(?:m?js|cjs|css|json|wasm|map)(?:\?[^"\'`\s<>()]{0,120})?)["\'`]', re.I)
+RE_CSS_URL = re.compile(r'url\(\s*["\']?([^"\')]+)["\']?\s*\)', re.I)
+RE_PUBLIC_PATH = re.compile(r'\.p\s*=\s*["\']([^"\']{0,200})["\']')
+RE_MAP_LITERAL = re.compile(
+    r'\{((?:\s*(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*,){1,}\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
+    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*)\}')
+RE_MAP_PAIR = re.compile(
+    r'(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\'|(\d{1,6}))\s*:\s*(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\')')
+RE_NEXT_BUILDID = re.compile(r'"buildId"\s*:\s*"([\w\-]{1,60})"')
+RE_ASSET_SUFFIX = re.compile(r'\.(?:m?js|css|json|map)(?:\?|$)', re.I)
+RE_HEX_HASH = re.compile(r'[0-9a-f]{8,32}\Z')
+
+# Files that enumerate everything an app can load, including routes never visited.
+MANIFEST_PATHS = [
+    "/asset-manifest.json", "/build-manifest.json", "/manifest.json",
+    "/static/asset-manifest.json", "/static/js/manifest.json", "/assets/manifest.json",
+    "/precache-manifest.js", "/sw.js", "/service-worker.js", "/serviceworker.js",
+    "/mix-manifest.json", "/rev-manifest.json", "/webpack-assets.json",
+    "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
+]
+
+
+def extract_links(body, kind, crawl_pages=True, reexports=True):
+    """Raw, possibly relative, links in a body. kind: html, js, css, json, map or other.
+
+    crawl_pages: follow <a href> too. reexports: follow "export ... from".
+    """
+    links = set()
+    if not body:
+        return links
+    if kind == "json":
+        try:
+            json.loads(body)
+            return links  # its values come from extract_manifest_assets; keys are names, not paths
+        except ValueError:
+            pass
+    if kind == "html":
+        for rx in (RE_SCRIPT_SRC, RE_LINK_HREF) + ((RE_A_HREF,) if crawl_pages else ()):
+            for m in rx.finditer(body):
+                links.add(m.group(2) or m.group(3) or "")
+    if kind in ("js", "html", "json", "map"):
+        for rx in (RE_ES_IMPORT, RE_DYN_IMPORT, RE_REQUIRE, RE_IMPORTSCRIPTS,
+                   RE_WORKER) + ((RE_EXPORT_FROM,) if reexports else ()):
+            for m in rx.finditer(body):
+                t = m.group(1)
+                if t.startswith((".", "/", "http:", "https:", "//")) or t.endswith((".js", ".mjs", ".css")):
+                    links.add(t)
+        for m in RE_STR_ASSET.finditer(body):
+            if not m.group(1).startswith("data:"):
+                links.add(m.group(1))
+    if kind == "css":
+        for m in RE_CSS_URL.finditer(body):
+            if m.group(1).lower().endswith((".js", ".css", ".json")):
+                links.add(m.group(1))
+    m = RE_SOURCEMAP.search(body)
+    if m and not m.group(1).startswith("data:"):
+        links.add(m.group(1))
+    return links
+
+
+def extract_manifest_assets(body):
+    """Asset paths from an asset-manifest, precache manifest or service worker."""
+    out = set()
+    if not body:
+        return out
+    try:
+        stack = [json.loads(body)]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                stack.extend(cur.values())
+            elif isinstance(cur, list):
+                stack.extend(cur)
+            elif isinstance(cur, STRING_TYPES) and RE_ASSET_SUFFIX.search(cur):
+                out.add(cur)
+        return out  # JSON keys are names ("742.chunk.js"), not paths: skip the sweep
+    except Exception:
+        pass
+    for m in re.finditer(r'["\']([^"\']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"\']{0,80})?)["\']', body):
+        out.add(m.group(1))
+    return out
+
+
+def webpack_chunk_paths(body):
+    """Lazily loaded chunk paths, rebuilt from the webpack runtime's id->name and
+    id->hash maps. Not resolved and not capped: callers do both."""
+    out = set()
+    if not body or ("webpack" not in body and "__webpack_require__" not in body):
+        return out
+    pubs = set(m.group(1) for m in RE_PUBLIC_PATH.finditer(body))
+    pubs.add("/")
+    maps = []
+    for m in RE_MAP_LITERAL.finditer(body):
+        pairs = {}
+        for pm in RE_MAP_PAIR.finditer(m.group(1)):
+            pairs[pm.group(1) or pm.group(2) or pm.group(3)] = pm.group(4) or pm.group(5)
+        if 2 <= len(pairs) <= 600:
+            maps.append(pairs)
+    for pub in list(pubs)[:4]:
+        for pairs in maps:
+            hashes = sum(1 for v in pairs.values() if RE_HEX_HASH.match(v))
+            for k, v in pairs.items():
+                if hashes > len(pairs) * 0.6:
+                    out.update(_hashed_chunk(pub, k, v))
+                elif v.lower().endswith((".js", ".mjs")):
+                    out.add(pub + v)
+                else:
+                    out.update((pub + v + ".js", pub + "js/" + v + ".js"))
+        for names in maps:          # {1:"admin"} beside {1:"3f2a91bc"}: admin.3f2a91bc.js
+            for hashed in maps:
+                shared = set(names) & set(hashed)
+                if names is hashed or len(shared) < 2:
+                    continue
+                for k in list(shared)[:200]:
+                    if RE_HEX_HASH.match(hashed[k]) and not RE_HEX_HASH.match(names[k]):
+                        out.update(_hashed_chunk(pub, names[k], hashed[k]))
+    return out
+
+
+def _hashed_chunk(pub, name, digest):
+    return (pub + "%s.%s.js" % (name, digest),
+            pub + "static/js/%s.%s.chunk.js" % (name, digest))
+
+
 # Links an authenticated crawler must not request: GET is not always safe, and
 # following /logout ends the very session the scan is using.
 RE_UNSAFE_URL = re.compile(
