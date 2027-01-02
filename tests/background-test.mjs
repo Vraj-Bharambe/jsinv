@@ -70,15 +70,15 @@ const probes = ["/asset-manifest.json", "/build-manifest.json", "/manifest.json"
 check("the page, its Next.js manifests, then its client redirect, in that order", asked.slice(0, 5),
   ["/", "/_next/static/b1/_buildManifest.js", "/_next/static/b1/_buildManifest.js.map",
     "/_next/static/b1/_ssgManifest.js", "/next"]);
-// Scripts a manifest lists are at the depth limit: fingerprinted, their source maps not read.
+// Scripts a manifest lists are at the depth limit: their source maps are read, nothing further.
 check("then the manifest probes and what they list", [...asked.slice(5)].sort(),
-  [...probes, "/app.js", "/bare.js"].sort());
+  [...probes, "/app.js", "/maps/app.map", "/bare.js", "/bare.js.map"].sort());
 check("nothing is asked for twice, or off the page's origin", asked.length, new Set(asked).size);
 check("no other host", asked.filter((u) => u.startsWith("http")), []);
 
 let inv = await send({ type: "getInventory", tabId: 1 });
 check("components", inv.rows.map((r) => `${r.component} ${r.version}`).sort(),
-  ["Axios 0.19.0", "Backbone.js 1.1.0", "Next.js ", "Vue.js 2.6.14", "WordPress 6.4.2"]);
+  ["Axios 0.19.0", "Backbone.js 1.1.0", "Knockout 3.4.0", "Next.js ", "Vue.js 2.6.14", "WordPress 6.4.2"]);
 check("client redirects recorded", inv.redirects.map((r) => `${r.status} ${r.to}`).sort(),
   [`client ${APP}/next`, "client https://off.test/x"]);
 check("the off-origin one is counted as skipped", inv.outOfScope, 1);
@@ -114,6 +114,67 @@ check("what the browser loads is scanned, with its source map; its POST is not r
   asked.sort(), ["/app.js", "/maps/app.map", "/next"]);
 check("the source map's own sources are fingerprinted",
   inv.rows.some((r) => r.component === "Knockout" && r.version === "3.4.0"), true);
+
+// ---------------------------------------------------------------- the other messages
+const keys = (o) => Object.keys(o).sort().join();
+check("runtime from no tab", await send({ type: "runtime", data: {} }), { ok: false });
+check("runtime", await send({ type: "runtime", data: { url: `${APP}/`, scripts: [],
+  components: [{ name: "Hammer.js", version: "2.0.8", source: "window.Hammer" }] } }, from()), { ok: true, components: 1, resources: 0 });
+check("retireFuncs", await send({ type: "retireFuncs" }, from()), { funcs: [] });
+check("pageSeen with no web page", await send({ type: "pageSeen", url: "about:blank" }, from()), { ok: false });
+const info = await send({ type: "dbInfo" });
+check("dbInfo", [info.ok, keys(info), info.dbInfo.labels, info.burp.enabled], [true, "burp,dbInfo,ok", [], false]);
+check("burpSync, not paired", (await send({ type: "burpSync" })).burp.lastOk, 0);
+local.data.burpRows = { x: {} };
+check("clearBurp", [(await send({ type: "clearBurp" })).burp.total, "burpRows" in local.data], [0, false]);
+check("updateDbs answers at once", keys(await send({ type: "updateDbs", kinds: [] })), "dbInfo,ok");
+const gs = await send({ type: "getSettings" });
+check("getSettings", [gs.ok, gs.pairingValid, gs.settings.autoScan], [true, false, true]);
+const dbg = await send({ type: "getDebug" });
+check("getDebug", [dbg.ok, dbg.tabIds, dbg.states[0].origin, dbg.wrLog.length], [true, [1], APP, 3]);
+asked = [];
+const deep = await send({ type: "deepScan", tabId: 1 });
+check("deepScan fetches known assets again", [deep.ok, asked.includes("/app.js"), asked.includes("/next")], [true, true, true]);
+check("a database that cannot be stored is reported", await send({ type: "loadDb", kind: "retire", payload: {} }),
+  { ok: false, error: "ReferenceError: indexedDB is not defined" });
+check("clearDb", (await send({ type: "clearDb", kind: "retire" })).ok, true);
+let saved;
+chrome.downloads = { download: async (o) => { saved = o; } };
+check("download", [await send({ type: "download", name: "r.csv", text: "x" }), saved.filename, saved.saveAs], [{ ok: true }, "r.csv", true]);
+chrome.downloads.download = async () => { throw new Error("disk full"); };
+check("a failed download is reported", await send({ type: "download", name: "r", text: "x" }), { ok: false, error: "disk full" });
+chrome.downloads.download = async () => { throw new Error("Download canceled by the user"); };
+check("a cancelled one is not an error", await send({ type: "download", name: "r", text: "x" }), { ok: true });
+check("collectorError", await send({ type: "collectorError" }), { ok: true });
+for (const type of ["nope", "constructor", undefined]) {
+  check(`unknown message ${type}`, await send({ type }), { ok: false, error: "unknown message" });
+}
+
+// A malformed source-map comment must not stop the file's other checks, and must be reported.
+site["/sw.js"] = ["application/javascript", 'precache(["/late.js"]);\n//# sourceMappingURL=http://[bad'];
+site["/late.js"] = ["application/javascript", "/*! Swiper 5.0.0 */"];
+asked = [];
+listeners.completed({ tabId: 1, type: "script", url: `${APP}/sw.js`, method: "GET", statusCode: 200 });
+await settle();
+inv = await send({ type: "getInventory", tabId: 1 });
+check("malformed source-map URL: the rest of the file is still followed", asked.slice(0, 2), ["/sw.js", "/late.js"]);
+check("malformed source-map URL is reported", inv.errors.filter((e) => e.includes("[bad")).length, 1);
+
+// A server that answers every .map with a redirect to a new script must not be followed for ever.
+asked = [];
+let n = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const resp = new Response("var x;", { headers: { "content-type": "application/javascript" } });
+  asked.push(new URL(url).pathname);
+  if (!url.endsWith(".map")) return resp;
+  listeners.redirect({ tabId: -1, url, redirectUrl: `${APP}/loop${++n}.js`, statusCode: 302, type: "xmlhttprequest" });
+  return { type: "opaqueredirect" };
+};
+listeners.completed({ tabId: 1, type: "script", url: `${APP}/loop.js`, method: "GET", statusCode: 200 });
+await settle();
+globalThis.fetch = realFetch;
+check("a .map redirect loop ends", asked.length < 10, true);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

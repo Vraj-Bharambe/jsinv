@@ -131,8 +131,9 @@ def host_of(url):
 
 
 def scope_host(url):
-    """The host the crawl scope is kept in: no port, no credentials."""
-    return urlparse(url).netloc.split("@")[-1].split(":")[0].lower()
+    """The host the crawl scope is kept in: no port, no credentials. Raises on a
+    malformed URL, unlike host_of: the caller must not mistake it for "no host"."""
+    return (urlparse(url).hostname or "").lower()
 
 
 def origin_of(url):

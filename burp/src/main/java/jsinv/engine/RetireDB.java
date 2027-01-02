@@ -159,6 +159,11 @@ public final class RetireDB implements VulnSource {
         List<Finding> out = new ArrayList<>();
         String u = url == null ? "" : url;
         if (body != null && !body.isEmpty()) {
+            if (!hashes.isEmpty()) {                     // of the file as served: before the LF change below
+                String sha1 = sha1(body);
+                String[] hit = hashes.get(sha1);
+                if (hit != null) out.add(new Finding(hit[0], hit[1], u, 1, 1, "sha1=" + sha1, "retire:hash", "high"));
+            }
             body = body.replace("\r\n", "\n");          // retire.js patterns expect LF
             List<Object[]> rules = new ArrayList<>();
             for (Rules.Rule r : filecontent) rules.add(new Object[]{r.name, r.pattern, "$1"});
@@ -174,10 +179,6 @@ public final class RetireDB implements VulnSource {
                             "retire:content", ver.isEmpty() ? "medium" : "high"));
                     if (seen.size() >= Detect.MAX_SIG_VERSIONS) break;
                 }
-            }
-            if (!hashes.isEmpty()) {
-                String[] hit = hashes.get(sha1(body));
-                if (hit != null) out.add(new Finding(hit[0], hit[1], u, 1, 1, "sha1 match", "retire:hash", "high"));
             }
         }
         String base = u.split("\\?", 2)[0];

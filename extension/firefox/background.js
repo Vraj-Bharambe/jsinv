@@ -638,9 +638,13 @@ function addFindings(state, findings, origin) {
 async function followSourcemap(tabId, state, url, kind, body, depth) {
   if (!settings.fetchMaps || kind !== "js") return;
   const declared = sourcemapUrl(body);
-  const target = declared
-    ? new URL(declared, url).href
-    : url.split("?")[0] + ".map";
+  let target;
+  try {
+    target = declared ? new URL(declared, url).href : url.split("?")[0] + ".map";
+  } catch {
+    noteError(state, `${url}: malformed source map URL ${declared.slice(0, 120)}`);
+    return;
+  }
   if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
 }
 
@@ -747,10 +751,12 @@ async function analyzeUrl(tabId, url, depth = 0, redirect = "follow", hops = 0) 
     addFindings(state, vulndb.scanSignatures(url, body), "static");
     if (kind === "html") addFindings(state, detectHtmlExtras(body, url), "static");
 
-    if (depth >= 2) return;
-
     // One after another, in this order: each marks what it fetched as seen.
+    // Maps go one level deeper than the rest, or scripts that only a manifest lists
+    // never get theirs read; a map itself ends above, so this stays bounded.
+    if (depth > 2) return;
     await followSourcemap(tabId, state, url, kind, body, depth);
+    if (depth === 2) return;
     await followManifest(tabId, state, url, kind, body, depth);
     await followNextBuild(tabId, state, url, body, depth);
     await followClientRedirects(tabId, state, url, kind, body, depth);

@@ -93,5 +93,19 @@ check("chunks, cli: capped", len(jsinv.guess_webpack_chunks(MANY, BASE)), 500)
 check("same manifest probes", jsinv.MANIFEST_PATHS, jsinv_burp.MANIFEST_PATHS)
 check("manifest probe count", len(jsinv.MANIFEST_PATHS), 16)
 
+# ---------------------------------------------------------------- crawl scope
+for target, inside, outside in [
+    ("http://[2001:db8::5]:8080/", ["http://[2001:db8::5]/x", "http://[2001:DB8::5]:81/"],
+     ["http://[2001:4860::1]/", "http://[2001:db8::6]/", "http://[::1]/"]),
+    ("https://app.target.co.in/", ["https://APP.target.co.in:8443/", "https://a.app.target.co.in/",
+                                   "https://u:p@app.target.co.in/"],
+     ["https://target.co.in/", "https://other.co.in/", "https://app.target.co.in@evil.test/", "http://[bad/"]),
+    ("http://127.0.0.1:8080/", ["http://127.0.0.1/"], ["http://127.0.0.2/"]),
+]:
+    sc = jsinv.Scanner(jsinv.build_parser().parse_args(["-u", target]))
+    sc.note_scope(target)
+    for u in inside + outside:
+        check("scope of %s: %s" % (target, u), sc.in_scope(u), u in inside)
+
 print("%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
