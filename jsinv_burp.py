@@ -57,7 +57,7 @@ try:
                              JTextField, JSplitPane, JTextArea, JFileChooser, JMenuItem,
                              JComboBox, JTabbedPane, BoxLayout, BorderFactory,
                              SwingUtilities, JPopupMenu, JCheckBoxMenuItem, JSeparator,
-                             SwingConstants, UIManager, Box, Icon, RowSorter, SortOrder)
+                             SwingConstants, UIManager, Box, RowSorter, SortOrder)
     from javax.swing.table import (AbstractTableModel, TableRowSorter,
                                    DefaultTableCellRenderer)
     from javax.swing.event import DocumentListener
@@ -79,136 +79,17 @@ except ImportError:
 import io                                                           # noqa: E402
 import re                                                           # noqa: E402
 
-# Quotes are optional in HTML, and minifiers drop them: <script src=/app.js>.
-_ATTR = r'\s*=\s*(?:(["\'])(.*?)\1|([^\s"\'>]+))'
-RE_SCRIPT_SRC = re.compile(r'<script\b[^>]*?\bsrc' + _ATTR, re.I | re.S)
-RE_LINK_HREF = re.compile(r'<link\b[^>]*?\bhref' + _ATTR, re.I | re.S)
-RE_A_HREF = re.compile(r'<a\b[^>]*?\bhref' + _ATTR, re.I | re.S)
-RE_ES_IMPORT = re.compile(r'\bimport\s+(?:[\w*{}$,\s]+?\s+from\s+)?["\']([^"\']{1,400})["\']')
-RE_DYN_IMPORT = re.compile(r'\bimport\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
-RE_REQUIRE = re.compile(r'\brequire\s*\(\s*["\']([^"\']{1,400})["\']\s*\)')
-RE_IMPORTSCRIPTS = re.compile(r'\bimportScripts\s*\(\s*["\']([^"\']{1,400})["\']')
-RE_WORKER = re.compile(r'\bnew\s+(?:Shared)?Worker\s*\(\s*["\']([^"\']{1,400})["\']')
-RE_STR_ASSET = re.compile(
-    r'["\'`]([^"\'`\s<>()]{2,300}?\.(?:m?js|cjs|css|json|wasm|map)(?:\?[^"\'`\s<>()]{0,120})?)["\'`]', re.I)
-RE_PUBLIC_PATH = re.compile(r'\.p\s*=\s*["\']([^"\']{0,200})["\']')
-RE_MAP_LITERAL = re.compile(
-    r'\{((?:\s*(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
-    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*,){1,}\s*'
-    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\'|\d{1,6})\s*:\s*'
-    r'(?:"[^"\n]{1,120}"|\'[^\'\n]{1,120}\')\s*)\}')
-RE_MAP_PAIR = re.compile(
-    r'(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\'|(\d{1,6}))\s*:\s*(?:"([^"\n]{1,120})"|\'([^\'\n]{1,120})\')')
-RE_NEXT_BUILDID = re.compile(r'"buildId"\s*:\s*"([\w\-]{1,60})"')
-
-MANIFEST_PATHS = [
-    "/asset-manifest.json", "/build-manifest.json", "/manifest.json",
-    "/static/asset-manifest.json", "/static/js/manifest.json", "/assets/manifest.json",
-    "/precache-manifest.js", "/sw.js", "/service-worker.js", "/serviceworker.js",
-    "/mix-manifest.json", "/rev-manifest.json", "/webpack-assets.json",
-    "/.vite/manifest.json", "/dist/.vite/manifest.json", "/build/manifest.json",
-]
-
-try:
-    basestring
-except NameError:
-    basestring = str
+from jsinv_core import (MANIFEST_PATHS, RE_NEXT_BUILDID,              # noqa: E402
+                        extract_manifest_assets)
 
 
 def extract_links(body, kind):
-    links = set()
-    if not body:
-        return links
-    if kind == "json":
-        try:
-            json.loads(body)
-            return links  # its values come from extract_manifest_assets; keys are names, not paths
-        except ValueError:
-            pass
-    if kind == "html":
-        for rx in (RE_SCRIPT_SRC, RE_LINK_HREF, RE_A_HREF):
-            for m in rx.finditer(body):
-                links.add(m.group(2) or m.group(3) or "")
-    for rx in (RE_ES_IMPORT, RE_DYN_IMPORT, RE_REQUIRE, RE_IMPORTSCRIPTS, RE_WORKER):
-        for m in rx.finditer(body):
-            t = m.group(1)
-            if t.startswith((".", "/", "http:", "https:", "//")) or t.endswith((".js", ".mjs", ".css")):
-                links.add(t)
-    for m in RE_STR_ASSET.finditer(body):
-        if not m.group(1).startswith("data:"):
-            links.add(m.group(1))
-    m = core.RE_SOURCEMAP.search(body)
-    if m and not m.group(1).startswith("data:"):
-        links.add(m.group(1))
-    return links
-
-
-def extract_manifest_assets(body):
-    out = set()
-    if not body:
-        return out
-    try:
-        stack = [json.loads(body)]
-        while stack:
-            cur = stack.pop()
-            if isinstance(cur, dict):
-                stack.extend(cur.values())
-            elif isinstance(cur, list):
-                stack.extend(cur)
-            elif isinstance(cur, basestring) and re.search(r'\.(?:m?js|css|json|map)(?:\?|$)', cur, re.I):
-                out.add(cur)
-        return out  # JSON keys are names ("742.chunk.js"), not paths: skip the sweep
-    except Exception:
-        pass
-    for m in re.finditer(r'["\']([^"\']{2,300}?\.(?:m?js|css|json|map)(?:\?[^"\']{0,80})?)["\']', body):
-        out.add(m.group(1))
-    return out
+    """Like the CLI, but "export ... from" is not followed; the Java build agrees."""
+    return core.extract_links(body, kind, reexports=False)
 
 
 def guess_webpack_chunks(body, limit=500):
-    cands = set()
-    if not body or ("webpack" not in body and "__webpack_require__" not in body):
-        return cands
-    pubs = set(m.group(1) for m in RE_PUBLIC_PATH.finditer(body))
-    pubs.add("/")
-    maps = []
-    for m in RE_MAP_LITERAL.finditer(body):
-        pairs = {}
-        for pm in RE_MAP_PAIR.finditer(m.group(1)):
-            k = pm.group(1) or pm.group(2) or pm.group(3)
-            v = pm.group(4) or pm.group(5)
-            if k is not None and v is not None:
-                pairs[k] = v
-        if 2 <= len(pairs) <= 600:
-            maps.append(pairs)
-    for pub in list(pubs)[:4]:
-        for pairs in maps:
-            vals = list(pairs.values())
-            if not vals:
-                continue
-            hashish = sum(1 for v in vals if re.match(r'^[0-9a-f]{8,32}$', v)) > len(vals) * 0.6
-            for k in pairs:
-                v = pairs[k]
-                if hashish:
-                    cands.add(pub + "%s.%s.js" % (k, v))
-                    cands.add(pub + "static/js/%s.%s.chunk.js" % (k, v))
-                elif v.lower().endswith((".js", ".mjs")):
-                    cands.add(pub + v)
-                else:
-                    cands.add(pub + v + ".js")
-                    cands.add(pub + "js/" + v + ".js")
-        for a in maps:
-            for b in maps:
-                if a is b:
-                    continue
-                shared = set(a.keys()) & set(b.keys())
-                if len(shared) < 2:
-                    continue
-                for k in list(shared)[:200]:
-                    if re.match(r'^[0-9a-f]{8,32}$', b[k]) and not re.match(r'^[0-9a-f]{8,32}$', a[k]):
-                        cands.add(pub + "static/js/%s.%s.chunk.js" % (a[k], b[k]))
-                        cands.add(pub + "%s.%s.js" % (a[k], b[k]))
-    return set(list(cands)[:limit])
+    return set(list(core.webpack_chunk_paths(body))[:limit])
 
 
 # ===================================================================== Burp glue
@@ -343,6 +224,26 @@ def replace_file(src, dest):
     Files.move(Paths.get(src), Paths.get(dest), [StandardCopyOption.REPLACE_EXISTING])
 
 
+def spawn(target, name=None):
+    """Start a daemon thread: none of them may keep Burp from closing."""
+    t = threading.Thread(target=target, name=name)
+    t.setDaemon(True)
+    t.start()
+    return t
+
+
+def mime_of(analyzed):
+    """Both of Burp's MIME guesses for a response, lower case."""
+    return ((analyzed.getStatedMimeType() or "") + " " +
+            (analyzed.getInferredMimeType() or "")).lower()
+
+
+def service_url(svc):
+    """https://host, with the port only when it is not 80 or 443."""
+    return "%s://%s%s" % (svc.getProtocol(), svc.getHost(),
+                          "" if svc.getPort() in (80, 443) else ":%d" % svc.getPort())
+
+
 SYNC_HOSTS = ("127.0.0.1", "localhost")
 
 
@@ -410,9 +311,7 @@ class SyncServer(object):
             do_PUT = do_DELETE = do_OPTIONS = do_POST
 
         self.httpd = _SyncHTTP(("127.0.0.1", self.port), Handler)
-        t = threading.Thread(target=self.httpd.serve_forever)
-        t.setDaemon(True)
-        t.start()
+        spawn(self.httpd.serve_forever)
         return self
 
     def stop(self):
@@ -1037,9 +936,7 @@ if BURP:
             self._build_ui()
             # Off Burp's thread: the OSV archive takes seconds to read, and an empty
             # install downloads both databases from here.
-            loader = threading.Thread(target=self._autoload_dbs, name="jsinv-db-load")
-            loader.setDaemon(True)
-            loader.start()
+            spawn(self._autoload_dbs, "jsinv-db-load")
             callbacks.registerHttpListener(self)
             callbacks.registerContextMenuFactory(self)
             callbacks.registerExtensionStateListener(self)
@@ -1047,9 +944,7 @@ if BURP:
                 self._sync_set(True)
             callbacks.addSuiteTab(self)
 
-            worker = threading.Thread(target=self._passive_worker)
-            worker.setDaemon(True)
-            worker.start()
+            spawn(self._passive_worker)
 
             self.log("[*] %s loaded (core %s, %d signatures, %d markers)"
                      % (self.EXT_NAME, core.__version__, len(core.SIG_COMPILED),
@@ -1103,16 +998,8 @@ if BURP:
             record count, or 0 (logged) if it is unreadable or empty."""
             try:
                 start = time.time()
-                if kind == "retire":
-                    db = core.RetireDB(path)
-                    count = len(db.data)
-                elif kind == "osv":
-                    db = OsvDB(path)
-                    count = db.count
-                else:
-                    db = core.SnykDB(path)
-                    count = db.count
-                if not count:
+                db = {"retire": core.RetireDB, "osv": OsvDB, "snyk": core.SnykDB}[kind](path)
+                if not db.count:
                     self.log("[!] %s: no usable records in %s" % (kind, path))
                     return 0
                 if kind == "retire":
@@ -1120,8 +1007,8 @@ if BURP:
                 self.vulndb.replace(kind, db)
                 self.log("[*] %s %s: %s (%d records, %.1fs)" % (
                     {"retire": "retire.js DB", "osv": "OSV data", "snyk": "Snyk data"}[kind],
-                    how, path, count, time.time() - start))
-                return count
+                    how, path, db.count, time.time() - start))
+                return db.count
             except (Exception, Throwable) as exc:
                 # Throwable: Java's OutOfMemoryError is not a Python Exception
                 self.log("[!] %s load failed (%s): %s" % (kind, path, exc))
@@ -1137,10 +1024,7 @@ if BURP:
                 return
             self.db_job = u"Updating databases"
             self._set_status()
-            t = threading.Thread(target=self._update_dbs_run, args=(kinds, only_missing),
-                                 name="jsinv-db-update")
-            t.setDaemon(True)
-            t.start()
+            spawn(lambda: self._update_dbs_run(kinds, only_missing), "jsinv-db-update")
 
         def _update_dbs_run(self, kinds, only_missing=False):
             """Download, check the new copy loads, then keep it in ~/.jsinv. A
@@ -1612,18 +1496,13 @@ if BURP:
                 try:
                     hosts = []
                     for item in list(self._cb.getProxyHistory())[-4000:]:
-                        svc = item.getHttpService()
-                        h = "%s://%s%s" % (svc.getProtocol(), svc.getHost(),
-                                           "" if svc.getPort() in (80, 443)
-                                           else ":%d" % svc.getPort())
+                        h = service_url(item.getHttpService())
                         if h not in hosts:
                             hosts.append(h)
                     SwingUtilities.invokeLater(lambda: self._fill_hosts(hosts))
                 except Exception as exc:
                     self.log("[!] host refresh: %s" % exc)
-            t = threading.Thread(target=run)
-            t.setDaemon(True)
-            t.start()
+            spawn(run)
 
         def _fill_hosts(self, hosts):
             sel = self.host_box.getSelectedItem()
@@ -1713,8 +1592,7 @@ if BURP:
                 # so the file itself was never analysed when it did arrive.
                 if not (200 <= status < 300) or len(resp) <= analyzed.getBodyOffset():
                     return "no-body"
-                mime = ((analyzed.getStatedMimeType() or "") + " " +
-                        (analyzed.getInferredMimeType() or "")).lower()
+                mime = mime_of(analyzed)
                 # Before decoding or saving anything: images, fonts and media were
                 # decoded to text and copied to Burp's temp files, then discarded.
                 if not self._interesting(key, mime):
@@ -1812,9 +1690,7 @@ if BURP:
                     self._set_status()
                 except Exception as exc:
                     self.log("[!] import failed: %s" % exc)
-            t = threading.Thread(target=run)
-            t.setDaemon(True)
-            t.start()
+            spawn(run)
 
         # ------------------------------------------------------------ session
         def _remember_session(self, message, info=None):
@@ -1893,8 +1769,7 @@ if BURP:
                     return None
                 analyzed = self._helpers.analyzeResponse(resp)
                 status = analyzed.getStatusCode()
-                mime = ((analyzed.getStatedMimeType() or "") + " " +
-                        (analyzed.getInferredMimeType() or "")).lower()
+                mime = mime_of(analyzed)
                 body = self._body_text(resp, analyzed)
 
                 if 300 <= status < 400 and _depth < self.MAX_REDIRECTS:
@@ -1961,21 +1836,45 @@ if BURP:
             self.active_done = self.active_found = 0
             self.btn_start.setEnabled(False)
             self.btn_stop.setEnabled(True)
-            t = threading.Thread(target=lambda: self._active_run(target))
-            t.setDaemon(True)
-            t.start()
+            spawn(lambda: self._active_run(target))
 
         def on_stop_active(self, event):
             self.stop_flag.set()
             self.log("[*] stop requested - finishing in-flight requests")
 
-        def _active_run(self, base):
+        def _scan_options(self):
+            """(threads, depth, max requests), or the defaults if one is not a number."""
             try:
-                threads = max(1, min(32, int(self.f_threads.getText() or "8")))
-                depth = max(1, min(10, int(self.f_depth.getText() or "4")))
-                max_req = max(10, int(self.f_max.getText() or "1500"))
+                return (max(1, min(32, int(self.f_threads.getText() or "8"))),
+                        max(1, min(10, int(self.f_depth.getText() or "4"))),
+                        max(10, int(self.f_max.getText() or "1500")))
             except ValueError:
-                threads, depth, max_req = 8, 4, 1500
+                return 8, 4, 1500
+
+        def _scan_seeds(self, base, host, follow_unsafe):
+            """What Burp already saw of this host, plus the usual manifest paths."""
+            seeds = set([base + "/"])
+            for getter in (self._cb.getProxyHistory, lambda: self._cb.getSiteMap(base)):
+                try:
+                    for item in list(getter()):
+                        try:
+                            u = self._helpers.analyzeRequest(item).getUrl()
+                            if u.getHost() == host:
+                                if not follow_unsafe and core.is_unsafe_url(str(u)):
+                                    self.unsafe_skipped.add(str(u))
+                                    continue
+                                seeds.add(str(u))
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
+            if self.cb_manifests.isSelected():
+                for p in MANIFEST_PATHS:
+                    seeds.add(base + p)
+            return seeds
+
+        def _active_run(self, base):
+            threads, depth, max_req = self._scan_options()
             host = URL(base).getHost()
             scan_gen = self.gen
 
@@ -1995,24 +1894,7 @@ if BURP:
                 self.log("[!] no session captured for %s - browse it through Burp first "
                          "or this scan runs UNAUTHENTICATED" % host)
 
-            seeds = set([base + "/"])
-            for getter in (self._cb.getProxyHistory, lambda: self._cb.getSiteMap(base)):
-                try:
-                    for item in list(getter()):
-                        try:
-                            u = self._helpers.analyzeRequest(item).getUrl()
-                            if u.getHost() == host:
-                                if not follow_unsafe and core.is_unsafe_url(str(u)):
-                                    self.unsafe_skipped.add(str(u))
-                                    continue
-                                seeds.add(str(u))
-                        except Exception:
-                            continue
-                except Exception:
-                    pass
-            if self.cb_manifests.isSelected():
-                for p in MANIFEST_PATHS:
-                    seeds.add(base + p)
+            seeds = self._scan_seeds(base, host, follow_unsafe)
             self.log("[*] %d seed URLs" % len(seeds))
 
             q = Queue()
@@ -2085,12 +1967,7 @@ if BURP:
                         with seen_lock:
                             in_flight[0] -= 1
 
-            pool = []
-            for _ in range(threads):
-                t = threading.Thread(target=worker)
-                t.setDaemon(True)
-                t.start()
-                pool.append(t)
+            pool = [spawn(worker) for _ in range(threads)]
             for t in pool:
                 t.join()
 
@@ -2344,8 +2221,7 @@ if BURP:
                             if resp:
                                 with_resp += 1
                                 analyzed = self._helpers.analyzeResponse(resp)
-                                mime = ((analyzed.getStatedMimeType() or "") + " " +
-                                        (analyzed.getInferredMimeType() or "")).lower()
+                                mime = mime_of(analyzed)
                                 if self._interesting(url, mime):
                                     js_like += 1
                                     if len(sample) < 5:
@@ -2399,9 +2275,7 @@ if BURP:
                     self.log("--- end ---")
                 except Exception as exc:
                     self.log("[!] diagnostics: %s" % exc)
-            t = threading.Thread(target=run)
-            t.setDaemon(True)
-            t.start()
+            spawn(run)
 
         def on_selftest(self, event):
             def run():
@@ -2416,9 +2290,7 @@ if BURP:
                         self.log("=> all %d checks pass; detection matches the CLI exactly." % ok)
                 except Exception as exc:
                     self.log("[!] self-test: %s" % exc)
-            t = threading.Thread(target=run)
-            t.setDaemon(True)
-            t.start()
+            spawn(run)
 
         # ------------------------------------------------------------ menu
         def createMenuItems(self, invocation):
@@ -2456,10 +2328,7 @@ if BURP:
                 msgs = invocation.getSelectedMessages()
                 if not msgs:
                     return
-                svc = msgs[0].getHttpService()
-                base = "%s://%s%s" % (svc.getProtocol(), svc.getHost(),
-                                      "" if svc.getPort() in (80, 443)
-                                      else ":%d" % svc.getPort())
+                base = service_url(msgs[0].getHttpService())
                 self._remember_session(msgs[0])
                 self.host_box.setSelectedItem(base)
                 self.on_start_active(None, base)
@@ -2548,9 +2417,7 @@ if BURP:
             def run():
                 if self._load_db(kind, path):
                     self._rescore_all(label)
-            t = threading.Thread(target=run, name="jsinv-db-load")
-            t.setDaemon(True)
-            t.start()
+            spawn(run, "jsinv-db-load")
 
         def _rescore_all(self, label):
             """Re-evaluate every collected component against the current databases."""

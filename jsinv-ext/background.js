@@ -23,6 +23,7 @@ import { RetireDB, OsvDB, SnykDB, VulnStore } from "./vulndb.js";
 import { readZipJson } from "./zip.js";
 import { api } from "./platform.js";
 import { pageScope } from "./scope.js";
+import { DB_NAMES, parsePairing } from "./common.js";
 
 const SKIP_EXT = /\.(png|jpe?g|gif|svg|ico|woff2?|ttf|eot|mp4|webm|pdf|zip|gz|avif|webp)(\?|$)/i;
 const ASSET_EXT = /\.(m?js|cjs|css|json|map)(\?|$)/i;
@@ -50,7 +51,7 @@ let dbInfo = { labels: [], counts: {} };
 const wrLog = [];
 let settings = {
   autoScan: true, fetchMaps: true, probeManifests: true,
-  minConfidence: "low", scanLimit: 4_000_000,
+  scanLimit: 4_000_000,
   sameOriginOnly: true, allowHosts: "",
   burpSync: false, burpPairing: "",
   autoDb: true,     // download retire.js + OSV on start when none is loaded
@@ -166,13 +167,16 @@ function noteRedirect(tabId, from, status, to) {
   if (st.redirects.length > 50) st.redirects.shift();
 }
 
+/** A fresh inventory; keep: what survives from the page before. */
+const newTabState = (origin = null, keep = {}) => ({
+  origin, findings: [], seen: new Set(), assets: [],
+  runtime: null, redirects: [], scanning: 0, errors: [], ...keep,
+});
+
 function tabState(tabId) {
   let s = tabs.get(tabId);
   if (!s) {
-    s = {
-      origin: null, findings: [], seen: new Set(), assets: [],
-      runtime: null, redirects: [], scanning: 0, errors: [],
-    };
+    s = newTabState();
     tabs.set(tabId, s);
   }
   return s;
@@ -373,7 +377,7 @@ async function updateDatabases(kinds, { onlyMissing = false } = {}) {
       if (!DB_SOURCES[kind]) continue;
       dbJob.kind = kind;
       try {
-        const blob = await downloadBlob(DB_SOURCES[kind], kind === "osv" ? "OSV" : "retire.js");
+        const blob = await downloadBlob(DB_SOURCES[kind], DB_NAMES[kind]);
         let payload;
         if (kind === "retire") {
           payload = JSON.parse(await blob.text());
@@ -392,7 +396,7 @@ async function updateDatabases(kinds, { onlyMissing = false } = {}) {
           if (!payload.length) throw new Error("archive held no npm advisories");
         }
         if (onlyMissing && dbInfo.counts[kind]) continue;
-        jobNote(`${kind === "osv" ? "OSV" : "retire.js"}: saving`);
+        jobNote(`${DB_NAMES[kind]}: saving`);
         await idbPut(kind, payload);
         await stampDb(kind, "download");
       } catch (e) {
@@ -435,13 +439,6 @@ async function loadOrFetchDatabases() {
 const CONF_RANK = { high: 0, medium: 1, low: 2 };
 const MAX_BURP_LOCATIONS = 200;
 let burpState = { lastOk: 0, lastTry: 0, error: "", total: 0 };
-
-/** "http://127.0.0.1:27850#<token>" - the code Burp copies to the clipboard. */
-function parsePairing(code) {
-  const m = String(code || "").trim()
-    .match(/^(http:\/\/(?:127\.0\.0\.1|localhost):\d{2,5})\/?#([0-9a-f]{16,128})$/i);
-  return m ? { url: m[1], token: m[2] } : null;
-}
 
 const locKey = (l) => `${l.file}|${l.line}|${l.col}|${l.method}`;
 
@@ -637,6 +634,64 @@ function addFindings(state, findings, origin) {
   }
 }
 
+// sourcemap: the declared one, or a blind probe when the comment was stripped
+async function followSourcemap(tabId, state, url, kind, body, depth) {
+  if (!settings.fetchMaps || kind !== "js") return;
+  const declared = sourcemapUrl(body);
+  let target;
+  try {
+    target = declared ? new URL(declared, url).href : url.split("?")[0] + ".map";
+  } catch {
+    noteError(state, `${url}: malformed source map URL ${declared.slice(0, 120)}`);
+    return;
+  }
+  if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
+}
+
+// manifests and service workers list assets the user never triggered
+async function followManifest(tabId, state, url, kind, body, depth) {
+  if (kind !== "json" && !/sw\.js|service-worker|precache/i.test(url)) return;
+  const targets = [];
+  for (const asset of manifestAssets(body)) {
+    try {
+      const abs = new URL(asset, url).href;
+      if (ASSET_EXT.test(abs) && !state.seen.has(abs)) targets.push(abs);
+    } catch { /* ignore malformed entries */ }
+  }
+  // A manifest can list hundreds of chunks. One at a time made a scan take
+  // several times longer than the network required.
+  await inBatches(targets, FETCH_CONCURRENCY,
+    (abs) => analyzeDiscovered(tabId, abs, depth + 1));
+}
+
+// Next.js build manifest, from the buildId in __NEXT_DATA__
+async function followNextBuild(tabId, state, url, body, depth) {
+  const nx = RE_NEXT_BUILDID.exec(body);
+  if (!nx) return;
+  const root = new URL(url).origin;
+  for (const suffix of ["_buildManifest.js", "_ssgManifest.js"]) {
+    const u = `${root}/_next/static/${nx[1]}/${suffix}`;
+    if (!state.seen.has(u)) await analyzeDiscovered(tabId, u, depth + 1);
+  }
+}
+
+// client-side redirects: a "redirecting..." page carries its own scripts
+async function followClientRedirects(tabId, state, url, kind, body, depth) {
+  if (kind !== "html") return;
+  for (const raw of extractRedirects(body)) {
+    try {
+      const target = new URL(raw, url).href;
+      if (target === url) continue;
+      noteRedirect(tabId, url, "client", target);
+      // Follow it: no HTTP client does, so without this the scan stops at a
+      // one-line "redirecting..." page and never reaches the real application.
+      if (!state.seen.has(target.split("#")[0])) {
+        await analyzeDiscovered(tabId, target, depth + 1);
+      }
+    } catch { /* ignore */ }
+  }
+}
+
 /** Fingerprint one asset, then follow what it points at. */
 async function analyzeUrl(tabId, url, depth = 0, redirect = "follow", hops = 0) {
   const state = tabState(tabId);
@@ -696,57 +751,15 @@ async function analyzeUrl(tabId, url, depth = 0, redirect = "follow", hops = 0) 
     addFindings(state, vulndb.scanSignatures(url, body), "static");
     if (kind === "html") addFindings(state, detectHtmlExtras(body, url), "static");
 
-    if (depth >= 2) return;
-
-    // sourcemap: the declared one, or a blind probe when the comment was stripped
-    if (settings.fetchMaps && (kind === "js")) {
-      const declared = sourcemapUrl(body);
-      const target = declared
-        ? new URL(declared, url).href
-        : url.split("?")[0] + ".map";
-      if (!state.seen.has(target)) await analyzeDiscovered(tabId, target, depth + 1);
-    }
-
-    // manifests and service workers list assets the user never triggered
-    if (kind === "json" || /sw\.js|service-worker|precache/i.test(url)) {
-      const targets = [];
-      for (const asset of manifestAssets(body)) {
-        try {
-          const abs = new URL(asset, url).href;
-          if (ASSET_EXT.test(abs) && !state.seen.has(abs)) targets.push(abs);
-        } catch { /* ignore malformed entries */ }
-      }
-      // A manifest can list hundreds of chunks. One at a time made a scan take
-      // several times longer than the network required.
-      await inBatches(targets, FETCH_CONCURRENCY,
-        (abs) => analyzeDiscovered(tabId, abs, depth + 1));
-    }
-
-    // Next.js build manifest, from the buildId in __NEXT_DATA__
-    const nx = RE_NEXT_BUILDID.exec(body);
-    if (nx) {
-      const root = new URL(url).origin;
-      for (const suffix of ["_buildManifest.js", "_ssgManifest.js"]) {
-        const u = `${root}/_next/static/${nx[1]}/${suffix}`;
-        if (!state.seen.has(u)) await analyzeDiscovered(tabId, u, depth + 1);
-      }
-    }
-
-    // client-side redirects: a "redirecting..." page carries its own scripts
-    if (kind === "html") {
-      for (const raw of extractRedirects(body)) {
-        try {
-          const target = new URL(raw, url).href;
-          if (target === url) continue;
-          noteRedirect(tabId, url, "client", target);
-          // Follow it: no HTTP client does, so without this the scan stops at a
-          // one-line "redirecting..." page and never reaches the real application.
-          if (!state.seen.has(target.split("#")[0])) {
-            await analyzeDiscovered(tabId, target, depth + 1);
-          }
-        } catch { /* ignore */ }
-      }
-    }
+    // One after another, in this order: each marks what it fetched as seen.
+    // Maps go one level deeper than the rest, or scripts that only a manifest lists
+    // never get theirs read; a map itself ends above, so this stays bounded.
+    if (depth > 2) return;
+    await followSourcemap(tabId, state, url, kind, body, depth);
+    if (depth === 2) return;
+    await followManifest(tabId, state, url, kind, body, depth);
+    await followNextBuild(tabId, state, url, body, depth);
+    await followClientRedirects(tabId, state, url, kind, body, depth);
   } finally {
     state.scanning--;
     void persist(tabId);
@@ -870,21 +883,17 @@ api.webRequest.onCompleted.addListener(
     if (details.tabId < 0 || !settings.autoScan) return;
     const url = details.url;
     if (!/^https?:/.test(url) || SKIP_EXT.test(url)) return;
-    const state = tabState(details.tabId);
+    const prev = tabState(details.tabId);
     if (details.type === "main_frame") {
       let origin = null;
       try {
         origin = new URL(url).origin;
       } catch { /* ignore */ }
-      const prev = tabs.get(details.tabId);
       // Only a different host starts a fresh inventory. Keeping state across
       // same-origin navigations is what preserves a redirect chain's interstitial
       // pages, and it matches how the tool is used: everything seen on this host.
-      if (!prev || (prev.origin && origin && prev.origin !== origin)) {
-        tabs.set(details.tabId, {
-          origin, findings: [], seen: new Set(), assets: [],
-          runtime: null, redirects: prev ? prev.redirects : [], scanning: 0, errors: [],
-        });
+      if (prev.origin && origin && prev.origin !== origin) {
+        tabs.set(details.tabId, newTabState(origin, { redirects: prev.redirects }));
       }
       const st = tabState(details.tabId);
       st.origin = origin || st.origin;
@@ -905,7 +914,6 @@ api.webRequest.onCompleted.addListener(
       await analyzeUrl(details.tabId, url);
       badge(details.tabId);
     })();
-    void state;
   },
   { urls: ["http://*/*", "https://*/*"] }
 );
@@ -975,253 +983,255 @@ api.tabs.onRemoved.addListener((tabId) => {
   api.storage.session.remove(`tab:${tabId}`).catch(() => {});
 });
 
+// One function per message type; what it returns is the answer.
+const HANDLERS = {
+  async runtime(msg, sender) {
+    // The MAIN-world collector's sweep: runtime versions plus the real asset list.
+    const tabId = sender.tab && sender.tab.id;
+    if (tabId == null) return { ok: false };
+    const s = tabState(tabId);
+    if (outOfScope(s)) return { ok: true, skipped: "out of scope" };
+    s.runtime = msg.data;
+    const { findings, urls } = detectRuntime(msg.data);
+    // Drop previous runtime findings so repeat sweeps do not pile up.
+    s.findings = s.findings.filter((f) => f.origin !== "runtime");
+    addFindings(s, findings, "runtime");
+    if (settings.autoScan) {
+      // This list arrives over the page-visible postMessage channel, so any
+      // script on the page can shape it. analyzeDiscovered applies the scope
+      // check, which is what stops a hostile page choosing where an
+      // authenticated scanner goes. See bridge.js.
+      const fresh = urls.filter((u) => ASSET_EXT.test(u) && !s.seen.has(u.split("#")[0]));
+      void inBatches(fresh, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
+    }
+    badge(tabId);
+    await persist(tabId);
+    return { ok: true, components: findings.length, resources: urls.length };
+  },
+
+  async retireFuncs(msg, sender) {
+    // bridge.js asks once per page for retire.js's in-page version reads; the
+    // collector evaluates them without eval (see collector.js, evalRead).
+    const tabId = sender.tab && sender.tab.id;
+    if (tabId != null && outOfScope(tabState(tabId))) return { funcs: [] };
+    const funcs = vulndb ? vulndb.sources.flatMap(([, db]) => db.funcs || []) : [];
+    return { funcs };
+  },
+
+  async pageSeen(msg, sender) {
+    // From bridge.js at document_start. Survives a cold service worker, so this
+    // is what guarantees every document in a redirect chain gets fingerprinted.
+    const tabId = sender.tab && sender.tab.id;
+    const url = msg.url;
+    if (tabId == null || !/^https?:/.test(url || "")) return { ok: false };
+    const st = tabState(tabId);
+    try {
+      const origin = new URL(url).origin;
+      if (st.origin && st.origin !== origin) {
+        // genuinely a different host: start a fresh inventory, keep the chain
+        tabs.set(tabId, newTabState(origin,
+          { redirects: st.redirects, navigations: st.navigations || [] }));
+      }
+      tabState(tabId).origin = origin;
+    } catch { /* ignore */ }
+    noteNavigation(tabId, url);
+    if (settings.autoScan) {
+      void (async () => {
+        await analyzeUrl(tabId, url);
+        await probeManifests(tabId, tabState(tabId).origin);
+        badge(tabId);
+      })();
+    }
+    return { ok: true };
+  },
+
+  async getInventory(msg) {
+    const tabId = msg.tabId;
+    await restore(tabId);
+    const s = tabState(tabId);
+    const rows = consolidate(s.findings).map((r) => ({
+      component: r.component, version: r.version, confidence: r.confidence,
+      methods: [...r.methods], origins: [...r.origins],
+      hit_count: r.locations.length, locations: r.locations,
+      vulns: r.vulns,
+    }));
+    // Burp's kept findings for this host join the page's own, marked "burp".
+    const byKey = new Map(rows.map((r) => [`${r.component.toLowerCase()}|${r.version}`, r]));
+    const fromBurp = await burpRowsFor(s.origin);
+    for (const b of fromBurp) {
+      const key = `${b.component.toLowerCase()}|${b.version}`;
+      const cur = byKey.get(key);
+      if (cur) {
+        if (!cur.origins.includes("burp")) cur.origins.push("burp");
+        cur.methods = [...new Set([...cur.methods, ...b.methods])];
+        cur.locations = cur.locations.concat(b.locations);
+        if (!cur.vulns.length) cur.vulns = b.vulns;
+      } else {
+        const row = { component: b.component, version: b.version, confidence: b.confidence,
+          methods: b.methods, origins: ["burp"], locations: b.locations, vulns: b.vulns };
+        rows.push(row);
+        byKey.set(key, row);
+      }
+    }
+    for (const r of rows) {
+      r.hit_count = r.locations.length;
+      r.max_severity = severityLabel(maxSeverity(r.vulns));
+      r.max_severity_rank = r.vulns.length ? maxSeverity(r.vulns) : "";
+    }
+    // Hidden, not deleted: unticking In-scope only brings them back.
+    const scope = scopeOf(s);
+    scope.hidden = scope.on && scope.inScope === false ? rows.length : 0;
+    if (scope.hidden) rows.length = 0;
+    return {
+      ok: true, rows, scope,
+      assets: s.assets, redirects: s.redirects, navigations: s.navigations || [],
+      scanning: s.scanning, outOfScope: s.outOfScope || 0,
+      origin: s.origin, dbInfo: await fullDbInfo(), errors: s.errors.slice(0, 10),
+      runtimeSeen: !!s.runtime, settings, burp: burpInfo(fromBurp.length),
+    };
+  },
+
+  async updateDbs(msg) {
+    // Answer at once: the popup may close mid-download, the job carries on here.
+    void updateDatabases(msg.kinds || ["retire", "osv"]);
+    return { ok: true, dbInfo: await fullDbInfo() };
+  },
+
+  async burpSync() {
+    await syncBurp();
+    return { ok: true, burp: burpInfo(0) };
+  },
+
+  async clearBurp() {
+    await api.storage.local.remove("burpRows");
+    burpState = { ...burpState, total: 0 };
+    await api.storage.local.set({ burpState });
+    return { ok: true, burp: burpInfo(0) };
+  },
+
+  async rescan(msg) {
+    const tabId = msg.tabId;
+    const s = tabState(tabId);
+    s.seen = new Set();
+    s.findings = [];
+    s.assets = [];
+    s.redirects = [];
+    s.errors = [];
+    try {
+      await api.tabs.sendMessage(tabId, { type: "rescanPage" });
+    } catch { /* content script may not be injected on this page */ }
+    const tab = await api.tabs.get(tabId).catch(() => null);
+    if (tab && /^https?:/.test(tab.url || "")) {
+      s.origin = new URL(tab.url).origin;
+      await analyzeUrl(tabId, tab.url);
+      await probeManifests(tabId, s.origin);
+    }
+    badge(tabId);
+    return { ok: true };
+  },
+
+  async deepScan(msg) {
+    // Re-probe manifests AND re-fetch every asset the page reported. The
+    // seen-set used to be refilled with exactly those assets first, which
+    // guaranteed every one of them was skipped: the button's headline job
+    // was a no-op and only new manifest chunks were ever scanned.
+    const tabId = msg.tabId;
+    const s = tabState(tabId);
+    const known = s.assets.map((a) => a.url);
+    s.seen = new Set();
+    await probeManifests(tabId, s.origin);
+    await inBatches(known, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
+    if (s.runtime) {
+      const scripts = (s.runtime.scripts || []).filter((u) => ASSET_EXT.test(u));
+      await inBatches(scripts, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
+    }
+    badge(tabId);
+    return { ok: true, assets: s.assets.length };
+  },
+
+  async loadDb(msg) {
+    // msg.kind: retire | osv | snyk ; msg.payload: parsed JSON
+    try {
+      await idbPut(msg.kind, msg.payload);
+      await rebuildVulnStore();
+      await stampDb(msg.kind, "file");
+      rescoreAll();
+      for (const tabId of tabs.keys()) badge(tabId);
+      return { ok: true, dbInfo: await fullDbInfo() };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  },
+
+  async clearDb(msg) {
+    await idbDelete(msg.kind);
+    await rebuildVulnStore();
+    await stampDb(msg.kind, null);
+    rescoreAll();
+    return { ok: true, dbInfo: await fullDbInfo() };
+  },
+
+  async getDebug() {
+    return { ok: true, wrLog, tabIds: [...tabs.keys()],
+      states: [...tabs.entries()].map(([id, st]) => ({
+        id, origin: st.origin, findings: st.findings.length,
+        assets: st.assets.length, redirects: st.redirects.length,
+        navigations: st.navigations || [], seen: st.seen.size })) };
+  },
+
+  async dbInfo() {
+    return { ok: true, dbInfo: await fullDbInfo(), burp: burpInfo(0) };
+  },
+
+  async setSettings(msg) {
+    settings = { ...settings, ...(msg.settings || {}) };
+    await api.storage.local.set({ settings });
+    scheduleBurp();
+    if (settings.burpSync) await syncBurp();
+    return { ok: true, settings, burp: burpInfo(0) };
+  },
+
+  async download(msg) {
+    // Firefox: a blob URL made in the popup dies when the save dialog closes
+    // the popup, so the event page makes it. A Chromium service worker has no
+    // URL.createObjectURL; the popup then saves it itself (it stays open).
+    if (typeof URL.createObjectURL !== "function") {
+      return { ok: false, reason: "no-blob" };
+    }
+    const url = URL.createObjectURL(new Blob([msg.text], { type: msg.mime || "text/plain" }));
+    try {
+      await api.downloads.download({ url, filename: msg.name, saveAs: true });
+    } catch (exc) {
+      // Cancelling the save dialog lands here too; that is not an error to show.
+      if (!/cancel/i.test(String(exc && exc.message))) {
+        URL.revokeObjectURL(url);
+        return { ok: false, error: String(exc && exc.message || exc) };
+      }
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return { ok: true };
+  },
+
+  async getSettings() {
+    return { ok: true, settings, burp: burpInfo(0),
+      pairingValid: !!parsePairing(settings.burpPairing) };
+  },
+
+  async collectorError() {
+    return { ok: true };
+  },
+};
+
 api.runtime.onMessage.addListener((msg, sender, respond) => {
   (async () => {
     await loadSettings();
     await ensureVulnStore();
+    const type = msg && msg.type;
     // Only the messages that show Burp state pay for loading it; pageSeen and the
     // collector run during a cold start, where every await risks the first page.
-    if (!burpLoaded && BURP_MSGS.has(msg && msg.type)) await loadBurpState();
-
-    switch (msg && msg.type) {
-      case "runtime": {
-        // The MAIN-world collector's sweep: runtime versions plus the real asset list.
-        const tabId = sender.tab && sender.tab.id;
-        if (tabId == null) return respond({ ok: false });
-        const s = tabState(tabId);
-        if (outOfScope(s)) return respond({ ok: true, skipped: "out of scope" });
-        s.runtime = msg.data;
-        const { findings, urls } = detectRuntime(msg.data);
-        // Drop previous runtime findings so repeat sweeps do not pile up.
-        s.findings = s.findings.filter((f) => f.origin !== "runtime");
-        addFindings(s, findings, "runtime");
-        if (settings.autoScan) {
-          // This list arrives over the page-visible postMessage channel, so any
-          // script on the page can shape it. analyzeDiscovered applies the scope
-          // check, which is what stops a hostile page choosing where an
-          // authenticated scanner goes. See bridge.js.
-          const fresh = urls.filter((u) => ASSET_EXT.test(u) && !s.seen.has(u.split("#")[0]));
-          void inBatches(fresh, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
-        }
-        badge(tabId);
-        await persist(tabId);
-        return respond({ ok: true, components: findings.length, resources: urls.length });
-      }
-
-      case "retireFuncs": {
-        // bridge.js asks once per page for retire.js's in-page version reads; the
-        // collector evaluates them without eval (see collector.js, evalRead).
-        const tabId = sender.tab && sender.tab.id;
-        if (tabId != null && outOfScope(tabState(tabId))) return respond({ funcs: [] });
-        const funcs = vulndb ? vulndb.sources.flatMap(([, db]) => db.funcs || []) : [];
-        return respond({ funcs });
-      }
-
-      case "pageSeen": {
-        // From bridge.js at document_start. Survives a cold service worker, so this
-        // is what guarantees every document in a redirect chain gets fingerprinted.
-        const tabId = sender.tab && sender.tab.id;
-        const url = msg.url;
-        if (tabId == null || !/^https?:/.test(url || "")) return respond({ ok: false });
-        const st = tabState(tabId);
-        try {
-          const origin = new URL(url).origin;
-          if (st.origin && st.origin !== origin) {
-            // genuinely a different host: start a fresh inventory, keep the chain
-            tabs.set(tabId, {
-              origin, findings: [], seen: new Set(), assets: [], runtime: null,
-              redirects: st.redirects, scanning: 0, errors: [],
-              navigations: st.navigations || [],
-            });
-          }
-          tabState(tabId).origin = origin;
-        } catch { /* ignore */ }
-        noteNavigation(tabId, url);
-        if (settings.autoScan) {
-          void (async () => {
-            await analyzeUrl(tabId, url);
-            await probeManifests(tabId, tabState(tabId).origin);
-            badge(tabId);
-          })();
-        }
-        return respond({ ok: true });
-      }
-
-      case "getInventory": {
-        const tabId = msg.tabId;
-        await restore(tabId);
-        const s = tabState(tabId);
-        const rows = consolidate(s.findings).map((r) => ({
-          component: r.component, version: r.version, confidence: r.confidence,
-          methods: [...r.methods], origins: [...r.origins],
-          hit_count: r.locations.length, locations: r.locations,
-          vulns: r.vulns,
-        }));
-        // Burp's kept findings for this host join the page's own, marked "burp".
-        const byKey = new Map(rows.map((r) => [`${r.component.toLowerCase()}|${r.version}`, r]));
-        const fromBurp = await burpRowsFor(s.origin);
-        for (const b of fromBurp) {
-          const key = `${b.component.toLowerCase()}|${b.version}`;
-          const cur = byKey.get(key);
-          if (cur) {
-            if (!cur.origins.includes("burp")) cur.origins.push("burp");
-            cur.methods = [...new Set([...cur.methods, ...b.methods])];
-            cur.locations = cur.locations.concat(b.locations);
-            if (!cur.vulns.length) cur.vulns = b.vulns;
-          } else {
-            const row = { component: b.component, version: b.version, confidence: b.confidence,
-              methods: b.methods, origins: ["burp"], locations: b.locations, vulns: b.vulns };
-            rows.push(row);
-            byKey.set(key, row);
-          }
-        }
-        for (const r of rows) {
-          r.hit_count = r.locations.length;
-          r.max_severity = severityLabel(maxSeverity(r.vulns));
-          r.max_severity_rank = r.vulns.length ? maxSeverity(r.vulns) : "";
-        }
-        // Hidden, not deleted: unticking In-scope only brings them back.
-        const scope = scopeOf(s);
-        scope.hidden = scope.on && scope.inScope === false ? rows.length : 0;
-        if (scope.hidden) rows.length = 0;
-        return respond({
-          ok: true, rows, scope,
-          assets: s.assets, redirects: s.redirects, navigations: s.navigations || [],
-          scanning: s.scanning, outOfScope: s.outOfScope || 0,
-          origin: s.origin, dbInfo: await fullDbInfo(), errors: s.errors.slice(0, 10),
-          runtimeSeen: !!s.runtime, settings, burp: burpInfo(fromBurp.length),
-        });
-      }
-
-      case "updateDbs": {
-        // Answer at once: the popup may close mid-download, the job carries on here.
-        void updateDatabases(msg.kinds || ["retire", "osv"]);
-        return respond({ ok: true, dbInfo: await fullDbInfo() });
-      }
-
-      case "burpSync": {
-        await syncBurp();
-        return respond({ ok: true, burp: burpInfo(0) });
-      }
-
-      case "clearBurp": {
-        await api.storage.local.remove("burpRows");
-        burpState = { ...burpState, total: 0 };
-        await api.storage.local.set({ burpState });
-        return respond({ ok: true, burp: burpInfo(0) });
-      }
-
-      case "rescan": {
-        const tabId = msg.tabId;
-        const s = tabState(tabId);
-        s.seen = new Set();
-        s.findings = [];
-        s.assets = [];
-        s.redirects = [];
-        s.errors = [];
-        try {
-          await api.tabs.sendMessage(tabId, { type: "rescanPage" });
-        } catch { /* content script may not be injected on this page */ }
-        const tab = await api.tabs.get(tabId).catch(() => null);
-        if (tab && /^https?:/.test(tab.url || "")) {
-          s.origin = new URL(tab.url).origin;
-          await analyzeUrl(tabId, tab.url);
-          await probeManifests(tabId, s.origin);
-        }
-        badge(tabId);
-        return respond({ ok: true });
-      }
-
-      case "deepScan": {
-        // Re-probe manifests AND re-fetch every asset the page reported. The
-        // seen-set used to be refilled with exactly those assets first, which
-        // guaranteed every one of them was skipped: the button's headline job
-        // was a no-op and only new manifest chunks were ever scanned.
-        const tabId = msg.tabId;
-        const s = tabState(tabId);
-        const known = s.assets.map((a) => a.url);
-        s.seen = new Set();
-        await probeManifests(tabId, s.origin);
-        await inBatches(known, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
-        if (s.runtime) {
-          const scripts = (s.runtime.scripts || []).filter((u) => ASSET_EXT.test(u));
-          await inBatches(scripts, FETCH_CONCURRENCY, (u) => analyzeDiscovered(tabId, u));
-        }
-        badge(tabId);
-        return respond({ ok: true, assets: s.assets.length });
-      }
-
-      case "loadDb": {
-        // msg.kind: retire | osv | snyk ; msg.payload: parsed JSON
-        try {
-          await idbPut(msg.kind, msg.payload);
-          await rebuildVulnStore();
-          await stampDb(msg.kind, "file");
-          rescoreAll();
-          for (const tabId of tabs.keys()) badge(tabId);
-          return respond({ ok: true, dbInfo: await fullDbInfo() });
-        } catch (e) {
-          return respond({ ok: false, error: String(e) });
-        }
-      }
-
-      case "clearDb": {
-        await idbDelete(msg.kind);
-        await rebuildVulnStore();
-        await stampDb(msg.kind, null);
-        rescoreAll();
-        return respond({ ok: true, dbInfo: await fullDbInfo() });
-      }
-
-      case "getDebug":
-        return respond({ ok: true, wrLog, tabIds: [...tabs.keys()],
-          states: [...tabs.entries()].map(([id, st]) => ({
-            id, origin: st.origin, findings: st.findings.length,
-            assets: st.assets.length, redirects: st.redirects.length,
-            navigations: st.navigations || [], seen: st.seen.size })) });
-
-      case "dbInfo":
-        return respond({ ok: true, dbInfo: await fullDbInfo(), burp: burpInfo(0) });
-
-      case "setSettings": {
-        settings = { ...settings, ...(msg.settings || {}) };
-        await api.storage.local.set({ settings });
-        scheduleBurp();
-        if (settings.burpSync) await syncBurp();
-        return respond({ ok: true, settings, burp: burpInfo(0) });
-      }
-
-      case "download": {
-        // Firefox: a blob URL made in the popup dies when the save dialog closes
-        // the popup, so the event page makes it. A Chromium service worker has no
-        // URL.createObjectURL; the popup then saves it itself (it stays open).
-        if (typeof URL.createObjectURL !== "function") {
-          return respond({ ok: false, reason: "no-blob" });
-        }
-        const url = URL.createObjectURL(new Blob([msg.text], { type: msg.mime || "text/plain" }));
-        try {
-          await api.downloads.download({ url, filename: msg.name, saveAs: true });
-        } catch (exc) {
-          // Cancelling the save dialog lands here too; that is not an error to show.
-          if (!/cancel/i.test(String(exc && exc.message))) {
-            URL.revokeObjectURL(url);
-            return respond({ ok: false, error: String(exc && exc.message || exc) });
-          }
-        }
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        return respond({ ok: true });
-      }
-
-      case "getSettings":
-        return respond({ ok: true, settings, burp: burpInfo(0),
-          pairingValid: !!parsePairing(settings.burpPairing) });
-
-      case "collectorError":
-        return respond({ ok: true });
-
-      default:
-        return respond({ ok: false, error: "unknown message" });
-    }
+    if (!burpLoaded && BURP_MSGS.has(type)) await loadBurpState();
+    respond(Object.hasOwn(HANDLERS, type)
+      ? await HANDLERS[type](msg, sender) : { ok: false, error: "unknown message" });
   })();
   return true; // async respond
 });

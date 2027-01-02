@@ -61,6 +61,7 @@ const S = {
   BANNER_FILE: rx("RE_BANNER_FILE"),
   FILENAME_VER: rx("RE_FILENAME_VER"),
   QS_VER: rx("RE_QS_VER"),
+  NPM_AT: rx("RE_NPM_AT"),
   SOURCEMAP: rx("RE_SOURCEMAP"),
   VER_SUFFIX_JUNK: rx("VER_SUFFIX_JUNK"),
 };
@@ -474,7 +475,7 @@ export function detectSourcemap(body, mapUrl, maxSources = 4000) {
     for (const m of allMatches(G.NODE_MODULES, s)) {
       if (!pkgs.has(m[1].replace(/\\/g, "/"))) pkgs.set(m[1].replace(/\\/g, "/"), s);
     }
-    const mv = rx("RE_NPM_AT").exec(s);
+    const mv = S.NPM_AT.exec(s);
     if (mv) {
       out.push(finding(mv[1], mv[2], mapUrl, 1, 1, s.slice(0, 160), "map:source-path", "high"));
     }
@@ -585,10 +586,4 @@ export function consolidate(findings, { collapse = true } = {}) {
     a.component.toLowerCase().localeCompare(b.component.toLowerCase()) ||
     verCmp(a.version || "0", b.version || "0"));
   return kept;
-}
-
-export function filterRows(rows, { minConfidence = "low", onlyVersioned = false } = {}) {
-  return rows.filter((r) =>
-    CONFIDENCE_ORDER[r.confidence] <= CONFIDENCE_ORDER[minConfidence] &&
-    (!onlyVersioned || r.version));
 }

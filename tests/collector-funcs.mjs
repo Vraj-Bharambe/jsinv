@@ -124,6 +124,25 @@ for (const file of ["../jsinv-ext/collector.js", "../jsinv-collect.js"]) {
     if (JSON.stringify(got) !== JSON.stringify([...want].sort())) console.log("        got", got);
   }
 }
+// The console script is a hand-kept copy of the collector's probe list: it once fell 8 probes behind.
+const probeList = (file) => fs.readFileSync(new URL(file, import.meta.url), "utf8")
+  .match(/const probes = \[\n([\s\S]*?)\n\s*\];/)[1].replace(/\s+/g, "");
+check("both collectors have the same probes", probeList("../jsinv-ext/collector.js") === probeList("../jsinv-collect.js"));
+// Timing entries do not say their method: a listed POST would be requested again as a GET.
+for (const file of ["../jsinv-ext/collector.js", "../jsinv-collect.js"]) {
+  const sent = [];
+  const entry = (name, initiatorType) => ({ name: `https://t.test/${name}`, initiatorType });
+  const w = { location: page.location, document: { querySelector: () => null, querySelectorAll: () => [] },
+    performance: { getEntriesByType: () => [entry("api/pay", "fetch"), entry("x.json", "xmlhttprequest"),
+      entry("a.js", "script"), entry("b.css", "link"), entry("c.js", "other"), entry("i.png", "img")] },
+    setTimeout() {}, setInterval() {}, addEventListener() {}, postMessage: (m) => sent.push(m),
+    copy() {}, console: { log() {}, table() {} } };
+  w.window = w.top = w.parent = w;
+  vm.createContext(w);
+  vm.runInContext(fs.readFileSync(new URL(file, import.meta.url), "utf8"), w);
+  check(`${file.split("/").pop()}: fetch and XHR calls are not listed for re-requesting`,
+    [...(w.__jsinv || sent[0].data).scripts].join() === "https://t.test/a.js,https://t.test/b.css,https://t.test/c.js");
+}
 check("jQuery is reported once", all.filter((c) => norm(c.name) === "jquery").length === 1);
 check("nothing from the database runs: no calls, no new, no require", called === 0 && !fromDb("evil") && !fromDb("react") && !fromDb("jPlayer"));
 check("a library absent from the page reports nothing", !all.some((c) => norm(c.name) === "axios"));

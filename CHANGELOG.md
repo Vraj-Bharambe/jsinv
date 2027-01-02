@@ -4,6 +4,8 @@ Notable changes per release, newest first.
 
 ## [Unreleased]
 
+## [3.2.0]
+
 ### Burp Suite
 - **The Python (Jython) build is back**, as `jsinv_burp.py` next to `jsinv_core.py`, for
   those who prefer it to `jsinv-montoya.jar`. It was removed in 3.0.5 and has the fixes
@@ -12,6 +14,35 @@ Notable changes per release, newest first.
   followed, manifest keys are not requested, and there is an SBOM export.
 - **Python build: Burp's cookie jar is used** when no request to a host was captured. The
   lookup called a method Burp does not have, so those scans ran without cookies.
+
+### Command line
+- **Crawl scope works for IPv6 targets.** A target on `[2001:db8::5]` put every other
+  `[2001:...]` address in scope. `--allow-domain` now sees the address without brackets.
+- **Without the optional `requests` package, compressed files are read** and the pages of a
+  redirect chain are scanned. Before, a gzipped bundle looked empty. `--proxy` was ignored
+  there and now works, and a 404 no longer counts as a request with no response.
+
+### Browser extension
+- **Source maps of scripts that only a manifest lists are read.** A scan therefore sends
+  up to one more request per such script. *Fetch sourcemaps* in Settings turns it off.
+- **A malformed `sourceMappingURL` no longer stops the scan** of that file and of the
+  files queued after it; it is listed in the panel's errors.
+
+### Console collector
+- **It finds everything the extension's collector does.** jQuery Migrate, DataTables,
+  Select2, jPlayer, pendo, Video.js, PDF.js and older TinyMCE were missing. A test now
+  compares the two lists.
+- **The page's API calls are no longer listed**, so `--browser-json` cannot repeat a POST
+  as a GET. Collect again rather than reusing an old `collected.json`.
+
+### All engines
+- **Known-file hashes match files with Windows line ends** in the browser and Java engines,
+  as in the CLI. The evidence now shows the hash everywhere.
+
+### Internal
+- Link discovery lives once in `jsinv_core.py`, for the CLI and the Python Burp build; the
+  extension's pages share `common.js`. `tests/run_all.py` runs every test file, for
+  `check.sh`, `check.ps1` and CI alike.
 
 ## [3.1.0]
 

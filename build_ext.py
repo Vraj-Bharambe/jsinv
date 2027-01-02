@@ -48,7 +48,7 @@ DIST = os.path.join(HERE, "dist")
 LOADABLE = os.path.join(HERE, "extension")
 LOADABLE_TARGETS = ("chromium", "firefox")
 
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 
 
 def manifest_version(version):
@@ -67,7 +67,7 @@ FIREFOX_MIN = "140.0"
 FIREFOX_CSP = "script-src 'self'; object-src 'self'"
 
 SHARED_FILES = [
-    "background.js", "bridge.js", "collector.js", "detect.js", "export.js", "platform.js",
+    "background.js", "bridge.js", "collector.js", "common.js", "detect.js", "export.js", "platform.js",
     "popup.html", "popup.css", "popup.js", "options.html", "options.css",
     "options.js", "rules.js", "scope.js", "selftest.js", "vulndb.js", "zip.js",
 ]

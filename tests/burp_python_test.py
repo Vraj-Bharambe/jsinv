@@ -18,7 +18,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 sys.dont_write_bytecode = True
 
-from burp import (IBurpExtenderCallbacks, ICookie, IExtensionHelpers, IHttpRequestResponse,  # noqa: E402
+from burp import (IBurpExtenderCallbacks, ICookie, IExtensionHelpers,  # noqa: E402
                   IHttpRequestResponsePersisted, IHttpService, IRequestInfo, IResponseInfo)
 from java.io import ByteArrayOutputStream  # noqa: E402
 from java.lang import String  # noqa: E402
@@ -312,6 +312,35 @@ def main():
     check("Burp's cookie jar is the fallback", "Cookie: sid=fromjar" in
           String(ext._build_request(URL("https://jar.test/"))).toString())
     ext.cb_scope.setSelected(False)
+
+    print("hosts, menu and diagnostics")
+    plain = msg("https://plain.test/a.js", "script", "/*! Swiper 5.0.0 */")
+    odd = msg("http://odd.test/b.js", "script", "var x;")
+    odd.svc = Service("odd.test", 8080, "http")
+    cb.history = [plain, odd, plain]
+    ext._refresh_hosts()
+    box = lambda: [ext.host_box.getItemAt(i) for i in range(ext.host_box.getItemCount())]
+    check("the host list has each host once, ports only when unusual",
+          wait_for(lambda: box() == ["https://plain.test", "http://odd.test:8080"]))
+
+    class Invocation(object):
+        def getSelectedMessages(self):
+            return [odd, plain]
+
+    started_on = []
+    real_start, ext.on_start_active = ext.on_start_active, lambda e, base=None: started_on.append(base)
+    ext._active_from_menu(Invocation())
+    ext.on_start_active = real_start
+    check("the menu starts an active scan of the first message's host", started_on == ["http://odd.test:8080"])
+    ext._scan_selected(Invocation())
+    check("the menu analyses what is selected", "queued 2 selected response(s)" in log()
+          and wait_for(lambda: "Swiper" in names()))
+    ext.on_diagnostics(None)
+    check("diagnostics run to the end", wait_for(lambda: "--- end ---" in log())
+          and "proxy history items : 3" in log() and "JS/HTML/CSS/JSON    : 3" in log()
+          and "sample: https://plain.test/a.js [script]" in log())
+    ext.on_selftest(None)
+    check("the self-test button reports", wait_for(lambda: "detection matches the CLI exactly" in log(), 60))
 
     print("exports and sync")
     for handler, ext_name in ((ext.on_export_csv, "csv"), (ext.on_export_md, "md"),

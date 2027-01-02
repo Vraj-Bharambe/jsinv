@@ -84,7 +84,8 @@ const RETIRE_DB = {
   easyXDM: { vulnerabilities: [vuln("2.4.20", "CVE-TEST-EASYXDM")], extractors: {
     filecontent: [" \\* easyXDM\n \\* http://easyxdm.net/(?:\r|\n|.)+version:\"(§§version§§)\""] } },
   "jquery-deparam": { vulnerabilities: [vuln("0.5.4", "CVE-TEST-DEPARAM")], extractors: {
-    hashes: { "2a335785187cb7ddddcc55b6262b3b9929897609": "0.5.3" } } },
+    hashes: { "2a335785187cb7ddddcc55b6262b3b9929897609": "0.5.3",
+      "093e8ffaeab3bb8ea08ed16ae16f41da6ab2d7fa": "0.5.2" } } },
   // one extractor, several copies; a vendor build is excluded; the name OSV uses is npmname
   twolib: { npmname: "two-lib-npm", vulnerabilities: [{ ...vuln("1.5.0", "CVE-TEST-TWO"), excludes: ["1.2.0-aem"] }], extractors: {
     filecontent: ["/\\*! TwoLib v(§§version§§)\n"], filename: ["twolib-(§§version§§)(.min)?\\.js"] } },
@@ -94,8 +95,9 @@ const retireScans = [["https://t.example/a.js", "x;dojo.version={major:1,minor:4
   ["https://t.example/d.js", " * easyXDM\n * http://easyxdm.net/\n" + "var a = 1;\n".repeat(30000) + 'version:"2.4.19"'],
   ["https://t.example/e.js", "/*! TwoLib v1.0.0\r\n */ x;\n/*! TwoLib v2.0.0\n */"],
   ["https://t.example/twolib-1.0.0.min.js", "y"], ["https://t.example/nottwolib-1.0.0.js.map", "y"],
-  ["https://t.example/twolib-0123456789abcdef0123.js", "y"]];
-const scanKey = (f) => [String(f.component).toLowerCase(), f.version, f.method];
+  ["https://t.example/twolib-0123456789abcdef0123.js", "y"], ["https://t.example/crlf.js", "crlf fixture\r\n\r\n"]];
+const scanKey = (f) => [String(f.component).toLowerCase(), f.version,
+  f.method === "retire:hash" ? f.evidence : f.method];
 const retireQueries = [["Prototype.js", "1.7.3"], ["Alpine.js", "2.8.0"], ["Next.js", "13.0.0"],
   ["three.js", "0.120.0"], ["jQuery UI", "1.12.1"], ["Angular", "1.5.0"], ["AngularJS", "1.5.0"],
   ["Prototype.js", "1.7.4"], ["two-lib-npm", "1.2.0"], ["twolib", "1.2.0-aem"], ["TinyMCE", "4.0.20"]];
@@ -170,7 +172,7 @@ print(json.dumps({
     "cmp": [core.ver_cmp(a, b) for a, b in req["pairs"]],
     "unsafe": [core.is_unsafe_url(u) for u in req["urls"]],
     "retire": [[v["cve"] or v["id"] for v in retire.vulns_for(c, v)] for c, v in req["retire_queries"]],
-    "scans": [[[f["component"].lower(), f["version"], f["method"]] for f in retire.scan(u, b)] for u, b in req["retire_scans"]],
+    "scans": [[[f["component"].lower(), f["version"], f["evidence"] if f["method"] == "retire:hash" else f["method"]] for f in retire.scan(u, b)] for u, b in req["retire_scans"]],
     "sbom": core.cyclonedx(req["sbom_rows"], "https://t.example"),
 }))
 `, REPO], { input: JSON.stringify({ cases, pairs: versionPairs, urls: unsafeUrls,
@@ -240,9 +242,10 @@ retireScans.forEach(([u], i) => {
 check("filecontentreplace builds 1.4.1 from three groups", same(pyOut.scans[0], [["dojo", "1.4.1", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[0])}`);
 check("an advisory with no CVE or GHSA is named by its retire.js number or issue", same(pyOut.retire.at(-1), ["retire.js #61", "issue #1633"]), `  got ${JSON.stringify(pyOut.retire.at(-1))}`);
 check("a 300 KB easyXDM file is found (Java used to overflow)", same(pyOut.scans[3], [["easyxdm", "2.4.19", "retire:content"]]), `  got ${JSON.stringify(pyOut.scans[3])}`);
-check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-deparam", "0.5.3", "retire:hash"]]), `  got ${JSON.stringify(pyOut.scans[1])}`);
+check("a file is identified by its SHA-1", same(pyOut.scans[1], [["jquery-deparam", "0.5.3", "sha1=2a335785187cb7ddddcc55b6262b3b9929897609"]]), `  got ${JSON.stringify(pyOut.scans[1])}`);
+check("the SHA-1 is of the file as served, Windows line ends included", same(pyOut.scans[8], [["jquery-deparam", "0.5.2", "sha1=093e8ffaeab3bb8ea08ed16ae16f41da6ab2d7fa"]]), `  got ${JSON.stringify(pyOut.scans[8])}`);
 check("both copies in one file, Windows line ends too", same(pyOut.scans[4].map((x) => x[1]), ["1.0.0", "2.0.0"]), `  got ${JSON.stringify(pyOut.scans[4])}`);
-check("a file name must match whole, and a hash is no version", same(pyOut.scans.slice(5).map((x) => x.length), [1, 0, 0]), `  got ${JSON.stringify(pyOut.scans.slice(5))}`);
+check("a file name must match whole, and a hash is no version", same(pyOut.scans.slice(5, 8).map((x) => x.length), [1, 0, 0]), `  got ${JSON.stringify(pyOut.scans.slice(5))}`);
 check("npmname finds the entry; an excluded build is not flagged", same(pyOut.retire.slice(8, 10), [["CVE-TEST-TWO"], []]), `  got ${JSON.stringify(pyOut.retire.slice(8, 10))}`);
 check("Angular is not matched to AngularJS", same(pyOut.retire[5], []) && pyOut.retire[6].length === 1, `  got ${pyOut.retire[5]} / ${pyOut.retire[6]}`);
 check("SBOM: js = python", sbomKey(js.sbom) === sbomKey(pyOut.sbom), `  py ${sbomKey(pyOut.sbom)}\n  js ${sbomKey(js.sbom)}`);

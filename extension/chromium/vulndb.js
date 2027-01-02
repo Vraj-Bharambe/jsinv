@@ -137,6 +137,10 @@ export class RetireDB {
     const out = [];
     const add = (...f) => out.push(finding(...f));
     if (body) {
+      if (this.hashes.size) {                       // of the file as served: before the LF change below
+        const sha1 = sha1Hex(body), hit = this.hashes.get(sha1);
+        if (hit) add(hit[0], hit[1], url, 1, 1, `sha1=${sha1}`, "retire:hash", "high");
+      }
       body = body.replace(/\r\n/g, "\n");          // retire.js patterns expect LF
       for (const [name, re, tmpl] of [...this.filecontent.map((r) => [...r, "$1"]), ...this.replace]) {
         const seen = new Set();
@@ -149,10 +153,6 @@ export class RetireDB {
           add(name, ver, url, line, col, snippet(body, m.index), "retire:content", ver ? "high" : "medium");
           if (seen.size >= MAX_SIG_VERSIONS) break;
         }
-      }
-      if (this.hashes.size) {
-        const hit = this.hashes.get(sha1Hex(body));
-        if (hit) add(hit[0], hit[1], url, 1, 1, "sha1 match", "retire:hash", "high");
       }
     }
     const base = (url || "").split("?")[0].split("/").pop() || "";

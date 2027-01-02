@@ -90,8 +90,8 @@ No account or login is needed. Open any site that loads jQuery, then click the j
 toolbar button. On first start the extension downloads the retire.js and OSV
 databases (Settings shows progress, about a minute). The panel then lists each
 library with its version, severity and CVEs; click a row for the advisories and
-the file and line where it was found. Settings > Run self-test runs 79 detection
-checks.
+the file and line where it was found. Settings > Run self-test runs the
+detection checks.
 
 ## Distribution tab
 
